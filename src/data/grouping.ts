@@ -217,10 +217,13 @@ class NumberCodes implements ColumnCodes {
 
   #rehash(): void {
     const values = this.#values;
-    const wide = new Set(this.#wideIndexes);
+    const isWide = new Uint8Array(this.#size);
+    for (const code of this.#wideIndexes) {
+      isWide[code] = 1;
+    }
     const shift = this.#table.shift - 1;
     this.#table.grow(this.#size, (code) => {
-      if (code === this.#nullCode || code === this.#nanCode || wide.has(code)) {
+      if (code === this.#nullCode || code === this.#nanCode || isWide[code] === 1) {
         return -1;
       }
       scratch[0] = values[code];
