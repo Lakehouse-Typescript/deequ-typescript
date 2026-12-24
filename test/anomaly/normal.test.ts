@@ -29,6 +29,13 @@ test('batch: only one factor', () => {
   assert.deepEqual(none.detect(batch, [30, 51]), []);
 });
 
+test('no limit on a side also holds for a series that never changes', () => {
+  const series = [5, 5, 5, 5, 5, 5, 6];
+  const [upwards, downwards] = [{ upperDeviationFactor: null }, { lowerDeviationFactor: null }];
+  assert.deepEqual(new BatchNormalStrategy(upwards).detect(series, [6, 7]), []);
+  assert.deepEqual(found(new BatchNormalStrategy(downwards).detect(series, [6, 7])), [[6, 6]]);
+});
+
 test('batch: the interval does not count for the mean', () => {
   const strategy = new BatchNormalStrategy({ lowerDeviationFactor: 3, upperDeviationFactor: 3 });
   const data = [1, 1, 1, 1000, 500, 1];
@@ -68,6 +75,11 @@ test('batch: wrong arguments', () => {
   const strategy = new BatchNormalStrategy();
   invalid(
     () => strategy.detect(batch),
+    'BatchNormalStrategy needs a search interval, because it learns from the values outside of ' +
+      'it. With includeInterval it can search the whole series.',
+  );
+  invalid(
+    () => strategy.detect(batch, [0, 50]),
     'Excluding values in searchInterval from calculation but not enough values remain to ' +
       'calculate mean and stdDev.',
   );
@@ -105,6 +117,16 @@ test('online: only one factor', () => {
     upperDeviationFactor: Number.MAX_VALUE,
   });
   assert.deepEqual(none.detect(online), []);
+});
+
+test('online: judges from the 11th value on, and earlier with a smaller factor', () => {
+  const jumpAfter = (length: number) => [...Array(length).fill(5), 100];
+  const usual = new OnlineNormalStrategy();
+  assert.deepEqual(usual.detect(jumpAfter(9)), []);
+  assert.deepEqual(found(usual.detect(jumpAfter(10))), [[10, 100]]);
+  const strict = new OnlineNormalStrategy({ upperDeviationFactor: 2 });
+  assert.deepEqual(strict.detect(jumpAfter(4)), []);
+  assert.deepEqual(found(strict.detect(jumpAfter(5))), [[5, 100]]);
 });
 
 test('online: running mean and deviation', () => {

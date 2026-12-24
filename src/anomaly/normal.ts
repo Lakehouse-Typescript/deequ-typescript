@@ -1,8 +1,9 @@
 import { require } from '../errors.ts';
 import { formatDouble } from '../sql/format.ts';
 import type { Anomaly, AnomalyDetectionStrategy, SearchInterval } from './strategy.ts';
-import { collect, HIGHEST, WHOLE_SERIES } from './strategy.ts';
+import { collect, WHOLE_SERIES } from './strategy.ts';
 
+/** How far values may be from the mean. At least one side needs a limit. */
 export interface DeviationOptions {
   /**
    * How many standard deviations a value may lie below the mean: 3 by default, null for
@@ -16,11 +17,13 @@ export interface DeviationOptions {
   readonly upperDeviationFactor?: number | null;
 }
 
+/** The options of {@link BatchNormalStrategy}. */
 export interface BatchNormalOptions extends DeviationOptions {
   /** Whether the searched values count for the mean and the deviation; false by default. */
   readonly includeInterval?: boolean;
 }
 
+/** The options of {@link OnlineNormalStrategy}. */
 export interface OnlineNormalOptions extends DeviationOptions {
   /** The share of values at the start that are never flagged; 0.1 by default. */
   readonly ignoreStartPercentage?: number;
@@ -31,6 +34,18 @@ export interface OnlineNormalOptions extends DeviationOptions {
 function checkFactors(lower: number | null, upper: number | null): void {
   require(lower !== null || upper !== null, 'At least one factor has to be specified.');
   require((lower ?? 1) >= 0 && (upper ?? 1) >= 0, 'Factors cannot be smaller than zero.');
+}
+
+/** The accepted range around a mean, open on a side without a factor. */
+function boundsAround(
+  mean: number,
+  deviation: number,
+  { lowerDeviationFactor, upperDeviationFactor }: Required<DeviationOptions>,
+): [lower: number, upper: number] {
+  return [
+    lowerDeviationFactor === null ? -Infinity : mean - lowerDeviationFactor * deviation,
+    upperDeviationFactor === null ? Infinity : mean + upperDeviationFactor * deviation,
+  ];
 }
 
 function describe(strategy: string, value: number, lower: number, upper: number): string {
@@ -56,7 +71,10 @@ export function meanAndDeviation(...parts: (readonly number[])[]): [number, numb
   return [mean, count > 1 ? Math.sqrt(sum / (count - 1)) : 0];
 }
 
-/** Flags values far from the mean of all values, which should be normally distributed. */
+/**
+ * Flags values far from the mean of the values outside of the search interval, or of all values
+ * with `includeInterval`. The values should be normally distributed.
+ */
 export class BatchNormalStrategy implements AnomalyDetectionStrategy {
   readonly lowerDeviationFactor: number | null;
   readonly upperDeviationFactor: number | null;
@@ -72,9 +90,14 @@ export class BatchNormalStrategy implements AnomalyDetectionStrategy {
 
   detect(
     dataSeries: readonly number[],
-    searchInterval: SearchInterval = WHOLE_SERIES,
+    searchInterval?: SearchInterval,
   ): (readonly [number, Anomaly])[] {
-    const [start, end] = searchInterval;
+    require(
+      searchInterval !== undefined || this.includeInterval,
+      'BatchNormalStrategy needs a search interval, because it learns from the values outside of ' +
+        'it. With includeInterval it can search the whole series.',
+    );
+    const [start, end] = searchInterval ?? WHOLE_SERIES;
     require(start <= end, "The start of the interval can't be larger than the end.");
     require(dataSeries.length > 0, "Data series is empty. Can't calculate mean/ stdDev.");
     require(
@@ -88,9 +111,8 @@ export class BatchNormalStrategy implements AnomalyDetectionStrategy {
           dataSeries.slice(0, Math.max(start, 0)),
           dataSeries.slice(Math.max(end, 0)),
         );
-    const upper = mean + (this.upperDeviationFactor ?? HIGHEST) * deviation;
-    const lower = mean - (this.lowerDeviationFactor ?? HIGHEST) * deviation;
-    return collect(dataSeries, searchInterval, (value) =>
+    const [lower, upper] = boundsAround(mean, deviation, this);
+    return collect(dataSeries, [start, end], (value) =>
       value > upper || value < lower
         ? describe('BatchNormalStrategy', value, lower, upper)
         : undefined,
@@ -105,7 +127,11 @@ export interface OnlineCalculationResult {
   readonly isAnomaly: boolean;
 }
 
-/** Flags values far from the mean of the values up to them. */
+/**
+ * Flags values far from the mean of the values up to them. A value counts for its own mean and
+ * deviation, so with a factor of 3 the strategy starts to judge at the 11th value, and with a
+ * factor `f` as soon as there are more than `f² + 1`.
+ */
 export class OnlineNormalStrategy implements AnomalyDetectionStrategy {
   readonly lowerDeviationFactor: number | null;
   readonly upperDeviationFactor: number | null;
@@ -135,8 +161,6 @@ export class OnlineNormalStrategy implements AnomalyDetectionStrategy {
     dataSeries: readonly number[],
     [start, end]: SearchInterval = WHOLE_SERIES,
   ): OnlineCalculationResult[] {
-    const lowerFactor = this.lowerDeviationFactor ?? HIGHEST;
-    const upperFactor = this.upperDeviationFactor ?? HIGHEST;
     const skipped = dataSeries.length * this.ignoreStartPercentage;
     let mean = 0;
     let sum = 0;
@@ -146,11 +170,12 @@ export class OnlineNormalStrategy implements AnomalyDetectionStrategy {
       mean = index === 0 ? value : lastMean + (1 / (index + 1)) * (value - lastMean);
       sum += (value - lastMean) * (value - mean);
       const stdDev = Math.sqrt(sum / (index + 1));
+      const [lower, upper] = boundsAround(mean, stdDev, this);
       const isAnomaly =
         index >= skipped &&
         index >= start &&
         index < end &&
-        !(value <= mean + upperFactor * stdDev && value >= mean - lowerFactor * stdDev);
+        !(value <= upper && value >= lower);
       if (isAnomaly && this.ignoreAnomalies) {
         mean = lastMean;
         sum = lastSum;
@@ -171,8 +196,7 @@ export class OnlineNormalStrategy implements AnomalyDetectionStrategy {
       if (!isAnomaly) {
         return undefined;
       }
-      const lower = mean - (this.lowerDeviationFactor ?? HIGHEST) * stdDev;
-      const upper = mean + (this.upperDeviationFactor ?? HIGHEST) * stdDev;
+      const [lower, upper] = boundsAround(mean, stdDev, this);
       return describe('OnlineNormalStrategy', value, lower, upper);
     });
   }
