@@ -44,6 +44,13 @@ describe('tables of WITH', () => {
   });
 });
 
+describe('stars in the wrong place', () => {
+  fails({
+    'SELECT count(s.*) FROM sales AS s': 'count(s.*) is not possible',
+    'SELECT count(DISTINCT s.*) FROM sales AS s': 'count(s.*) is not possible',
+  });
+});
+
 describe('aggregates in the wrong place', () => {
   const ungrouped = 'is neither in GROUP BY nor inside an aggregate function';
   fails({

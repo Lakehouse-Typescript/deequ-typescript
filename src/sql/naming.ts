@@ -1,10 +1,21 @@
 import { STRING, sqlTypeName } from '../types/data-type.ts';
-import type { CallExpr, Expr, FrameBound, SortItem, WindowSpec } from './ast.ts';
+import type { CallExpr, Expr, FrameBound, Query, SortItem, WindowSpec } from './ast.ts';
 import { castCell } from './cast.ts';
 import type { TimeZone } from './datetime.ts';
+import { resolveSpec } from './windows.ts';
+
+/** What the names of columns depend on. */
+export interface NamingContext {
+  readonly zone: TimeZone;
+  readonly windows: ReadonlyMap<string, WindowSpec>;
+  /** The names of the columns that `*` or `table.*` stands for. */
+  readonly star: (qualifier: readonly string[]) => readonly string[];
+  /** The columns from outside that a subquery reads, by the parts that name them. */
+  readonly outside: (query: Query) => ReadonlyMap<readonly string[], string>;
+}
 
 /** The name Spark gives a selected column that has no alias. */
-export function columnName(expr: Expr, zone: TimeZone): string {
+export function columnName(expr: Expr, context: NamingContext): string {
   switch (expr.kind) {
     case 'alias':
     case 'field':
@@ -13,10 +24,10 @@ export function columnName(expr: Expr, zone: TimeZone): string {
       return expr.parts[expr.parts.length - 1];
     case 'cast':
       if (expr.value.kind === 'column') {
-        return columnName(expr.value, zone);
+        return columnName(expr.value, context);
       }
   }
-  return new Namer(zone).name(expr);
+  return new Namer(context).name(expr);
 }
 
 const SYMBOLS: Readonly<Record<string, string>> = { and: 'AND', or: 'OR' };
@@ -42,10 +53,10 @@ const SHORTENED = /^(approx_count_distinct|first|last|first_value|last_value|any
 const ROW_FUNCTIONS = /^(row_number|ntile|.*rank)$/;
 
 class Namer {
-  readonly #zone: TimeZone;
+  readonly #context: NamingContext;
 
-  constructor(zone: TimeZone) {
-    this.#zone = zone;
+  constructor(context: NamingContext) {
+    this.#context = context;
   }
 
   name(expr: Expr): string {
@@ -74,12 +85,15 @@ class Namer {
           `(${name(expr.value)} IN (${expr.list.map(name).join(', ')}))`,
           expr.negated,
         );
-      case 'in-query':
-        return negated(`(${name(expr.value)} IN (listquery()))`, expr.negated);
+      case 'in-query': {
+        const { value, query } = expr;
+        const subject = value.kind === 'row' ? this.#namedStruct(value.fields) : name(value);
+        return negated(`(${subject} IN (listquery(${this.#outside(query)})))`, expr.negated);
+      }
       case 'exists':
-        return 'exists()';
+        return `exists(${this.#outside(expr.query)})`;
       case 'subquery':
-        return 'scalarsubquery()';
+        return `scalarsubquery(${this.#outside(expr.query)})`;
       case 'like':
         return negated(this.#like(expr), expr.negated);
       case 'is':
@@ -114,11 +128,24 @@ class Namer {
     }
   }
 
+  /** The columns from outside, as often as the query has them. */
+  #outside(query: Query): string {
+    return outerNames(query, this.#context.outside(query)).join(', ');
+  }
+
+  #namedStruct(fields: readonly Expr[]): string {
+    const parts = fields.map((field, i) => {
+      const label = field.kind === 'column' ? field.parts[field.parts.length - 1] : `_${i}`;
+      return `'${label}', ${this.name(field)}`;
+    });
+    return `named_struct(${parts.join(', ')})`;
+  }
+
   #literal({ type, value }: Extract<Expr, { kind: 'literal' }>): string {
     if (value === null) {
       return 'NULL';
     }
-    const text = String(castCell(value, type, STRING, this.#zone));
+    const text = String(castCell(value, type, STRING, this.#context.zone));
     return type.name === 'date' || type.name === 'timestamp'
       ? `${sqlTypeName(type)} '${text}'`
       : text;
@@ -149,10 +176,13 @@ class Namer {
   }
 
   #call(call: CallExpr): string {
-    const shown = SHORTENED.test(call.name) ? call.args.slice(0, 1) : call.args;
-    const args = shown.map((arg) => this.name(arg)).join(', ');
-    const defaults = DEFAULT_ARGUMENTS[call.name + shown.length] ?? '';
-    const list = call.name === 'count' && args === '*' ? '1' : args + defaults;
+    const args = this.#countsRows(call)
+      ? ['1']
+      : call.args.flatMap((arg) =>
+          arg.kind === 'star' ? this.#context.star(arg.qualifier) : [this.name(arg)],
+        );
+    const shown = SHORTENED.test(call.name) ? args.slice(0, 1) : args;
+    const list = shown.join(', ') + (DEFAULT_ARGUMENTS[call.name + shown.length] ?? '');
     let text = `${RENAMED[call.name] ?? call.name}(${call.distinct ? 'DISTINCT ' : ''}${list})`;
     if (call.name === 'if') {
       text = `(IF(${list}))`;
@@ -170,14 +200,19 @@ class Namer {
     return `${name} OVER ${this.#window(call.over, call)}`;
   }
 
+  #countsRows({ name, args, distinct }: CallExpr): boolean {
+    return name === 'count' && args.length === 1 && args[0].kind === 'star' && !distinct;
+  }
+
   #sortItem({ expr, descending, nullsFirst }: SortItem, withNulls: boolean): string {
     const nulls = withNulls ? ` NULLS ${nullsFirst ? 'FIRST' : 'LAST'}` : '';
     const direction = descending ? ' DESC' : withNulls ? ' ASC' : '';
     return `${this.name(expr)}${direction}${nulls}`;
   }
 
-  #window({ name, partitionBy, orderBy, frame }: WindowSpec, call: CallExpr): string {
-    const parts = name === undefined ? [] : [name];
+  #window(spec: WindowSpec, call: CallExpr): string {
+    const { partitionBy, orderBy, frame } = resolveSpec(spec, this.#context.windows);
+    const parts: string[] = [];
     if (partitionBy.length > 0) {
       parts.push(`PARTITION BY ${partitionBy.map((expr) => this.name(expr)).join(', ')}`);
     }
@@ -191,7 +226,7 @@ class Namer {
       const offset = call.args[1] ? this.name(call.args[1]) : '1';
       const bound = `${call.name === 'lag' ? '-' : ''}${offset} FOLLOWING`;
       parts.push(`ROWS BETWEEN ${bound} AND ${bound}`);
-    } else if (name === undefined) {
+    } else {
       const unit = orderBy.length > 0 && !ROW_FUNCTIONS.test(call.name) ? 'RANGE' : 'ROWS';
       const end = orderBy.length > 0 ? 'CURRENT ROW' : 'UNBOUNDED FOLLOWING';
       parts.push(`${unit} BETWEEN UNBOUNDED PRECEDING AND ${end}`);
@@ -206,4 +241,23 @@ class Namer {
 
 function negated(text: string, isNegated: boolean): string {
   return isNegated ? `(NOT ${text})` : text;
+}
+
+/** The names of the columns from outside in the order in which a part of a query has them. */
+function outerNames(part: unknown, outside: ReadonlyMap<readonly string[], string>): string[] {
+  if (outside.size === 0 || typeof part !== 'object' || part === null) {
+    return [];
+  }
+  const expr = part as Expr;
+  if (expr.kind === 'column') {
+    const name = outside.get(expr.parts);
+    return name === undefined ? [] : [name];
+  }
+  if (expr.kind === 'between') {
+    // Spark turns this into two comparisons.
+    const { value, low, high } = expr;
+    return [value, low, value, high].flatMap((side) => outerNames(side, outside));
+  }
+  const parts = part instanceof Map ? [...part.values()] : Object.values(part);
+  return parts.flatMap((inner) => outerNames(inner, outside));
 }

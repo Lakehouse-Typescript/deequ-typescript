@@ -185,3 +185,12 @@ describe('aggregates: no rows', () => {
     [[0, null, null, null, null, [], null, 0]],
   );
 });
+
+describe('count with a star among other arguments', () => {
+  check(
+    `
+      SELECT count(*, amount) AS a, count(DISTINCT *) AS b, count(1, *) AS c FROM sales
+    `,
+    [[3, 3, 3]],
+  );
+});

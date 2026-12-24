@@ -63,6 +63,33 @@ const cases: Readonly<Record<string, readonly string[]>> = {
     'grouping(shop) TINYINT',
     'grouping_id() BIGINT',
   ],
+  'SELECT count(*, size), count(DISTINCT *) FROM shops': [
+    'count(shop, city, size, size) BIGINT',
+    'count(DISTINCT shop, city, size) BIGINT',
+  ],
+  'SELECT concat(*), struct(s.shop) FROM (SELECT shop, city FROM shops) AS s': [
+    'concat(shop, city) STRING',
+    'struct(shop) STRUCT<shop: STRING>',
+  ],
+  'SELECT (SELECT max(id) FROM sales AS s WHERE s.shop = t.shop AND id < size) + 1 FROM shops AS t': [
+    '(scalarsubquery(shop, size) + 1) INT',
+  ],
+  'SELECT (SELECT 1), EXISTS (SELECT 1 FROM sales AS s WHERE s.shop = t.shop) FROM shops AS t': [
+    'scalarsubquery() INT',
+    'exists(shop) BOOLEAN',
+  ],
+  'SELECT size NOT IN (SELECT id FROM sales AS s WHERE s.shop = t.shop) FROM shops AS t': [
+    '(NOT (size IN (listquery(shop)))) BOOLEAN',
+  ],
+  'SELECT (shop, size + 1) IN (SELECT shop, id FROM sales) FROM shops': [
+    "(named_struct('shop', shop, '_1', (size + 1)) IN (listquery())) BOOLEAN",
+  ],
+  'SELECT sum(size) OVER w, rank() OVER w FROM shops WINDOW w AS (ORDER BY size)': [
+    'sum(size) OVER (ORDER BY size ASC NULLS FIRST ' +
+      'RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) BIGINT',
+    'RANK() OVER (ORDER BY size ASC NULLS FIRST ' +
+      'ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) INT',
+  ],
 };
 
 for (const [sql, expected] of Object.entries(cases)) {

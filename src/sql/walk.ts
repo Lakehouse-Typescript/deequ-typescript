@@ -64,5 +64,10 @@ export function countParts(expr: Expr, test: (part: Expr) => boolean): number {
 
 /** A text that is the same for expressions that are written alike. */
 export function shapeOf(expr: Expr): string {
-  return JSON.stringify(expr, (_, value) => (typeof value === 'bigint' ? `${value}n` : value));
+  return JSON.stringify(expr, (_, value) => {
+    if (value instanceof Map) {
+      return [...value];
+    }
+    return typeof value === 'bigint' ? `${value}n` : value;
+  });
 }

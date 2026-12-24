@@ -87,6 +87,13 @@ interface BoundQuery extends Table {
   readonly select?: BoundSelect;
 }
 
+interface Subqueries {
+  /** Tells them apart. */
+  count: number;
+  /** The columns that each of them reads from outside. */
+  readonly outside: Map<Query, OuterColumns['found']>;
+}
+
 type SubqueryExpr = Parameters<ScopeOptions['subquery']>[0];
 
 /** Resolves queries that see the same tables. */
@@ -96,21 +103,21 @@ class QueryBinder {
   readonly #commonTables: ReadonlyMap<string, () => Table>;
   readonly #zone: TimeZone;
   readonly #now: number;
-  /** Counts the subqueries to tell them apart; shared by all binders of a query. */
-  readonly #counter: { count: number };
+  /** Shared by all binders of a query. */
+  readonly #subqueries: Subqueries;
 
   constructor(
     tables: ReadonlyMap<string, Dataset<any>>,
     zone: TimeZone,
     commonTables: ReadonlyMap<string, () => Table> = new Map(),
     now = Date.now() * 1000,
-    counter = { count: 0 },
+    subqueries: Subqueries = { count: 0, outside: new Map() },
   ) {
     this.#tables = tables;
     this.#zone = zone;
     this.#commonTables = commonTables;
     this.#now = now;
-    this.#counter = counter;
+    this.#subqueries = subqueries;
   }
 
   /** Resolves a query; names it does not know are looked up in the query around it. */
@@ -129,6 +136,7 @@ class QueryBinder {
         table: (name) => this.#table(name),
         query: (inner) => this.bind(inner, outer),
         subquery: (expr, binder) => this.#subquery(expr, binder),
+        outside: (inner) => this.#subqueries.outside.get(inner) ?? new Map(),
       });
       return {
         columns: outputColumns(select),
@@ -175,7 +183,7 @@ class QueryBinder {
   }
 
   #withTables(commonTables: ReadonlyMap<string, () => Table>): QueryBinder {
-    return new QueryBinder(this.#tables, this.#zone, commonTables, this.#now, this.#counter);
+    return new QueryBinder(this.#tables, this.#zone, commonTables, this.#now, this.#subqueries);
   }
 
   #table(name: string): Table {
@@ -294,7 +302,8 @@ class QueryBinder {
 
   #subquery(expr: SubqueryExpr, binder: Binder): Expression {
     const key = shapeOf(expr);
-    const outer = new OuterColumns(binder.names, `query:${++this.#counter.count}`);
+    const outer = new OuterColumns(binder.names, `query:${++this.#subqueries.count}`);
+    this.#subqueries.outside.set(expr.query, outer.found);
     if (expr.kind === 'in-query') {
       return this.#inQuery(expr, binder, outer, key);
     }

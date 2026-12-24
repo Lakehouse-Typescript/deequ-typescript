@@ -60,6 +60,8 @@ function single(found: readonly NamedColumn[], parts: readonly string[]): Column
 /** The columns of the query around a subquery that the subquery makes use of. */
 export class OuterColumns {
   readonly references: OuterReference[] = [];
+  /** The names of the columns by the parts of an expression that mean them. */
+  readonly found = new Map<readonly string[], string>();
   readonly #names: Names;
   readonly #key: string;
 
@@ -73,6 +75,7 @@ export class OuterColumns {
     if (!found) {
       return undefined;
     }
+    this.found.set(parts, parts[parts.length - found.rest.length - 1]);
     const source = this.#names.replace?.(found.column) ?? found.column;
     return { column: this.refer(source), rest: found.rest };
   }
@@ -153,8 +156,11 @@ export class QueryNames implements Names {
   }
 
   call(call: CallExpr, binder: Binder): Expression | undefined {
-    const countsRows = call.name === 'count' && !call.distinct;
-    if (!countsRows && call.args.some((arg) => arg.kind === 'star')) {
+    const stars = call.args.filter((arg) => arg.kind === 'star');
+    const isCount = call.name === 'count';
+    const countsRows = isCount && !call.distinct && call.args.length === 1;
+    const hasTable = isCount && stars.some(({ qualifier }) => qualifier.length > 0);
+    if (stars.length > 0 && !countsRows && !hasTable) {
       const args = call.args.flatMap((arg) => (arg.kind === 'star' ? this.#expand(arg) : [arg]));
       return binder.bind({ ...call, args });
     }

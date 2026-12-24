@@ -217,3 +217,14 @@ describe('window functions: inside windows', () => {
     [['west', 1], ['north', 2], [null, 3], ['south', 4]],
   );
 });
+
+describe('window functions: names in subqueries', () => {
+  check(
+    `
+      SELECT
+        (SELECT sum(id) OVER w AS s FROM sales WINDOW w AS (ORDER BY id) ORDER BY s LIMIT 1) AS a,
+        (SELECT sum(id) OVER w AS s FROM sales WINDOW w AS () ORDER BY s LIMIT 1) AS b
+    `,
+    [[1, 28]],
+  );
+});

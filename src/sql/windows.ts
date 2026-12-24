@@ -259,7 +259,8 @@ interface BoundKernel {
   readonly key?: string;
 }
 
-function resolveSpec(
+/** Fills in what a window takes over from the one that it names. */
+export function resolveSpec(
   spec: WindowSpec,
   windows: ReadonlyMap<string, WindowSpec>,
   known: readonly string[] = [],

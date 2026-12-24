@@ -12,7 +12,7 @@ import type { CallExpr, Expr, SelectBody, SortItem } from './ast.ts';
 import { Binder } from './bind.ts';
 import type { TimeZone } from './datetime.ts';
 import { ColumnReference, type Expression, Literal, RowExpression, visit } from './expression.ts';
-import { columnName } from './naming.ts';
+import { columnName, type NamingContext } from './naming.ts';
 import {
   DistinctPlan,
   EmptyPlan,
@@ -55,6 +55,7 @@ export interface SelectContext {
   readonly table: (name: string) => Table;
   readonly query: (query: Extract<Expr, { kind: 'subquery' }>['query']) => Table;
   readonly subquery: ScopeOptions['subquery'];
+  readonly outside: NamingContext['outside'];
 }
 
 export interface OutputItem {
@@ -96,6 +97,10 @@ function isAggregateCall(expr: Expr): boolean {
     expr.over === undefined &&
     (isAggregate(expr.name) || GROUPING_FUNCTIONS.includes(expr.name))
   );
+}
+
+function isSubquery({ kind }: Expr): boolean {
+  return kind === 'subquery' || kind === 'exists' || kind === 'in-query';
 }
 
 function hasAggregate(expr: Expr): boolean {
@@ -219,14 +224,24 @@ class SelectBinder {
     });
   }
 
+  #nameOf(expr: Expr): string {
+    const { zone, outside } = this.#context;
+    return columnName(expr, {
+      zone,
+      windows: this.#body.windows,
+      star: (qualifier) => starColumns(this.#columns, qualifier).map(({ name }) => name),
+      outside,
+    });
+  }
+
   /** Replaces `*` by the columns it stands for. */
   #expand(expr: Expr): Item[] {
     if (expr.kind === 'call' && expr.isBare) {
       const column = this.#columns.find(({ name }) => name.toLowerCase() === expr.name);
-      return [{ name: column?.name ?? columnName(expr, this.#context.zone), expr }];
+      return [{ name: column?.name ?? this.#nameOf(expr), expr }];
     }
     if (expr.kind !== 'star') {
-      return [{ name: columnName(expr, this.#context.zone), expr }];
+      return [{ name: this.#nameOf(expr), expr }];
     }
     const columns = starColumns(this.#columns, expr.qualifier);
     if (columns.length > 0) {
@@ -327,7 +342,9 @@ class SelectBinder {
         const name = item.name.toLowerCase();
         this.#aliases.set(name, [...(this.#aliases.get(name) ?? []), expression]);
       }
-      return { name: item.name, expression };
+      // What a subquery reads from outside is only known now.
+      const isKnown = 'column' in item || countParts(item.expr, isSubquery) === 0;
+      return { name: isKnown ? item.name : this.#nameOf(item.expr), expression };
     });
   }
 
