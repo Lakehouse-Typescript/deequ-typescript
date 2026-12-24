@@ -1,5 +1,14 @@
 import type { RegexNode } from './java-regex-nodes.ts';
-import { type CharSet, intersect, negate, setOf, setSource, setTest, unite } from './java-regex-set.ts';
+import {
+  type CharSet,
+  intersect,
+  negate,
+  onlyCharacter,
+  setOf,
+  setSource,
+  setTest,
+  unite,
+} from './java-regex-set.ts';
 import { extentOf, partsOf } from './java-regex-study.ts';
 
 type Repeat = Extract<RegexNode, { kind: 'repeat' }>;
@@ -21,12 +30,12 @@ const LINE_BREAKS = setOf([0x0a, 0x0d], [0x85, 0x85], [0x2028, 0x2029]);
 const SAMPLES = 'ĀāǅλЖжאع٣कあ中한ⅷ²€…\u0301\u2003\u200d\ufffd😀';
 
 /**
- * Finds the texts for which a RegExp could need exponential time, or gives undefined if a pattern
+ * Tells for which texts a RegExp could need exponential time, or gives undefined if a pattern
  * has none. They can be split into the rounds of a repetition in many ways, as for `(a+)+` or
  * `(\w+\s?)*`, and all of them are tried when the rest of the pattern does not match. Each
  * character at which the pattern has a choice multiplies the ways, so a few of them do no harm.
  */
-export function riskyTexts(node: RegexNode): RegExp | undefined {
+export function riskyTexts(node: RegexNode): ((text: string) => boolean) | undefined {
   const choices = choicesOf(node);
   if (choices.length === 0) {
     return undefined;
@@ -34,9 +43,25 @@ export function riskyTexts(node: RegexNode): RegExp | undefined {
   const chars = choices.map((choice) => choice.chars).reduce(unite);
   const ways = Math.max(...choices.map((choice) => choice.ways));
   const count = Math.floor(Math.log(MOST_WAYS) / Math.log(ways)) + 1;
+  const only = onlyCharacter(chars);
+  if (only !== undefined) {
+    return (text) => hasOften(text, only, count);
+  }
   const { source, isNested } = setSource(chars);
   const others = setSource(negate(chars)).source;
-  return new RegExp(`^(?:${others}*${source}){${count}}`, isNested ? 'v' : 'u');
+  const regex = new RegExp(`^(?:${others}*${source}){${count}}`, isNested ? 'v' : 'u');
+  return (text) => regex.test(text);
+}
+
+function hasOften(text: string, char: string, count: number): boolean {
+  let at = -1;
+  for (let found = 0; found < count; found++) {
+    at = text.indexOf(char, at + 1);
+    if (at < 0) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** Characters for which a repetition can go on in several ways, and the largest number of them. */

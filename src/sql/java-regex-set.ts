@@ -28,8 +28,10 @@ export function negate(set: CharSet): CharSet {
   return { ...set, negated: !set.negated };
 }
 
-function invertRanges(items: readonly (readonly [number, number])[]): SetItem[] {
-  const result: SetItem[] = [];
+type Range = readonly [number, number];
+
+function invertRanges(items: readonly Range[]): Range[] {
+  const result: Range[] = [];
   let next = 0;
   for (const [low, high] of [...items].sort((a, b) => a[0] - b[0])) {
     if (low > next) {
@@ -43,6 +45,10 @@ function invertRanges(items: readonly (readonly [number, number])[]): SetItem[] 
   return result;
 }
 
+function areRanges(items: readonly SetItem[] | undefined): items is readonly Range[] {
+  return items?.every((item) => typeof item !== 'string') ?? false;
+}
+
 /** The items of a set without negation, if it can be written that way. */
 function plainItems(set: CharSet): readonly SetItem[] | undefined {
   if (set.op !== 'items') {
@@ -52,8 +58,8 @@ function plainItems(set: CharSet): readonly SetItem[] | undefined {
     return set.items;
   }
   const { items } = set;
-  if (items.every((item) => typeof item !== 'string')) {
-    return invertRanges(items as readonly (readonly [number, number])[]);
+  if (areRanges(items)) {
+    return invertRanges(items);
   }
   const [only] = items;
   return items.length === 1 && typeof only === 'string'
@@ -68,7 +74,19 @@ export function unite(a: CharSet, b: CharSet): CharSet {
 }
 
 export function intersect(a: CharSet, b: CharSet): CharSet {
-  return { op: 'and', parts: [a, b], negated: false };
+  const x = plainItems(a);
+  const y = plainItems(b);
+  return areRanges(x) && areRanges(y)
+    ? setOf(...invertRanges([...invertRanges(x), ...invertRanges(y)]))
+    : { op: 'and', parts: [a, b], negated: false };
+}
+
+/** The character of a set that has no other one. */
+export function onlyCharacter(set: CharSet): string | undefined {
+  const [first, ...others] = plainItems(set) ?? [];
+  return others.length === 0 && Array.isArray(first) && first[0] === first[1]
+    ? String.fromCodePoint(first[0])
+    : undefined;
 }
 
 function codeSource(code: number): string {

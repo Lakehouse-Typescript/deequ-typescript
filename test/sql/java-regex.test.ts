@@ -89,8 +89,8 @@ describe('repetitions that can divide a text in many ways', () => {
       ['(?:[ab]|[bc])*d', `bb${'ac'.repeat(100)}`, 'b'.repeat(9)],
       [Patterns.EMAIL, raw`some.one+tag@mail.example.com \o/`, raw`\n`.repeat(9)],
     ]) {
-      const texts = riskyTexts(parseJavaRegex(pattern).root);
-      assert.deepEqual([texts?.test(harmless), texts?.test(risky)], [false, true], pattern);
+      const isRisky = riskyTexts(parseJavaRegex(pattern).root);
+      assert.deepEqual([isRisky?.(harmless), isRisky?.(risky)], [false, true], pattern);
     }
     for (const pattern of [Patterns.URL, Patterns.CREDITCARD, '(ab?)+c', '(a+,)*', '(a+b+)*c']) {
       assert.equal(riskyTexts(parseJavaRegex(pattern).root), undefined, pattern);

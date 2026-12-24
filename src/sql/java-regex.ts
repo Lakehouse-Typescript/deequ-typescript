@@ -28,8 +28,8 @@ export class JavaRegex {
   readonly #test: RegExp | undefined;
   readonly #find: RegExp | undefined;
   readonly #groupsAreSame: boolean;
-  /** Finds the texts on which a RegExp could spend forever. */
-  readonly #risky: RegExp | undefined;
+  /** Tells for which texts a RegExp could take forever. */
+  readonly #risky: ((text: string) => boolean) | undefined;
   /** What is known about the last text, as all of its matches are often asked for. */
   #checked = { text: '', isRisky: false };
   #matcher: JavaMatcher | undefined;
@@ -74,7 +74,7 @@ export class JavaRegex {
 
   #isRisky(text: string): boolean {
     if (this.#risky && text !== this.#checked.text) {
-      this.#checked = { text, isRisky: this.#risky.test(text) };
+      this.#checked = { text, isRisky: this.#risky(text) };
     }
     return this.#checked.isRisky;
   }
