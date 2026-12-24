@@ -168,7 +168,9 @@ describe('anomaly checks', () => {
         check_status: 'Warning',
         constraint: 'AnomalyConstraint(Size(None))',
         constraint_status: 'Failure',
-        constraint_message: 'Value: 11.0 does not meet the constraint requirement!',
+        constraint_message:
+          'Value: 11.0 does not meet the constraint requirement! [AbsoluteChangeStrategy]: ' +
+          'Change of 7.0 is not in bounds [-2.0, 2.0]. Order=1',
       },
     ]);
 
@@ -298,7 +300,8 @@ describe('anomaly checks', () => {
       "Can't execute the assertion: There have to be previous results in the MetricsRepository!!",
     ]);
     assert.deepEqual(today.failures.map(({ message }) => message), [
-      'Value: 5.0 does not meet the constraint requirement!',
+      'Value: 5.0 does not meet the constraint requirement! [RelativeRateOfChangeStrategy]: ' +
+        'Change of 2.5 is not in bounds [-1.7976931348623157E308, 2.0]. Order=1',
     ]);
     const rows = await repository.load().forAnalyzers([size]).getSuccessMetricsAsRows();
     const sizes = rows.map(({ dataset_date, value }) => [dataset_date, value]);

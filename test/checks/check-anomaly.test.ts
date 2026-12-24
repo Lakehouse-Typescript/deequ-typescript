@@ -3,13 +3,17 @@ import { test } from 'node:test';
 import type { Analyzer } from '../../src/analyzers/analyzer.ts';
 import { Size } from '../../src/analyzers/counts.ts';
 import { Distinctness } from '../../src/analyzers/grouping.ts';
-import type { AnomalyDetectionStrategy, SearchInterval } from '../../src/anomaly/index.ts';
+import {
+  type AnomalyDetectionStrategy,
+  type SearchInterval,
+  SimpleThresholdStrategy,
+} from '../../src/anomaly/index.ts';
 import { anomalyConstraint, type HistoryOptions } from '../../src/checks/anomaly.ts';
 import { type DoubleMetric, doubleMetric, succeeded } from '../../src/metrics/metric.ts';
 import { InMemoryMetricsRepository } from '../../src/repository/repository.ts';
 import { AnalyzerContext } from '../../src/runners/analyzer-context.ts';
 import { getDfEmpty, getDfWithNRows } from '../fixtures.ts';
-import { check, messagesOf, unmet } from './helpers.ts';
+import { check, messagesOf, resultsOf, unmet } from './helpers.ts';
 
 const size = new Size();
 const distinctness = new Distinctness(['c0', 'c1']);
@@ -83,6 +87,26 @@ test('anomaly: only results from a time on', async () => {
 
 test('anomaly: only results up to a time', async () => {
   await testHistory(size, { beforeDate: 2 }, [1, 2], [11, 4], unmet('4.0'), refused);
+});
+
+test('anomaly: the message says what stands out', async () => {
+  const strategy = new SimpleThresholdStrategy({ lowerBound: 5, upperBound: 11 });
+  const constraint = anomalyConstraint(await createRepository(), strategy, size, {
+    hint: 'too small',
+  });
+  const [{ constraintResults }] = await resultsOf(
+    getDfWithNRows(4),
+    check().addConstraint(constraint),
+  );
+  const [result] = constraintResults;
+  assert.equal(result.constraint, constraint);
+  assert.equal(result.metric?.value, 4);
+  assert.equal(
+    result.message,
+    `${unmet('4.0', 'too small')} [SimpleThresholdStrategy]: ` +
+      'Value 4.0 is not in bounds [5.0, 11.0]',
+  );
+  assert.deepEqual(await messagesOf(getDfWithNRows(11), check().addConstraint(constraint)), ['']);
 });
 
 test('anomaly: a history is needed', async () => {

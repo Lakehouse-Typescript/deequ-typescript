@@ -1,7 +1,7 @@
 import type { Analyzer } from '../analyzers/analyzer.ts';
 import { AnomalyDetector } from '../anomaly/detector.ts';
-import type { AnomalyDetectionStrategy } from '../anomaly/strategy.ts';
-import { AnalysisBasedConstraint } from '../constraints/constraint.ts';
+import type { Anomaly, AnomalyDetectionStrategy } from '../anomaly/strategy.ts';
+import { AnalysisBasedConstraint, type Constraint } from '../constraints/constraint.ts';
 import type { HintOptions } from '../constraints/factories.ts';
 import { require } from '../errors.ts';
 import type { DoubleMetric } from '../metrics/metric.ts';
@@ -23,21 +23,36 @@ export function anomalyConstraint<Column extends string>(
   strategy: AnomalyDetectionStrategy,
   analyzer: Analyzer<any, DoubleMetric, Column>,
   options: HistoryOptions & HintOptions = {},
-): AnalysisBasedConstraint<number, number, Column> {
-  return new AnalysisBasedConstraint(
+): Constraint<Column> {
+  const constraint: Constraint<Column> = {
     analyzer,
-    (value) => isNewestPointNonAnomalous(repository, strategy, analyzer, options, value),
-    { name: `AnomalyConstraint(${analyzer})`, hint: options.hint },
-  );
+    columns: analyzer.columns,
+    async evaluate(metrics) {
+      let details: string[] = [];
+      const assertion = async (value: number) => {
+        const anomalies = await findAnomalies(repository, strategy, analyzer, options, value);
+        details = anomalies.flatMap(({ detail }) => detail ?? []);
+        return anomalies.length === 0;
+      };
+      const inner = new AnalysisBasedConstraint(analyzer, assertion, { hint: options.hint });
+      const result = await inner.evaluate(metrics);
+      return details.length === 0
+        ? { ...result, constraint }
+        : { ...result, constraint, message: `${result.message} ${details.join(' ')}` };
+    },
+    toString: () => `AnomalyConstraint(${analyzer})`,
+  };
+  return constraint;
 }
 
-async function isNewestPointNonAnomalous(
+/** What makes a new value stand out from the stored ones. */
+async function findAnomalies(
   repository: MetricsRepository,
   strategy: AnomalyDetectionStrategy,
   analyzer: Analyzer<any, DoubleMetric, any>,
   { withTagValues = {}, afterDate, beforeDate }: HistoryOptions,
   value: number,
-): Promise<boolean> {
+): Promise<Anomaly[]> {
   let query = repository.load().withTagValues(withTagValues).forAnalyzers([analyzer]);
   if (beforeDate !== undefined) {
     query = query.before(beforeDate);
@@ -58,7 +73,8 @@ async function isNewestPointNonAnomalous(
     }));
   const time = Math.max(...results.map(({ resultKey }) => resultKey.dataSetDate)) + 1;
   const detector = new AnomalyDetector(strategy);
-  return detector.isNewPointAnomalous(history, { time, value }).anomalies.length === 0;
+  const { anomalies } = detector.isNewPointAnomalous(history, { time, value });
+  return anomalies.map(([, anomaly]) => anomaly);
 }
 
 /** Results of the same time are ordered by the values of their tags. */
