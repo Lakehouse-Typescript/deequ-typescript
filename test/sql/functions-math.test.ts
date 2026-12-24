@@ -111,6 +111,8 @@ describe('digits and bits', () => {
     "conv('-10', 16, -10)": '-16',
     "conv('zz', 36, 16)": '50F',
     "conv('12x', 10, 16)": 'C',
+    "conv('  12  ', 10, 10)": '12',
+    "conv(concat('1', repeat(' ', 90000), '1'), 10, 10)": '1',
     'hex(n)': ['2A', 'FFFFFFFFFFFFFFF9', null],
     'hex(word)': ['48656C6C6F', '53747261C39F65F09F9880', null],
     'bin(n)': [

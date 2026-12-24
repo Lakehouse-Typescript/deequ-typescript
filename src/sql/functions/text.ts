@@ -62,6 +62,25 @@ export function substring(text: string, position: number, length: number): strin
   return end <= start || end <= 0 ? '' : text.slice(start < 0 ? 0 : start, end);
 }
 
+export type Side = 'both' | 'start' | 'end';
+
+/** Cuts off blanks and, if `least` is 0, control characters like `String.trim` in Java. */
+export function trimBlanks(text: string, side: Side, least = 0x20): string {
+  const isBlank = (at: number): boolean => {
+    const code = text.charCodeAt(at);
+    return code >= least && code <= 0x20;
+  };
+  let start = 0;
+  let end = text.length;
+  while (side !== 'end' && start < end && isBlank(start)) {
+    start++;
+  }
+  while (side !== 'start' && end > start && isBlank(end - 1)) {
+    end--;
+  }
+  return text.slice(start, end);
+}
+
 /** The number of bytes of a text in UTF-8. */
 export function countBytes(text: string): number {
   let count = text.length;

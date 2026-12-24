@@ -1,3 +1,5 @@
+import { trimBlanks } from './text.ts';
+
 /** The characters that give a line of CSV its form. */
 export interface CsvFormat {
   readonly separator: string;
@@ -53,7 +55,7 @@ class LineReader {
       } else {
         const text = this.#untilSeparator();
         values.push({
-          text: this.#format.trimsEnd ? text.replace(/[\0- ]+$/, '') : text,
+          text: this.#format.trimsEnd ? trimBlanks(text, 'end', 0) : text,
           isQuoted: false,
         });
       }
@@ -122,8 +124,8 @@ class LineReader {
 /** Puts a value into quotes if a reader would not find its end otherwise. */
 export function quoteCsv(text: string, format: CsvFormat, isFirst: boolean): string {
   const { quote, escape, separator } = format;
-  const start = format.trimsStart ? text.replace(/^[\0- ]+/, '') : text;
-  const shown = format.trimsEnd ? start.replace(/[\0- ]+$/, '') : start;
+  const start = format.trimsStart ? trimBlanks(text, 'start', 0) : text;
+  const shown = format.trimsEnd ? trimBlanks(start, 'end', 0) : start;
   const isSpecial =
     (isFirst && text.startsWith('#')) ||
     /[\n\r]/.test(start) ||

@@ -119,6 +119,9 @@ describe('CSV', () => {
     "from_csv('1;;2024-02-29', 'a INT, b STRING, c DATE', map('sep', ';'))":
       '{1, null, 2024-02-29}',
     "from_csv('x,y', 'a INT, b STRING, _corrupt_record STRING')": '{null, y, x,y}',
+    "from_csv(' 1.5 ,\t2.5\t', 'a DOUBLE, b FLOAT')": '{1.5, 2.5}',
+    "from_csv(concat('1', repeat(' ', 90000), 'x'), 'a DOUBLE')": '{null}',
+    "length(to_csv(named_struct('a', concat(' 1', repeat(' ', 90000), 'x '))))": '90002',
     "from_csv(text, 'a STRING, b STRING')": ['{the quick brown fox, null}', '{ a, b;;c }', null],
     'to_csv(struct(n, word, text, day))': [
       '42,Hello,the quick brown fox,2024-02-29',

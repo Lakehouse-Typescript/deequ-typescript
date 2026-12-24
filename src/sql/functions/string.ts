@@ -34,8 +34,10 @@ import {
   mapTexts,
   measureTexts,
   skipCharacters,
+  type Side,
   sliceCharacters,
   substring,
+  trimBlanks,
 } from './text.ts';
 
 const library = new FunctionLibrary();
@@ -98,20 +100,6 @@ function byteCounts({ values, nulls }: ObjectVector, factor: number): Vector {
 defineSize(['length', 'len', 'char_length', 'character_length'], countCharacters, 1);
 defineSize('octet_length', countBytes, 1);
 defineSize('bit_length', (text) => countBytes(text) * 8, 8);
-
-type Side = 'both' | 'start' | 'end';
-
-function trimBlanks(text: string, side: Side): string {
-  let start = 0;
-  let end = text.length;
-  while (side !== 'end' && start < end && text.charCodeAt(start) === 0x20) {
-    start++;
-  }
-  while (side !== 'start' && end > start && text.charCodeAt(end - 1) === 0x20) {
-    end--;
-  }
-  return text.slice(start, end);
-}
 
 /** Cuts off all characters that occur in a set. */
 function trimCharacters(text: string, set: string, side: Side): string {

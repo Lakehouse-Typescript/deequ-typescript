@@ -21,6 +21,7 @@ import { type CsvFormat, type CsvValue, quoteCsv, splitCsvLine } from './csv-lin
 import { dateTimePattern } from './date-format.ts';
 import { schemaArgument, schemaText } from './json-schema.ts';
 import { FunctionLibrary, implicitCasts } from './library.ts';
+import { trimBlanks } from './text.ts';
 import { datetimeReader, datetimeWriter, TextOptions } from './text-options.ts';
 
 /** Functions that read and write lines of CSV. */
@@ -231,7 +232,7 @@ function floatingReader(options: TextOptions): (text: string) => number | undefi
     [options.text('nanValue') ?? 'NaN', Number.NaN],
   ]);
   return (text) => {
-    const trimmed = text.replace(/^[\0- ]+|[\0- ]+$/g, '');
+    const trimmed = trimBlanks(text, 'both', 0);
     return (
       names.get(text) ??
       (FLOATING.test(trimmed) ? Number(trimmed.replace(/[dDfF]$/, '')) : undefined)

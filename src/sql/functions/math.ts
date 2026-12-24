@@ -37,10 +37,12 @@ import {
 } from '../expression.ts';
 import { dayTimeMicros, negateInterval } from '../interval.ts';
 import { unify } from './conditional.ts';
+import { toHex } from './digest.ts';
 import { cbrt, hypot } from './java-math.ts';
 import { pow } from './java-pow.ts';
 import { type FunctionContext, FunctionLibrary, implicitCast } from './library.ts';
 import { type RoundingMode, roundedType, roundVector } from './rounding.ts';
+import { trimBlanks } from './text.ts';
 
 const library = new FunctionLibrary();
 export { library as mathFunctions };
@@ -454,16 +456,9 @@ library.scalarFor('hex', [[LONG, BINARY, STRING]], STRING, ([type]) => {
 
 const TO_UTF8 = new TextEncoder();
 
-/** Bytes as upper case hexadecimal digits. */
-export function hexOfBytes(bytes: Uint8Array): string {
-  let text = '';
-  for (const byte of bytes) {
-    text += HEX[byte >> 4] + HEX[byte & 15];
-  }
-  return text;
+function hexOfBytes(bytes: Uint8Array): string {
+  return toHex(bytes).toUpperCase();
 }
-
-const HEX = '0123456789ABCDEF';
 
 library.scalar('unhex', [STRING], BINARY, unhex);
 
@@ -481,7 +476,7 @@ export function unhex(text: string): Uint8Array | null {
 }
 
 library.scalar('conv', [STRING, INTEGER, INTEGER], STRING, (text, from, to) =>
-  convertBase(text.replace(/^ +| +$/g, ''), from, to),
+  convertBase(trimBlanks(text, 'both'), from, to),
 );
 
 const MAX_UNSIGNED = 2n ** 64n - 1n;
