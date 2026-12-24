@@ -103,6 +103,8 @@ Values, names and messages follow Deequ 2.1.0. In some places this package goes 
 - **CSV files are read strictly.** Columns are matched with a schema by their names, and a value
   that does not fit its type is an error with its line and column. `mode: 'permissive'` reads NULL
   for it, as Spark does. Whole numbers beyond 64 bits keep all their digits.
+- **SQL** reads the doubled quote in `'O''Brien'` as a quote. `rand(42)` gives the same rows in every
+  pass over the data, and regular expressions such as `(a+)+b` finish on every text.
 - **States** of a column whose type has changed keep all values, sums of `bigint` columns grow
   beyond 64 bits, and `runOnAggregatedStates` asks for a state from every provider.
 - **Fields of nested objects** such as `address.city` can be checked like columns, and an unknown
@@ -113,4 +115,5 @@ Values, names and messages follow Deequ 2.1.0. In some places this package goes 
   `isCheckApplicableToData`.
 
 Sums of floating-point numbers and quantile sketches depend on the order of the rows, so their last
-digits can vary as they do between two runs on Spark.
+digits can vary as they do between two runs on Spark. `sin`, `cos` and `tan` are those of JavaScript
+and can have another last digit.

@@ -58,7 +58,8 @@ There are
 - about 600 functions for texts, numbers, dates, arrays, maps, structs, JSON, CSV, URLs, hashes and
   regular expressions. Regular expressions are those of Java.
 
-Names with special characters go into backticks: `` `unit price` > 0 ``.
+Names with special characters go into backticks: `` `unit price` > 0 ``. Quotes in a text are
+doubled or follow a backslash: `name = 'O''Brien'`.
 
 ## Queries
 

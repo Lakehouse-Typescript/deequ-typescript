@@ -16,6 +16,17 @@ describe('casts of texts', () => {
   });
 });
 
+describe('quotes in texts', () => {
+  gives({
+    "'O''Brien'": "O'Brien",
+    "'O\\'Brien'": "O'Brien",
+    '"say ""hi"" now"': 'say "hi" now',
+    "''''": "'",
+    "''": '',
+    "'a' 'b'": 'ab',
+  });
+});
+
 describe('LIKE', () => {
   gives({
     "'a-b.c' LIKE 'a-b.c'": 'true',
