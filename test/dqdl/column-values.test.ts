@@ -9,6 +9,7 @@ import {
 } from '../../src/dqdl/model/date-condition.ts';
 import {
   AtomicNumberOperand,
+  BinaryExpressionOperand,
   FunctionCallOperand,
   NullNumericOperand,
   NumberBasedCondition,
@@ -80,8 +81,18 @@ describe('numbers', () => {
       [rule, 'failed', compliance('age', 0.4), unmet(0.4)],
     ]);
     await testRules(column('age INT', [19, 64]), [[rule, 'passed', compliance('age', 1)]]);
-    await testRules(column('age INT', [19, 64, null]), [
-      [rule, 'failed', compliance('age', 1), isNull],
+  });
+
+  test('between counts NULL as a row that does not pass', async () => {
+    const rule = 'ColumnValues "amount" between 0 and 10';
+    const data = column('amount INT', [3, 5, null, 7]);
+    const share = compliance('amount', 0.75);
+    assert.equal(await rowOutcomes(data, rule), 'TTFT');
+    await testRules(data, [
+      [rule, 'failed', share, `${unmet(0.75)}\n${isNull}`],
+      [`${rule} with threshold > 0.8`, 'failed', share, unmet(0.75)],
+      [`${rule} with threshold > 0.7`, 'passed', share],
+      [`${rule} where "amount > 0"`, 'passed', compliance('amount', 1)],
     ]);
   });
 
@@ -171,6 +182,7 @@ describe('numbers', () => {
   test('operands that do not fit', async () => {
     const ten = new AtomicNumberOperand(10);
     const last = new FunctionCallOperand('last', [ten]);
+    const sum = new BinaryExpressionOperand('+', ten, ten);
     const data = column('x INT', [1]);
     for (const [operator, operands, reason] of [
       ['between', [ten, new NullNumericOperand()], 'BETWEEN requires two operands.'],
@@ -178,17 +190,23 @@ describe('numbers', () => {
       ['>', [new NullNumericOperand()], 'ColumnValues > requires one number.'],
       [
         '>',
-        [last],
+        [sum],
         'ColumnValues rule only supports numeric operands or NULL keyword in conditions.',
+      ],
+      [
+        '>',
+        [last],
+        'last(10) needs the results of earlier runs, which this library does not keep',
       ],
     ] as [NumberBasedCondition['operator'], NumericOperand[], string][]) {
       const rule = ruleWith(new NumberBasedCondition(operator, operands));
       await testRules(data, [[rule, 'failed', {}, unsupported(reason)]]);
     }
     for (const [operator, operands, message] of [
-      ['between', [ten], "A condition with 'between' needs two operands"],
-      ['not between', [ten], "A condition with 'not between' needs two operands"],
-      ['>', [], "A condition with '>' needs an operand"],
+      ['between', [ten], "A condition with 'between' needs two operands, but has 1"],
+      ['not between', [ten], "A condition with 'not between' needs two operands, but has 1"],
+      ['>', [], "A condition with '>' needs one operand, but has 0"],
+      ['>', [ten, ten], "A condition with '>' needs one operand, but has 2"],
     ] as const) {
       assert.throws(() => new NumberBasedCondition(operator, operands), { message });
     }
@@ -357,9 +375,7 @@ describe('dates', () => {
     const none = new NullDateExpression();
     const invalid = (text: string) => `Invalid date operand in ColumnValues rule: ${text}`;
     for (const [operator, operands, reason] of [
-      ['>', [date, date], 'ColumnValues date > requires exactly 1 date operand, got 2.'],
       ['>', [none], 'ColumnValues date > requires exactly 1 date operand, got 0.'],
-      ['=', [date, date], 'ColumnValues date = requires exactly 1 date operand, got 2.'],
       [
         'between',
         [date, none],
@@ -375,9 +391,10 @@ describe('dates', () => {
       ]);
     }
     for (const [operator, operands, message] of [
-      ['>', [], "A condition with '>' needs an operand"],
-      ['in', [], "A condition with 'in' needs an operand"],
-      ['between', [date], "A condition with 'between' needs two operands"],
+      ['>', [], "A condition with '>' needs one operand, but has 0"],
+      ['=', [date, date], "A condition with '=' needs one operand, but has 2"],
+      ['in', [], "A condition with 'in' needs at least one operand, but has 0"],
+      ['between', [date], "A condition with 'between' needs two operands, but has 1"],
     ] as const) {
       assert.throws(() => new DateBasedCondition(operator, operands), { message });
     }
@@ -388,7 +405,9 @@ test('rules without a condition', async () => {
   const rule = new DQRule('ColumnValues', { parameters: { TargetColumn: 'x' } });
   assert.deepEqual(await evaluate(column('x INT', [1]), rule), {
     outcome: 'failed',
-    failureReason: unsupported('Unsupported condition type for ColumnValues rule: none'),
+    failureReason: unsupported(
+      'ColumnValues needs a condition on a text, a number or a date, such as in ["a","b"]',
+    ),
     evaluatedMetrics: {},
   });
 });

@@ -3,12 +3,15 @@ import { DeequError } from '../../errors.ts';
 export interface Token {
   /** `now` is the function call `now()`, which is one word in DQDL. */
   readonly kind: 'word' | 'number' | 'string' | 'symbol' | 'now' | 'end';
-  /** The token as it was written, but a string without its quotes. */
+  /**
+   * The token as it was written. A string is without its quotes and without the backslashes in
+   * front of quotes inside of it; other backslashes are still there.
+   */
   readonly text: string;
   readonly start: number;
 }
 
-const BLANK = /(?:\s+|#[^\n]*)+/y;
+const BLANK = /\s+|#[^\n]*/y;
 const WORD = /[a-zA-Z0-9_.]+/y;
 const NUMBER = /^\d+(?:\.\d+)?$/;
 const SYMBOL = />=|<=|[:,{}[\]()=><!$+\-/*]/y;
@@ -22,7 +25,9 @@ export function tokenize(text: string): Token[] {
     return pattern.exec(text)?.[0];
   };
   for (;;) {
-    at += match(BLANK)?.length ?? 0;
+    for (let blank = match(BLANK); blank !== undefined; blank = match(BLANK)) {
+      at += blank.length;
+    }
     const start = at;
     if (at >= text.length) {
       tokens.push({ kind: 'end', text: 'the end', start });
@@ -30,7 +35,7 @@ export function tokenize(text: string): Token[] {
     }
     if (text[at] === '"') {
       const end = closingQuote(text, at);
-      tokens.push({ kind: 'string', text: text.slice(at + 1, end), start });
+      tokens.push({ kind: 'string', text: withPlainQuotes(text.slice(at + 1, end)), start });
       at = end + 1;
       continue;
     }
@@ -68,6 +73,11 @@ function closingQuote(text: string, start: number): number {
     throw syntaxError(text, start, 'A quoted text is not closed');
   }
   return escaped;
+}
+
+/** Takes the backslashes in front of quotes away. Pairs of backslashes stay as they are. */
+function withPlainQuotes(text: string): string {
+  return text.replace(/\\([^])/g, (escape, character) => (character === '"' ? '"' : escape));
 }
 
 export function rulesetError(message: string): DeequError {

@@ -403,7 +403,7 @@ test('rules that compare need a condition', async () => {
         rule,
         'failed',
         {},
-        unsupported('RowCountMatch rule requires a number-based condition'),
+        unsupported('RowCountMatch needs a condition on a number, such as > 0.9'),
       ],
     ],
     { ref: data },

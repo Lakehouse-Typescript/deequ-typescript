@@ -73,32 +73,12 @@ test('some rule types support thresholds and where clauses', () => {
   ]);
 });
 
-test('some rule types are left out at row level in composite rules', () => {
-  assert.deepEqual(
-    ruleTypes
-      .filter(({ isExcludedAtRowLevelInCompositeRules }) => isExcludedAtRowLevelInCompositeRules)
-      .map(({ ruleTypeName, parameters }) => [ruleTypeName, parameters.length]),
-    [['Completeness', 1], ['Uniqueness', 1], ['ReferentialIntegrity', 2], ['DatasetMatch', 2]],
-  );
-});
-
-test('rule types look at a table, a column or files', () => {
-  assert.deepEqual(namesWhere(({ scope }) => scope === 'table'), [
-    'RowCount',
-    'DuplicateRowCount',
-    'ColumnCount',
-    'ColumnNamesMatchPattern',
-    'CustomSql',
-    'ReferentialIntegrity',
-    'DatasetMatch',
-    'SchemaMatch',
-  ]);
-  assert.deepEqual(namesWhere(({ scope }) => scope === 'file'), [
-    'FileMatch',
-    'FileUniqueness',
-    'FileFreshness',
-    'FileSize',
-  ]);
+test('some rule types are only known here', () => {
+  for (const name of ['InterquartileRange', 'Kurtosis', 'Range', 'Skewness', 'ZerosCount']) {
+    const { parameters, returnTypes, isWhereClauseSupported } = findRuleType(name, 1)!;
+    assert.deepEqual(parameters.map((parameter) => parameter.name), ['TargetColumn']);
+    assert.deepEqual([returnTypes, isWhereClauseSupported], [['number'], true]);
+  }
 });
 
 test('rule types say what they are for and what they return', () => {

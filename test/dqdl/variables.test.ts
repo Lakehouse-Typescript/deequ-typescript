@@ -1,14 +1,22 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { conditionOf } from '../../src/dqdl/model/rule.ts';
+import { EvaluateDataQuality, ruleOutcomesAsRows } from '../../src/dqdl/evaluate.ts';
+import { DQRuleParameterValue } from '../../src/dqdl/model/parameter.ts';
+import { conditionOf, DQRule } from '../../src/dqdl/model/rule.ts';
+import { DQRuleset } from '../../src/dqdl/model/ruleset.ts';
 import {
   QuotedStringOperand,
+  StringBasedCondition,
   VariableReferenceOperand,
 } from '../../src/dqdl/model/string-condition.ts';
+import { column } from '../helpers.ts';
 import { parse, rejects } from './parse.ts';
 
-const sorted = (dqdl: string): string =>
-  conditionOf(parse(dqdl).rules[0], 'string').toSortedString();
+/** The texts that the only rule compares with. */
+const textsOf = (dqdl: string): string[] =>
+  conditionOf(parse(dqdl).rules[0], 'string').operands.map((operand) =>
+    operand.kind === 'text' ? operand.value : String(operand),
+  );
 
 describe('variables', () => {
   test('are printed and can be read again', () => {
@@ -27,19 +35,33 @@ describe('variables', () => {
   test('are defined once, and without others inside', () => {
     rejects(
       'var = "first value"\nvar = "second value"\nRules = [ CustomSql $var ]',
-      "Variable 'var' is already defined",
+      "line 2:0 Variable 'var' is already defined",
     );
     const statuses = 'allowed_statuses = ["Active", "Pending", "Closed"]';
     rejects(
       `${statuses}\n${statuses}\nRules = [ ColumnValues "colA" in $allowed_statuses ]`,
-      "Variable 'allowed_statuses' is already defined",
+      "line 2:0 Variable 'allowed_statuses' is already defined",
     );
     rejects(
       'inner_var = "inner"\nouter_var = "outer $inner_var"\nRules = [ CustomSql $outer_var ]',
-      "Nested variables are not supported in variable 'outer_var'",
+      "line 2:0 Nested variables are not supported in variable 'outer_var'",
     );
-    rejects('_x = "a" Rules = [ RowCount > 1 ]', "Variable name '_x' cannot start with '.' or '_'");
-    rejects('.x = "a" Rules = [ RowCount > 1 ]', "Variable name '.x' cannot start with '.' or '_'");
+    for (const name of ['_x', '.x']) {
+      const message = `line 1:0 Variable name '${name}' cannot start with '.' or '_'`;
+      rejects(`${name} = "a" Rules = [ RowCount > 1 ]`, message);
+    }
+  });
+
+  test('of rulesets that are built by hand have the same limits', () => {
+    for (const [variables, message] of [
+      [{ _x: 'a' }, "Variable name '_x' cannot start with '.' or '_'"],
+      [{ 'a b': 'a' }, "Variable name 'a b' is not a word that can be a name"],
+      [{ Rules: 'a' }, "Variable name 'Rules' is not a word that can be a name"],
+      [{ x: [] }, "Variable 'x' is an empty list"],
+      [{ x: ['$y'] }, "Nested variables are not supported in variable 'x'"],
+    ] as [Record<string, string | string[]>, string][]) {
+      assert.throws(() => new DQRuleset([], { variables }), { code: 'INVALID_RULESET', message });
+    }
   });
 
   test('need not be used, but have to exist', () => {
@@ -53,45 +75,31 @@ describe('variables', () => {
     }
     rejects(
       `${codes}\n${more}\nRules = [ ColumnValues "product_code" not in $invalid_codes2 ]`,
-      'Error resolving condition: Variable not found: invalid_codes2',
+      "line 3:10 There is no variable 'invalid_codes2'",
     );
-    rejects(
-      'Rules = [ CustomSql $sqlString ]',
-      'Error resolving parameters: Variable not found: sqlString',
-    );
+    rejects('Rules = [ CustomSql $sqlString ]', "line 1:10 There is no variable 'sqlString'");
+    rejects('Rules = [ CustomSql $toString ]', "line 1:10 There is no variable 'toString'");
   });
 });
 
 describe('in conditions', () => {
   test('lists stand for their values', () => {
-    for (const [variable, list, rule, condition] of [
-      [
-        'locationVariable',
-        '["YYZ14", "b", "c"]',
-        'ColumnValues "Location-id" in',
-        'in ["YYZ14","b","c"]',
-      ],
-      ['str_arr', '["a", "b", "c"]', 'ColumnValues "order-id" in', 'in ["a","b","c"]'],
-      [
-        'invalid_codes',
-        '["X1", "Y2", "Z3"]',
-        'ColumnValues "product_code" not in',
-        'not in ["X1","Y2","Z3"]',
-      ],
+    for (const [variable, list, rule] of [
+      ['locationVariable', '["YYZ14","b","c"]', 'ColumnValues "Location-id" in'],
+      ['str_arr', '["a","b","c"]', 'ColumnValues "order-id" in'],
+      ['invalid_codes', '["X1","Y2","Z3"]', 'ColumnValues "product_code" not in'],
     ]) {
       const [withVariable] = parse(`${variable} = ${list}\nRules = [ ${rule} $${variable} ]`).rules;
       const [without] = parse(`Rules = [ ${rule} ${list} ]`).rules;
       assert.equal(String(withVariable), `${rule} $${variable}`);
-      assert.equal(String(without), `${rule.replace(/(not )?in$/, '')}${condition}`);
-      assert.equal(conditionOf(withVariable, 'string').toSortedString(), condition);
-      assert.equal(conditionOf(without, 'string').toSortedString(), condition);
+      assert.equal(String(without), `${rule} ${list}`);
       assert.deepEqual(withVariable.condition?.operands, without.condition?.operands);
     }
   });
 
   test('every rule has its own', () => {
     const { rules } = parse(
-      'codes = ["A1", "B2", "C3"]\nstatuses = ["active", "pending", "inactive"]\nRules = [\n' +
+      'codes = ["A1", "B2", "C3"]\nstatuses = ["active", "pending"]\nRules = [\n' +
         '    ColumnValues "product_code" in $codes,\n    ColumnValues "status" in $statuses\n]',
     );
     assert.deepEqual(rules.map(String), [
@@ -99,62 +107,37 @@ describe('in conditions', () => {
       'ColumnValues "status" in $statuses',
     ]);
     assert.deepEqual(
-      rules.map((rule) => conditionOf(rule, 'string').toSortedString()),
-      ['in ["A1","B2","C3"]', 'in ["active","inactive","pending"]'],
+      rules.map((rule) => conditionOf(rule, 'string').operands.map(String)),
+      [['"A1"', '"B2"', '"C3"'], ['"active"', '"pending"']],
     );
   });
 
   test('quotes and backslashes in lists are read as in conditions', () => {
-    const special = 'hello!@#$%^&*()';
-    for (const [list, operands, text] of [
-      [
-        `["don't", "won't", "can't"]`,
-        [String.raw`don\'t`, String.raw`won\'t`, String.raw`can\'t`],
-        String.raw`in ["can\'t","don\'t","won\'t"]`,
-      ],
-      [
-        String.raw`["don\'t", "won\'t", "can\'t"]`,
-        [String.raw`don\'t`, String.raw`won\'t`, String.raw`can\'t`],
-        String.raw`in ["can\'t","don\'t","won\'t"]`,
-      ],
-      [
-        String.raw`["something\'s vs another's"]`,
-        [String.raw`something\'s vs another\'s`],
-        String.raw`in ["something\'s vs another\'s"]`,
-      ],
-      ['[""]', [''], 'in [""]'],
-      [String.raw`["\\"]`, ['\\'], 'in ["\\"]'],
-      [String.raw`["\\\\'"]`, [String.raw`\\'`], String.raw`in ["\\'"]`],
-      [`["${special}"]`, [special], `in ["${special}"]`],
-      [
-        `["${special}'s world"]`,
-        [String.raw`${special}\'s world`],
-        String.raw`in ["${special}\'s world"]`,
-      ],
+    for (const [list, values] of [
+      [`["don't", "won't"]`, ["don't", "won't"]],
+      [String.raw`["don\'t", "won\'t"]`, ["don't", "won't"]],
+      [String.raw`["say \"hi\""]`, ['say "hi"']],
+      ['[""]', ['']],
+      [String.raw`["\\"]`, ['\\']],
+      [String.raw`["\\\\'"]`, [String.raw`\\'`]],
     ] as const) {
       const direct = `Rules = [ ColumnValues "order-id" in ${list} ]`;
       const variable = `str_arr = ${list}\nRules = [ ColumnValues "order-id" in $str_arr ]`;
-      for (const dqdl of [direct, variable]) {
-        const condition = conditionOf(parse(dqdl).rules[0], 'string');
-        assert.deepEqual(
-          condition.operands.map((part) => part instanceof QuotedStringOperand && part.operand),
-          operands,
-        );
-        assert.equal(condition.toSortedString(), text);
-      }
+      assert.deepEqual(textsOf(direct), values);
+      assert.deepEqual(textsOf(variable), values);
+      assert.deepEqual(parse(String(parse(variable))), parse(variable));
     }
   });
 
   test('can stand for one value', () => {
-    const variable = `name = "it's"`;
-    for (const [condition, text] of [
-      ['= $name', String.raw`= "it\'s"`],
-      ['!= $name', String.raw`!= "it\'s"`],
-      ['in $name', String.raw`in ["it\'s"]`],
-      ['in [$name,"a",NULL]', String.raw`in ["a","it\'s",NULL]`],
-    ]) {
-      const dqdl = `${variable} Rules = [ ColumnValues "x" ${condition} ]`;
-      assert.equal(sorted(dqdl), text);
+    for (const [condition, texts] of [
+      ['= $name', ["it's"]],
+      ['!= $name', ["it's"]],
+      ['in $name', ["it's"]],
+      ['in [$name,"a",NULL]', ["it's", 'a', 'NULL']],
+    ] as const) {
+      const dqdl = `name = "it's" Rules = [ ColumnValues "x" ${condition} ]`;
+      assert.deepEqual(textsOf(dqdl), texts);
       assert.equal(String(parse(dqdl).rules[0]), `ColumnValues "x" ${condition}`);
     }
   });
@@ -177,8 +160,7 @@ describe('in conditions', () => {
     for (const operator of ['=', '!=']) {
       rejects(
         `codes = ["a", "b"] Rules = [ ColumnValues "x" ${operator} $codes ]`,
-        "Error resolving condition: Invalid variable type for 'codes': " +
-          'expected STRING, but got STRING_ARRAY',
+        "line 1:29 Variable 'codes' is a list, but a single text is needed",
       );
     }
   });
@@ -230,12 +212,10 @@ describe('in parameters', () => {
   });
 
   test('lists do not fit', () => {
-    const message =
-      "Error resolving parameters: Invalid variable type for 'invalidSqlString': " +
-      'expected STRING, but got STRING_ARRAY';
-    const variable = 'invalidSqlString = ["X1", "Y2", "Z3"]';
-    rejects(`${variable}\nRules = [ CustomSql $invalidSqlString ]`, message);
-    rejects(`${variable}\nAnalyzers = [ CustomSql $invalidSqlString ]`, message);
+    const variable = 'codes = ["X1", "Y2", "Z3"]';
+    const message = "Variable 'codes' is a list, but a single text is needed";
+    rejects(`${variable}\nRules = [ CustomSql $codes ]`, `line 2:10 ${message}`);
+    rejects(`${variable}\nAnalyzers = [ CustomSql $codes ]`, `line 2:14 ${message}`);
   });
 
   test('stay as they are inside of quotes', () => {
@@ -266,16 +246,57 @@ describe('in tags', () => {
     assert.deepEqual(rule.tags, { timeZone: 'Asia/Dubai' });
     assert.equal(String(rule), 'FileFreshness > "19:30" with timeZone = $zone');
     const [date] = conditionOf(rule, 'date').operands;
-    assert.equal(date.evaluate()?.toISOString().slice(11, 16), '15:30');
+    const time = date.evaluate(new Date('2024-07-15T02:30Z'), rule.tags.timeZone);
+    assert.deepEqual(time, new Date('2024-07-15T15:30Z'));
   });
 
   test('have to be a text that exists', () => {
     const rules = 'Rules = [ FileFreshness > "19:30" with timeZone = $zone ]';
-    rejects(rules, 'Error resolving tags: Variable not found: zone');
+    rejects(rules, "line 1:10 There is no variable 'zone'");
     rejects(
       `zone = ["UTC"] ${rules}`,
-      "Error resolving tags: Invalid variable type for 'zone': " +
-        'expected STRING, but got STRING_ARRAY',
+      "line 1:25 Variable 'zone' is a list, but a single text is needed",
     );
+  });
+});
+
+describe('in rulesets that are built by hand', () => {
+  const inList = new DQRule('ColumnValues', {
+    parameters: { TargetColumn: 'x' },
+    condition: new StringBasedCondition('in', [new VariableReferenceOperand('allowed')]),
+  });
+  const ofColumn = new DQRule('IsComplete', {
+    parameters: { TargetColumn: new DQRuleParameterValue('', { variable: 'name' }) },
+  });
+  const outcomesFor = async (variables: Readonly<Record<string, string | readonly string[]>>) =>
+    ruleOutcomesAsRows(
+      await EvaluateDataQuality.process(
+        column('x STRING', ['a', 'b', 'c']),
+        new DQRuleset([inList, ofColumn], { variables }),
+      ),
+    ).map(({ Rule, Outcome, FailureReason }) => [Rule, Outcome, FailureReason]);
+
+  test('variables get their values when the rules are evaluated', async () => {
+    assert.deepEqual(await outcomesFor({ allowed: ['a', 'b', 'c'], name: 'x' }), [
+      ['ColumnValues "x" in $allowed', 'Passed', null],
+      ['IsComplete $name', 'Passed', null],
+    ]);
+    assert.deepEqual((await outcomesFor({ allowed: 'a', name: 'x' }))[0], [
+      'ColumnValues "x" in $allowed',
+      'Failed',
+      'Value: 0.3333333333333333 does not meet the constraint requirement!',
+    ]);
+  });
+
+  test('a rule fails when its variable does not exist or does not fit', async () => {
+    const reason = 'Rule (or nested rule) not supported due to: ';
+    assert.deepEqual(await outcomesFor({ name: ['x'] }), [
+      ['ColumnValues "x" in $allowed', 'Failed', `${reason}There is no variable 'allowed'`],
+      [
+        'IsComplete $name',
+        'Failed',
+        `${reason}Variable 'name' is a list, but a single text is needed`,
+      ],
+    ]);
   });
 });

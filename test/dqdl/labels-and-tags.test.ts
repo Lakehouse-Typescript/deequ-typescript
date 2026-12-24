@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { conditionOf, Tag } from '../../src/dqdl/model/rule.ts';
+import { conditionOf, DQRule, Tag } from '../../src/dqdl/model/rule.ts';
 import { parse, parseRule, parseRules, rejects, rejectsRule } from './parse.ts';
 
 const manyLabels = (count: number): string =>
@@ -17,6 +17,41 @@ describe('labels', () => {
       const rule = parseRule(`IsPrimaryKey "colZ" labels=[${labels}]`);
       assert.deepEqual(rule.labels, expected);
       assert.equal(String(rule), `IsPrimaryKey "colZ" labels=[${labels}]`);
+    }
+  });
+
+  test('stand before the threshold and the tags, as DQDL wants it', () => {
+    const labels = 'labels=["k"="v"]';
+    const text = `ColumnValues "a" > 1 where "b > 1" ${labels} with threshold > 0.5 with x = "1"`;
+    const rule = parseRule(
+      `ColumnValues "a" > 1 with threshold > 0.5 where "b > 1" with x = "1" ${labels}`,
+    );
+    assert.equal(String(rule), text);
+    assert.deepEqual(parseRule(text), rule);
+  });
+
+  test('can have quotes', () => {
+    const text = String.raw`IsComplete "a" labels=["say \"k\""="\"v\""]`;
+    const rule = parseRule(text);
+    assert.deepEqual(rule.labels, { 'say "k"': '"v"' });
+    assert.equal(String(rule), text);
+  });
+
+  test('of rules that are built by hand have the same limits', () => {
+    const parameters = { TargetColumn: 'a' };
+    const ten = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`k${i}`, 'v']));
+    for (const [labels, message] of [
+      [{ key: '' }, 'Label key or value cannot be empty'],
+      [
+        { key: 'v'.repeat(257) },
+        'Label value has length 257 exceeding the maximum length of 256 characters',
+      ],
+      [ten, 'Number of labels exceed maximum allowed (MAX: 10)'],
+    ] as const) {
+      assert.throws(
+        () => new DQRule('IsComplete', { parameters, labels, defaultLabels: { env: 'prod' } }),
+        { code: 'INVALID_RULESET', message },
+      );
     }
   });
 
@@ -47,10 +82,13 @@ describe('labels', () => {
       ['', 'Labels must have at least one label'],
       ['"key"=""', 'Label key or value cannot be empty'],
       ['""="value"', 'Label key or value cannot be empty'],
-      ['key=value', "line 1:38 Expected a text in quotes but found 'key'"],
     ]) {
-      rejectsRule(`IsPrimaryKey "colZ" labels=[${labels}]`, message);
+      rejectsRule(`IsPrimaryKey "colZ" labels=[${labels}]`, `line 1:30 ${message}`);
     }
+    rejectsRule(
+      'IsPrimaryKey "colZ" labels=[key=value]',
+      "line 1:38 Expected a text in quotes but found 'key'",
+    );
     const allowed = `IsPrimaryKey "colZ" labels=[${manyLabels(9)}, "${longKey.slice(1)}"="v"]`;
     assert.equal(String(parseRule(allowed)), allowed);
   });
@@ -187,15 +225,15 @@ describe('default labels', () => {
   test('count as labels of a rule', () => {
     const rules = 'Rules = [ IsPrimaryKey "id" ]';
     const tooMany = 'Number of labels exceed maximum allowed (MAX: 10)';
-    rejects(`DefaultLabels=[${manyLabels(11)}]\n${rules}`, tooMany);
+    rejects(`DefaultLabels=[${manyLabels(11)}]\n${rules}`, `line 1:0 ${tooMany}`);
     rejects(
       `DefaultLabels=[${manyLabels(10)}]\nRules = [ IsPrimaryKey "id" labels=["key"="val"] ]`,
-      tooMany,
+      `line 2:28 ${tooMany}`,
     );
     assert.equal(parse(`DefaultLabels=[${manyLabels(10)}] ${rules}`).rules.length, 1);
     rejects(
       `DefaultLabels=["key"="value", "key"="value2"]\n${rules}`,
-      'Duplicate label key. Key must be unique.',
+      'line 1:0 Duplicate label key. Key must be unique.',
     );
   });
 
@@ -269,8 +307,18 @@ describe('tags', () => {
   });
 
   test('can be built by hand', () => {
-    assert.deepEqual([new Tag('a', '"x"').value, new Tag('a', '5').value], ['x', '5']);
-    assert.equal(String(new Tag('a', '"x"')), 'with a = "x"');
-    assert.equal(new Tag('a', '$x', 'y').value, 'y');
+    const tags = [new Tag('format', 'yyyy-MM-dd'), new Tag('a', 'say "x"'), new Tag('b', '5', '5')];
+    assert.deepEqual(tags.map(String), [
+      'with format = "yyyy-MM-dd"',
+      String.raw`with a = "say \"x\""`,
+      'with b = 5',
+    ]);
+    const rule = new DQRule('IsComplete', { parameters: { TargetColumn: 'a' }, tags });
+    assert.deepEqual(rule.tags, { format: 'yyyy-MM-dd', a: 'say "x"', b: '5' });
+    assert.deepEqual(parseRule(String(rule)).tags, rule.tags);
+    assert.throws(() => new Tag('time zone', 'UTC'), {
+      code: 'INVALID_ARGUMENT',
+      message: "'time zone' is not a word that can be the name of a tag",
+    });
   });
 });

@@ -1,9 +1,13 @@
+import { isPlainParameter, quote } from './text.ts';
+import { textOf, type Variables } from './variables.ts';
+
+/** How a parameter is written, when it is not just a value in quotes. */
 export interface ParameterOptions {
   /** Whether the value stands in quotes. Default: true. */
   readonly isQuoted?: boolean;
   /** `of` or `and` in front of the value. */
-  readonly connectorWord?: string;
-  /** The variable that the value comes from. */
+  readonly connectorWord?: 'of' | 'OF' | 'and' | 'AND';
+  /** The variable that the value comes from. The value can be left empty then. */
   readonly variable?: string;
 }
 
@@ -11,7 +15,7 @@ export interface ParameterOptions {
 export class DQRuleParameterValue {
   readonly value: string;
   readonly isQuoted: boolean;
-  readonly connectorWord?: string;
+  readonly connectorWord?: ParameterOptions['connectorWord'];
   readonly variable?: string;
 
   constructor(value: string, options: ParameterOptions = {}) {
@@ -21,24 +25,24 @@ export class DQRuleParameterValue {
     this.variable = options.variable;
   }
 
+  /** The parameter with the value of its variable, unless it has one already. */
+  resolve(variables: Variables): DQRuleParameterValue {
+    return this.variable === undefined || this.value !== ''
+      ? this
+      : new DQRuleParameterValue(textOf(variables, this.variable), this);
+  }
+
+  /** The parameter as DQDL text. */
   toString(): string {
     const { value, isQuoted, connectorWord, variable } = this;
-    const text = variable === undefined ? (isQuoted ? `"${value}"` : value) : `$${variable}`;
+    const word = isQuoted || !isPlainParameter(value) ? quote(value) : value;
+    const text = variable === undefined ? word : `$${variable}`;
     return connectorWord === undefined ? text : `${connectorWord} ${text}`;
   }
 }
 
 /** Parameters by name. */
 export type DQParameters = Readonly<Record<string, DQRuleParameterValue>>;
-
-/** Turns plain texts into quoted parameters. */
-export function parameterValues(
-  parameters: Readonly<Record<string, string | DQRuleParameterValue>>,
-): DQParameters {
-  return mapValues(parameters, (value) =>
-    typeof value === 'string' ? new DQRuleParameterValue(value) : value,
-  );
-}
 
 export function mapValues<From, To>(
   record: Readonly<Record<string, From>>,

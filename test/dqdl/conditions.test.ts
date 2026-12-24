@@ -4,9 +4,9 @@ import {
   CurrentDate,
   CurrentDateExpression,
   DateBasedCondition,
-  type DateExpression,
   NullDateExpression,
   StaticDate,
+  StaticDateTime,
 } from '../../src/dqdl/model/date-condition.ts';
 import {
   Duration,
@@ -27,8 +27,6 @@ import {
   KeywordStringOperand,
   QuotedStringOperand,
   StringBasedCondition,
-  type StringConditionOperator,
-  type StringKeyword,
 } from '../../src/dqdl/model/string-condition.ts';
 import { parseRule, parseRules, rejectsRule } from './parse.ts';
 
@@ -116,20 +114,40 @@ describe('numbers', () => {
     }
   });
 
-  test('lists are sorted by number', () => {
-    const operand = (value: string | null) =>
-      value === null ? new NullNumericOperand() : new AtomicNumberOperand(value);
-    for (const [operator, operands, text, sorted] of [
-      ['in', ['15', '10', '20', '5'], 'in [15,10,20,5]', 'in [5,10,15,20]'],
-      ['in', ['1.5', '1.0', '2.0', '0.5'], 'in [1.5,1.0,2.0,0.5]', 'in [0.5,1.0,1.5,2.0]'],
-      ['not in', ['15', '10', '20', '5'], 'not in [15,10,20,5]', 'not in [5,10,15,20]'],
-      ['in', ['15', '10', null, '20', '5'], 'in [15,10,NULL,20,5]', 'in [5,10,15,20,NULL]'],
-      ['in', ['15', '10', null, null, '5'], 'in [15,10,NULL,NULL,5]', 'in [5,10,15,NULL,NULL]'],
-      ['between', ['10', '5'], 'between 10 and 5', 'between 10 and 5'],
+  test('conditions can be built with plain numbers', () => {
+    for (const [operator, operands, text] of [
+      ['in', [15, 10.5, new NullNumericOperand(), -2], 'in [15,10.5,NULL,-2]'],
+      ['not in', [1, 1], 'not in [1,1]'],
+      ['between', [0, new AtomicNumberOperand('1.0')], 'between 0 and 1.0'],
+      ['>', [0.95], '> 0.95'],
     ] as const) {
-      const condition = new NumberBasedCondition(operator, operands.map(operand));
-      assert.equal(String(condition), text);
-      assert.equal(condition.toSortedString(), sorted);
+      assert.equal(String(new NumberBasedCondition(operator, operands)), text);
+    }
+    const condition = new NumberBasedCondition('between', [0.5, 1]);
+    const outcomes = [0.5, 0.75, 1].map((value) => condition.evaluate(value));
+    assert.deepEqual(outcomes, [false, true, false]);
+  });
+
+  test('are written without an exponent, which DQDL does not have', () => {
+    for (const [number, text] of [
+      [1e-7, '0.0000001'],
+      [-1.25e-9, '-0.00000000125'],
+      [1e21, '1000000000000000000000'],
+      [-1.5e22, '-15000000000000000000000'],
+      [0.1, '0.1'],
+    ] as const) {
+      const operand = new AtomicNumberOperand(number);
+      assert.equal(String(operand), text);
+      assert.equal(operand.value, number);
+    }
+  });
+
+  test('have to be numbers', () => {
+    for (const operand of ['abc', '1e5', '.5', '', NaN, Infinity]) {
+      assert.throws(() => new AtomicNumberOperand(operand), {
+        code: 'INVALID_ARGUMENT',
+        message: `'${operand}' is not a number that a rule can have`,
+      });
     }
   });
 });
@@ -189,6 +207,20 @@ describe('number expressions', () => {
     }
   });
 
+  test('built by hand have the parentheses that they need', () => {
+    const difference = new BinaryExpressionOperand('-', 5, 2);
+    for (const [expression, text, value] of [
+      [new BinaryExpressionOperand('-', 10, difference), '10 - (5 - 2)', 7],
+      [new BinaryExpressionOperand('-', difference, 10), '5 - 2 - 10', -7],
+      [new BinaryExpressionOperand('*', 2, difference, true), '(2 * (5 - 2))', 6],
+    ] as const) {
+      assert.equal(String(expression), text);
+      assert.equal(evaluateOperand(expression), value);
+      const condition = conditionOf(parseRule(`RowCount = ${text}`), 'number');
+      assert.deepEqual(condition, new NumberBasedCondition('=', [expression]));
+    }
+  });
+
   test('NULL has no value', () => {
     const condition = conditionOf(parseRule('ColumnValues "a" > null'), 'number');
     assert.equal(String(condition), '> NULL');
@@ -200,64 +232,33 @@ describe('number expressions', () => {
 });
 
 describe('texts', () => {
-  const condition = (operator: StringConditionOperator, ...operands: string[]) =>
-    new StringBasedCondition(
-      operator,
-      operands.map((operand) =>
-        /^[A-Z_]{2,}$/.test(operand)
-          ? new KeywordStringOperand(operand as StringKeyword)
-          : new QuotedStringOperand(operand),
-      ),
-    );
-
-  test('lists are sorted, with keywords last', () => {
-    for (const [built, text, sorted] of [
-      [condition('in', 'd', 'a', 'b', 'c'), 'in ["d","a","b","c"]', 'in ["a","b","c","d"]'],
-      [
-        condition('not in', 'd', 'a', 'b', 'c'),
-        'not in ["d","a","b","c"]',
-        'not in ["a","b","c","d"]',
-      ],
-      [
-        condition('in', 'z', 'a', 'WHITESPACES_ONLY', 'EMPTY', 'c', 'NULL'),
-        'in ["z","a",WHITESPACES_ONLY,EMPTY,"c",NULL]',
-        'in ["a","c","z",EMPTY,NULL,WHITESPACES_ONLY]',
-      ],
+  test('conditions can be built with plain texts', () => {
+    const nothing = new KeywordStringOperand('NULL');
+    for (const [operator, operands, text] of [
+      ['in', ['d', 'a', nothing, 'b c'], 'in ["d","a",NULL,"b c"]'],
+      ['not in', [new QuotedStringOperand('d'), 'a'], 'not in ["d","a"]'],
+      ['=', ['say "hi"'], String.raw`= "say \"hi\""`],
+      ['!=', [String.raw`C:\dir`], String.raw`!= "C:\\dir"`],
+      ['matches', [String.raw`\d+ "\w"`], String.raw`matches "\d+ \"\w\""`],
     ] as const) {
-      assert.equal(String(built), text);
-      assert.equal(built.toSortedString(), sorted);
-      assert.equal(built.toSortedString({ lowerCase: false }), sorted);
-      assert.equal(built.toSortedString({ lowerCase: true }), sorted);
+      const condition = new StringBasedCondition(operator, operands);
+      assert.equal(String(condition), text);
+      const read = conditionOf(parseRule(`ColumnValues "a" ${text}`), 'string');
+      assert.deepEqual(read, condition);
     }
   });
 
-  test('lists can be sorted in lower case', () => {
-    assert.equal(
-      condition('in', 'D', 'a', 'C', 'b').toSortedString({ lowerCase: true }),
-      'in ["a","b","c","d"]',
-    );
-    const list = condition('in', 'Z', 'a', 'WHITESPACES_ONLY', 'EMPTY', 'C', 'NULL', 's');
-    assert.equal(
-      list.toSortedString({ lowerCase: true }),
-      'in ["a","c","s","z",EMPTY,NULL,WHITESPACES_ONLY]',
-    );
-    const rule = parseRule(
-      'ColumnValues "samCol" in ["B", "a", "C", NULL, EMPTY, WHITESPACES_ONLY ] ' +
-        'with ignoreCase = "true"',
-    );
-    const parsed = conditionOf(rule, 'string');
-    assert.equal(String(parsed), 'in ["B","a","C",NULL,EMPTY,WHITESPACES_ONLY]');
-    assert.equal(parsed.toSortedString(), 'in ["B","C","a",EMPTY,NULL,WHITESPACES_ONLY]');
-    assert.equal(
-      parsed.toSortedString({ lowerCase: true }),
-      'in ["a","b","c",EMPTY,NULL,WHITESPACES_ONLY]',
-    );
+  test('a pattern has to be a text', () => {
+    assert.throws(() => new StringBasedCondition('matches', [new KeywordStringOperand('NULL')]), {
+      code: 'INVALID_ARGUMENT',
+      message: 'A pattern has to be a text, not NULL',
+    });
   });
 
-  /** The operands and the texts that they mean. */
+  /** What stands between the quotes and what it means. */
   const textsOf = (rule: string) =>
     conditionOf(parseRule(rule), 'string').operands.map((operand) =>
-      operand instanceof QuotedStringOperand ? [operand.operand, operand.value] : [],
+      operand.kind === 'text' ? [operand.text, operand.value] : [],
     );
 
   test('can have quotes, commas and rules inside', () => {
@@ -274,44 +275,32 @@ describe('texts', () => {
     }
   });
 
-  test('have a backslash before single quotes', () => {
+  test('can have a backslash before single quotes', () => {
     const special = 'hello!@#$%^&*()';
-    for (const [written, operand, value = operand] of [
-      ["don't", String.raw`don\'t`, "don't"],
-      [String.raw`don\'t`, String.raw`don\'t`, "don't"],
-      [
-        String.raw`something\'s vs another's`,
-        String.raw`something\'s vs another\'s`,
-        "something's vs another's",
-      ],
-      ['', ''],
-      [special, special],
-      [`${special}'s world`, String.raw`${special}\'s world`, `${special}'s world`],
+    for (const [written, value = written] of [
+      ["don't"],
+      [String.raw`don\'t`, "don't"],
+      [String.raw`something\'s vs another's`, "something's vs another's"],
+      [''],
+      [special],
+      [`${special}'s world`],
     ]) {
       const rule = 'ColumnValues "order-id"';
-      assert.deepEqual(textsOf(`${rule} = "${written}"`), [[operand, value]], written);
-      assert.deepEqual(textsOf(`${rule} in ["${written}"]`), [[operand, value]], written);
-      const sorted = (text: string) => conditionOf(parseRule(text), 'string').toSortedString();
-      assert.equal(sorted(`${rule} = "${written}"`), `= "${operand}"`);
-      assert.equal(sorted(`${rule} in ["${written}"]`), `in ["${operand}"]`);
+      assert.deepEqual(textsOf(`${rule} = "${written}"`), [[written, value]], written);
+      assert.deepEqual(textsOf(`${rule} in ["${written}"]`), [[written, value]], written);
     }
   });
 
-  test('lose backslashes in lists only', () => {
+  test('two backslashes are one', () => {
     const rule = 'ColumnValues "order-id"';
-    const [two, four] = ['\\\\', '\\\\\\\\'];
-    assert.deepEqual(textsOf(`${rule} = "${two}"`), [[two, '\\']]);
-    assert.deepEqual(textsOf(`${rule} in ["${two}"]`), [['\\', '\\']]);
-    assert.deepEqual(textsOf(`${rule} = "${four}'"`), [[`${four}'`, `${two}'`]]);
-    assert.deepEqual(textsOf(`${rule} in ["${four}'"]`), [[`${two}'`, `${two}'`]]);
-  });
-
-  test('sorted lists compare the texts with their backslashes', () => {
-    const rule = parseRule(`ColumnValues "order-id" in ["don't", "won't", "can't"]`);
-    assert.equal(
-      conditionOf(rule, 'string').toSortedString(),
-      String.raw`in ["can\'t","don\'t","won\'t"]`,
-    );
+    for (const condition of ['= "?"', 'in ["?"]']) {
+      const written = [String.raw`\\`, String.raw`\\\\'`, String.raw`\\\"`];
+      const values = ['\\', String.raw`\\'`, String.raw`\"`];
+      written.forEach((text, i) => {
+        const [[, value]] = textsOf(`${rule} ${condition.replace('?', text)}`);
+        assert.equal(value, values[i], text);
+      });
+    }
   });
 
   test('are printed as they were written', () => {
@@ -322,17 +311,13 @@ describe('texts', () => {
     ]) {
       assert.equal(String(parseRule(text)), text);
     }
-    assert.deepEqual(
-      textsOf(String.raw`ColumnValues "a" matches "\d+'"`),
-      [[String.raw`\d+\'`, String.raw`\d+'`]],
-    );
+    const pattern = String.raw`\d+'`;
+    assert.deepEqual(textsOf(`ColumnValues "a" matches "${pattern}"`), [[pattern, pattern]]);
   });
 });
 
 describe('dates', () => {
-  const [day2020, day2021, day2022, day2023] = [2020, 2021, 2022, 2023].map(
-    (year) => new StaticDate(`${year}-01-01`),
-  );
+  const day2023 = new StaticDate('2023-01-01');
   const lastDay = new StaticDate('2023-12-31');
   const now = new CurrentDate();
   const before = (amount: number, unit: DurationUnit) =>
@@ -367,35 +352,16 @@ describe('dates', () => {
       ['!=', [day2023], '!= "2023-01-01"'],
       ['=', [before(2, 'days')], '= (now() - 2 days)'],
     ] as const) {
-      const condition = new DateBasedCondition(operator, operands);
-      assert.equal(String(condition), text);
-      assert.equal(condition.toSortedString(), text);
+      assert.equal(String(new DateBasedCondition(operator, operands)), text);
     }
   });
 
-  test('lists are sorted by their text', () => {
-    const mixed = [day2023, now, before(2, 'days'), after(72, 'hours')];
-    const days = [day2023, day2022, day2021, day2020];
-    const withNull: DateExpression[] = [day2023, day2022, day2021, new NullDateExpression()];
-    const mixedText = '"2023-01-01",now(),(now() - 2 days),(now() + 72 hours)';
-    const mixedSorted = '"2023-01-01",(now() + 72 hours),(now() - 2 days),now()';
-    const daysText = '"2023-01-01","2022-01-01","2021-01-01","2020-01-01"';
-    const daysSorted = '"2020-01-01","2021-01-01","2022-01-01","2023-01-01"';
-    for (const [operator, operands, text, sorted] of [
-      ['in', mixed, mixedText, mixedSorted],
-      ['in', days, daysText, daysSorted],
-      ['not in', mixed, mixedText, mixedSorted],
-      ['not in', days, daysText, daysSorted],
-      [
-        'in',
-        withNull,
-        '"2023-01-01","2022-01-01","2021-01-01",NULL',
-        '"2021-01-01","2022-01-01","2023-01-01",NULL',
-      ],
-    ] as const) {
-      const condition = new DateBasedCondition(operator, operands);
-      assert.equal(String(condition), `${operator} [${text}]`);
-      assert.equal(condition.toSortedString(), `${operator} [${sorted}]`);
+  test('lists can have days, times and NULL', () => {
+    const nothing = new NullDateExpression();
+    const operands = [day2023, now, before(2, 'days'), after(72, 'hours'), nothing];
+    const text = '["2023-01-01",now(),(now() - 2 days),(now() + 72 hours),NULL]';
+    for (const operator of ['in', 'not in'] as const) {
+      assert.equal(String(new DateBasedCondition(operator, operands)), `${operator} ${text}`);
     }
   });
 
@@ -447,6 +413,10 @@ describe('dates', () => {
       code: 'INVALID_RULESET',
       message: "'2022-02-30' is not a date",
     });
+    assert.throws(() => new StaticDate('1.2.2022'), {
+      code: 'INVALID_ARGUMENT',
+      message: "'1.2.2022' is not a date like 2024-01-31",
+    });
   });
 
   test('now() is the clock by default', (t) => {
@@ -486,8 +456,7 @@ describe('dates', () => {
 describe('times of the day', () => {
   const NOW = Date.UTC(2024, 6, 15, 2, 30);
 
-  test('are those of today in their time zone', (t) => {
-    t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  test('are those of the current day in the time zone of the rule', () => {
     for (const [condition, ...moments] of [
       ['> "9:30 AM"', '2024-07-15T09:30Z'],
       ['> "9:30 AM" with timeZone = "UTC"', '2024-07-15T09:30Z'],
@@ -501,7 +470,9 @@ describe('times of the day', () => {
     ]) {
       const rule = parseRule(`FileFreshness "S3://PATH" ${condition}`);
       assert.deepEqual(
-        conditionOf(rule, 'date').operands.map((operand) => operand.evaluate()),
+        conditionOf(rule, 'date').operands.map((operand) =>
+          operand.evaluate(new Date(NOW), rule.tags.timeZone),
+        ),
         moments.map((moment) => new Date(moment)),
         condition,
       );
@@ -509,17 +480,29 @@ describe('times of the day', () => {
     }
   });
 
+  test('mean the day of the evaluation, not the one on which the rule was read', (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: NOW });
+    const [time] = conditionOf(parseRule('FileFreshness > "21:45"'), 'date').operands;
+    assert.deepEqual(time.evaluate(), new Date('2024-07-15T21:45Z'));
+    t.mock.timers.tick(24 * 60 * 60_000);
+    assert.deepEqual(time.evaluate(), new Date('2024-07-16T21:45Z'));
+  });
+
   test('have to exist', () => {
     for (const time of ['13:30 PM', '9:60 AM', '24:01', '99:99']) {
-      rejectsRule(
-        `FileFreshness > "${time}"`,
-        `Error Parsing Date: ${time}. It is not a time of the day.`,
-      );
+      const message = `'${time}' is not a time of the day`;
+      rejectsRule(`FileFreshness > "${time}"`, `line 1:10 ${message}`);
+      assert.throws(() => new StaticDateTime(time), { code: 'INVALID_RULESET', message });
     }
+    const message = "'America/New_Chicago' is not a known time zone";
     rejectsRule(
       'FileFreshness > "9:30 AM" with timeZone = "America/New_Chicago"',
-      'Error Parsing Time Zone: America/New_Chicago. It is not a known time zone.',
+      `line 1:10 ${message}`,
     );
+    assert.throws(() => new StaticDateTime('9:30 AM').evaluate(new Date(), 'America/New_Chicago'), {
+      code: 'INVALID_RULESET',
+      message,
+    });
   });
 
   test('are texts where a text is compared', () => {
@@ -543,9 +526,16 @@ describe('durations', () => {
     );
   });
 
+  test('have a whole number', () => {
+    for (const amount of [1.5, -1, NaN]) {
+      const message = `'${amount} days' does not have a whole number`;
+      assert.throws(() => days(amount), { code: 'INVALID_ARGUMENT', message });
+    }
+  });
+
   test('conditions are printed as DQDL', () => {
     const list = [hours(3), days(4), hours(96), days(7)];
-    for (const [operator, operands, text, sorted = text] of [
+    for (const [operator, operands, text] of [
       ['between', [hours(3), days(4)], 'between 3 hours and 4 days'],
       ['not between', [hours(3), days(4)], 'not between 3 hours and 4 days'],
       ['>', [hours(256)], '> 256 hours'],
@@ -554,22 +544,10 @@ describe('durations', () => {
       ['<=', [days(24)], '<= 24 days'],
       ['=', [days(10)], '= 10 days'],
       ['!=', [days(10)], '!= 10 days'],
-      [
-        'in',
-        list,
-        'in [3 hours,4 days,96 hours,7 days]',
-        'in [3 hours,4 days,7 days,96 hours]',
-      ],
-      [
-        'not in',
-        list,
-        'not in [3 hours,4 days,96 hours,7 days]',
-        'not in [3 hours,4 days,7 days,96 hours]',
-      ],
+      ['in', list, 'in [3 hours,4 days,96 hours,7 days]'],
+      ['not in', list, 'not in [3 hours,4 days,96 hours,7 days]'],
     ] as const) {
-      const condition = new DurationBasedCondition(operator, operands);
-      assert.equal(String(condition), text);
-      assert.equal(condition.toSortedString(), sorted);
+      assert.equal(String(new DurationBasedCondition(operator, operands)), text);
     }
   });
 
@@ -616,6 +594,6 @@ describe('sizes', () => {
       assert.ok(conditionOf(rule, 'size').operands.every(({ unit }) => unit === 'B'));
       assert.equal(String(rule), printed);
     }
-    rejectsRule('FileSize > 5.5', 'Error parsing condition for return type: SIZE');
+    rejectsRule('FileSize > 5.5', "line 1:10 '5.5 B' does not have a whole number");
   });
 });

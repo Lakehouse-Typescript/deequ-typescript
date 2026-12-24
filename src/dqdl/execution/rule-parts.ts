@@ -1,14 +1,11 @@
 import { type Assertion } from '../../constraints/factories.ts';
 import { isOne } from '../../checks/check.ts';
+import { doubleLiteral } from '../../constraints/conditions.ts';
 import { DOUBLE } from '../../types/data-type.ts';
 import { JavaFormat } from '../../sql/functions/java-format.ts';
 import { type DQRule, conditionOf } from '../model/rule.ts';
+import type { AtomicNumberOperand } from '../model/number-condition.ts';
 import { unsupported } from './plan.ts';
-
-/** Quotes inside of texts are written with a backslash in DQDL. */
-export function unescapeQuotes(text: string): string {
-  return text.replaceAll('\\"', '"');
-}
 
 /** The value of a parameter. */
 export function parameter(rule: DQRule, name: string): string {
@@ -16,19 +13,19 @@ export function parameter(rule: DQRule, name: string): string {
   if (value === undefined) {
     throw unsupported(`${rule.ruleType} rule requires a ${name} parameter`);
   }
-  return unescapeQuotes(value);
+  return value;
 }
 
 /** The columns that a rule is about. */
 export function targetColumns(rule: DQRule): string[] {
   return Object.entries(rule.parameters)
     .filter(([name]) => name.startsWith('TargetColumn'))
-    .map(([, value]) => unescapeQuotes(value));
+    .map(([, value]) => value);
 }
 
 /** The rows a rule looks at. */
 export function filterOf({ whereClause }: DQRule): { readonly where?: string } {
-  return whereClause === undefined ? {} : { where: unescapeQuotes(whereClause) };
+  return whereClause === undefined ? {} : { where: whereClause };
 }
 
 /** The condition of a rule on a number. */
@@ -40,6 +37,12 @@ export function numberAssertion(rule: DQRule): Assertion {
 /** The condition on the share of rows that are fine; all of them have to be unless it is given. */
 export function thresholdAssertion({ thresholdCondition }: DQRule): Assertion {
   return thresholdCondition === undefined ? isOne : (ratio) => thresholdCondition.evaluate(ratio);
+}
+
+/** Whole numbers beyond the range of a double keep all their digits. */
+export function numberLiteral({ operand, value }: AtomicNumberOperand): string {
+  const isBig = /^-?\d+$/.test(operand) && !Number.isSafeInteger(value);
+  return isBig ? operand : doubleLiteral(value);
 }
 
 /** How the metrics of some columns are named. */

@@ -177,7 +177,6 @@ test('rules that cannot be evaluated', async () => {
   const isDate = new StringBasedCondition('=', [new QuotedStringOperand('DATE')]);
   const ruleWith = (condition?: Condition) =>
     new DQRule('ColumnDataType', { parameters: { TargetColumn: 'x' }, condition });
-  const operands = [new QuotedStringOperand('DATE'), new QuotedStringOperand('LONG')];
   await testRules(data, [
     [
       'ColumnDataType "x" = "UNKNOWN_TYPE"',
@@ -201,22 +200,16 @@ test('rules that cannot be evaluated', async () => {
       unsupported('Unsupported rule format'),
     ],
     [
-      ruleWith(new StringBasedCondition('=', operands)),
-      'failed',
-      {},
-      unsupported('ColumnDataType rule requires exactly one data type operand'),
-    ],
-    [
       ruleWith(),
       'failed',
       {},
-      unsupported('ColumnDataType rule requires a string-based condition'),
+      unsupported('ColumnDataType needs a condition on a text, such as in ["a","b"]'),
     ],
     [
       new DQRule('ColumnDataType', { condition: isDate }),
       'failed',
       {},
-      unsupported('ColumnDataType rule requires a TargetColumn parameter'),
+      unsupported('ColumnDataType takes 1 parameter (TargetColumn), but has 0'),
     ],
   ]);
 });

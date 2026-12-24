@@ -1,9 +1,7 @@
 import { quoted } from '../../sql/quote.ts';
-import { AtomicNumberOperand } from '../model/number-condition.ts';
 import { conditionOf } from '../model/rule.ts';
 import { checkPlan, type Planner, unsupported } from './plan.ts';
-import { filterOf, numberAssertion, parameter } from './rule-parts.ts';
-import { numberLiteral } from './column-values.ts';
+import { filterOf, numberAssertion, numberLiteral, parameter } from './rule-parts.ts';
 import { emptyCheck } from './simple-rules.ts';
 
 /**
@@ -14,7 +12,7 @@ export const columnLengthPlan: Planner = (rule, context) => {
   const column = parameter(rule, 'TargetColumn');
   const condition = conditionOf(rule, 'number');
   const { operator, operands } = condition;
-  const numbers = operands.filter((operand) => operand instanceof AtomicNumberOperand);
+  const numbers = operands.filter((operand) => operand.kind === 'number');
   if (numbers.length < operands.length) {
     throw unsupported('ColumnLength rule only supports atomic operands in conditions.');
   }

@@ -1,21 +1,14 @@
-import { doubleLiteral } from '../../constraints/conditions.ts';
+import { isOne } from '../../checks/check.ts';
+import { messageOf } from '../../errors.ts';
 import type { Metric } from '../../metrics/metric.ts';
 import { quoted, textLiteral } from '../../sql/quote.ts';
 import type { ComparisonOperator } from '../model/condition.ts';
 import type { DateBasedCondition } from '../model/date-condition.ts';
-import {
-  AtomicNumberOperand,
-  type NumberBasedCondition,
-  NullNumericOperand,
-} from '../model/number-condition.ts';
+import type { NumberBasedCondition } from '../model/number-condition.ts';
 import type { DQRule } from '../model/rule.ts';
-import {
-  KeywordStringOperand,
-  QuotedStringOperand,
-  type StringBasedCondition,
-} from '../model/string-condition.ts';
+import type { StringBasedCondition, StringKeyword } from '../model/string-condition.ts';
 import { checkPlan, type Planner, type RuleContext, type RulePlan, unsupported } from './plan.ts';
-import { filterOf, parameter, thresholdAssertion } from './rule-parts.ts';
+import { filterOf, numberLiteral, parameter, thresholdAssertion } from './rule-parts.ts';
 import { emptyCheck } from './simple-rules.ts';
 
 /** `ColumnValues`: a condition that the values of a column have to meet. */
@@ -29,9 +22,7 @@ export const columnValuesPlan: Planner = (rule, context) => {
     case 'date':
       return compliancePlan(rule, context, dateSql(rule, condition));
     default:
-      throw unsupported(
-        `Unsupported condition type for ColumnValues rule: ${condition?.kind ?? 'none'}`,
-      );
+      throw unsupported('ColumnValues rule requires a condition on values');
   }
 };
 
@@ -52,8 +43,8 @@ function compliancePlan(rule: DQRule, context: RuleContext, sql: string): RulePl
 function numberPlan(rule: DQRule, context: RuleContext, condition: NumberBasedCondition): RulePlan {
   const column = parameter(rule, 'TargetColumn');
   const { operator, operands } = condition;
-  const numbers = operands.filter((operand) => operand instanceof AtomicNumberOperand);
-  const nulls = operands.filter((operand) => operand instanceof NullNumericOperand);
+  const numbers = operands.filter((operand) => operand.kind === 'number');
+  const nulls = operands.filter((operand) => operand.kind === 'null');
   if (numbers.length + nulls.length < operands.length) {
     throw unsupported(
       'ColumnValues rule only supports numeric operands or NULL keyword in conditions.',
@@ -65,19 +56,16 @@ function numberPlan(rule: DQRule, context: RuleContext, condition: NumberBasedCo
       ? `${operator.toUpperCase()} requires two operands.`
       : `ColumnValues ${operator} requires one number.`,
   );
+  const name = quoted(column);
+  const literals = numbers.map(numberLiteral);
+  const sql =
+    operator === 'not between'
+      ? `${name} IS NOT NULL AND (${name} <= ${literals[0]} OR ${name} >= ${literals[1]})`
+      : comparisonSql(operator, name, name, literals, hasNull);
   const isSetLike = hasNull || ['!=', 'in', 'not in', 'not between'].includes(operator);
   if (isSetLike || rule.thresholdCondition !== undefined) {
-    const name = quoted(column);
-    const literals = numbers.map(numberLiteral);
-    return compliancePlan(
-      rule,
-      context,
-      operator === 'not between'
-        ? `${name} IS NOT NULL AND (${name} <= ${literals[0]} OR ${name} >= ${literals[1]})`
-        : comparisonSql(operator, name, name, literals, hasNull),
-    );
+    return compliancePlan(rule, context, sql);
   }
-  const [lowerBound, upperBound] = numbers.map(({ value }) => value);
   const where = filterOf(rule);
   const assertion = (value: number) => condition.evaluate(value);
   const minimum = `Column.${column}.Minimum`;
@@ -103,8 +91,8 @@ function numberPlan(rule: DQRule, context: RuleContext, condition: NumberBasedCo
       return checkPlan(context, check, [minimum, maximum], { describe });
     }
     default: {
-      const bounds = { lowerBound, upperBound, includeLowerBound: false, includeUpperBound: false };
-      const check = empty.isContainedIn(column, bounds, where).isComplete(column, where);
+      const options = { ...where, columns: [column] };
+      const check = empty.satisfies(sql, String(rule), isOne, options).isComplete(column, where);
       return checkPlan(context, check, [`Column.${column}.ColumnValues.Compliance`], { describe });
     }
   }
@@ -115,12 +103,6 @@ function describeIncomplete(message: string, metric: Metric | undefined): string
   return metric?.name === 'Completeness' && metric.success
     ? 'Value: NULL does not meet the constraint requirement!'
     : message;
-}
-
-/** Whole numbers beyond the range of a double keep all their digits. */
-export function numberLiteral({ operand, value }: AtomicNumberOperand): string {
-  const isBig = /^-?\d+$/.test(operand) && !Number.isSafeInteger(value);
-  return isBig ? operand : doubleLiteral(value);
 }
 
 /** Checks that there are as many operands as the operator needs. */
@@ -182,13 +164,14 @@ function comparisonSql(
 
 function dateSql(rule: DQRule, { operator, operands }: DateBasedCondition): string {
   const column = quoted(parameter(rule, 'TargetColumn'));
+  const now = new Date();
   let dates: Date[];
   try {
-    dates = operands.map((operand) => operand.evaluate()).filter((date) => date !== null);
+    dates = operands
+      .map((operand) => operand.evaluate(now, rule.tags.timeZone))
+      .filter((date) => date !== null);
   } catch (error) {
-    throw unsupported(
-      `Invalid date operand in ColumnValues rule: ${error instanceof Error ? error.message : ''}`,
-    );
+    throw unsupported(`Invalid date operand in ColumnValues rule: ${messageOf(error)}`);
   }
   checkOperands(operator, dates.length, dates.length < operands.length, (isRange) => {
     const count = isRange ? 'exactly 2 date operands' : 'exactly 1 date operand';
@@ -208,7 +191,7 @@ function stringPlan(rule: DQRule, context: RuleContext, condition: StringBasedCo
   if (operator === 'matches' || operator === 'not matches') {
     const column = parameter(rule, 'TargetColumn');
     const [operand] = operands;
-    const pattern = operand instanceof QuotedStringOperand ? operand.value : String(operand);
+    const pattern = operand.kind === 'text' ? operand.value : String(operand);
     const check = emptyCheck(rule).hasPattern(
       column,
       operator === 'matches' ? `^${pattern}$` : `^(?!\\b${pattern}\\b).*$`,
@@ -220,10 +203,10 @@ function stringPlan(rule: DQRule, context: RuleContext, condition: StringBasedCo
   const column = quoted(parameter(rule, 'TargetColumn'));
   const isNegated = operator === '!=' || operator === 'not in';
   const keywords = operands
-    .filter((operand) => operand instanceof KeywordStringOperand)
+    .filter((operand) => operand.kind === 'keyword')
     .map(({ operand }) => (isNegated ? IS_NOT : IS)[operand](column));
   const texts = operands
-    .filter((operand) => operand instanceof QuotedStringOperand)
+    .filter((operand) => operand.kind === 'text')
     .map(({ value }) => textLiteral(value));
   if (texts.length > 0) {
     const list = texts.join(', ');
@@ -236,7 +219,7 @@ function stringPlan(rule: DQRule, context: RuleContext, condition: StringBasedCo
   return compliancePlan(rule, context, keywords.join(isNegated ? ' AND ' : ' OR '));
 }
 
-type KeywordSql = Readonly<Record<KeywordStringOperand['operand'], (column: string) => string>>;
+type KeywordSql = Readonly<Record<StringKeyword, (column: string) => string>>;
 
 const IS: KeywordSql = {
   NULL: (column) => `${column} IS NULL`,

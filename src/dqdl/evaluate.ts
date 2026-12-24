@@ -1,6 +1,6 @@
 import type { Check } from '../checks/check.ts';
 import { Dataset } from '../data/dataset.ts';
-import { messageOf } from '../errors.ts';
+import { messageOf, require } from '../errors.ts';
 import { logical } from '../sql/bind.ts';
 import type { Expression } from '../sql/expression.ts';
 import { VerificationSuite } from '../verification/suite.ts';
@@ -12,8 +12,8 @@ import {
 } from './execution/plan.ts';
 import { planRule } from './execution/planners.ts';
 import { type RowLevelColumns, withRowOutcomes } from './execution/row-level.ts';
-import type { DQRule } from './model/rule.ts';
-import type { DQRuleset } from './model/ruleset.ts';
+import { DQRule, type DQRuleLogicalOperator } from './model/rule.ts';
+import { DQRuleset } from './model/ruleset.ts';
 import { DQDLParser } from './parser/parser.ts';
 
 /** What became of a rule. */
@@ -26,8 +26,12 @@ export interface RuleOutcome {
   readonly evaluatedMetrics: Readonly<Record<string, number>>;
 }
 
+/** What an evaluation needs besides the data and the rules. */
 export interface EvaluationOptions {
-  /** Datasets that the rules compare the data with, by the names that the rules use. */
+  /**
+   * Datasets that the rules compare the data with, by the names that the rules use. The name
+   * `primary` stands for the data itself, so no other dataset can have it.
+   */
   readonly additionalDataSources?: Readonly<Record<string, Dataset<any> | Iterable<object>>>;
 }
 
@@ -35,32 +39,39 @@ export interface EvaluationOptions {
 export interface RowLevelEvaluation<Row extends object> {
   readonly originalData: Dataset<Row>;
   readonly ruleOutcomes: readonly RuleOutcome[];
-  /** The data with the outcomes of each row. */
+  /** The data with the outcomes of each row. They replace columns that have their names. */
   readonly rowLevelOutcomes: Dataset<Omit<Row, keyof RowLevelColumns> & RowLevelColumns>;
 }
 
-/** Tests data with rules that are written in DQDL, the Data Quality Definition Language. */
+/**
+ * Tests data with rules that are written in DQDL, the Data Quality Definition Language. The rules
+ * come as text, as a ruleset that was read or built before, or as an array of rules.
+ */
 export const EvaluateDataQuality = {
   /**
    * Evaluates the rules of a ruleset, in their order. A rule that cannot be evaluated has failed;
-   * an error in the ruleset itself is thrown.
+   * an error in the text of a ruleset is thrown. Analyzers, metadata and the names of data
+   * sources have no effect.
    */
   async process<Row extends object>(
     data: Dataset<Row> | Iterable<Row>,
-    ruleset: string | DQRuleset,
+    ruleset: string | DQRuleset | readonly DQRule[],
     options: EvaluationOptions = {},
   ): Promise<readonly RuleOutcome[]> {
-    const { outcomes } = await evaluateRuleset(Dataset.from(data), ruleset, options);
+    const { outcomes } = await evaluateRuleset(datasetOf(data, 'The data'), ruleset, options);
     return outcomes;
   },
 
-  /** Evaluates the rules and also tells for each row which of them it passes. */
+  /**
+   * Evaluates the rules and also tells for each row which of them it passes. The four columns for
+   * that, see {@link RowLevelColumns}, replace columns of the data that have the same names.
+   */
   async processRows<Row extends object>(
     data: Dataset<Row> | Iterable<Row>,
-    ruleset: string | DQRuleset,
+    ruleset: string | DQRuleset | readonly DQRule[],
     options: EvaluationOptions = {},
   ): Promise<RowLevelEvaluation<Row>> {
-    const originalData = Dataset.from(data);
+    const originalData = datasetOf(data, 'The data');
     const { outcomes, evaluations } = await evaluateRuleset(originalData, ruleset, options);
     const rows = new Map<string, Expression | undefined>();
     for (const [i, { rule }] of outcomes.entries()) {
@@ -82,6 +93,7 @@ export interface RuleOutcomeRow {
   readonly EvaluatedMetrics: Readonly<Record<string, number>>;
 }
 
+/** Turns outcomes into the table that AWS Glue shows, for example for `console.table`. */
 export function ruleOutcomesAsRows(outcomes: readonly RuleOutcome[]): RuleOutcomeRow[] {
   return outcomes.map(({ rule, outcome, failureReason, evaluatedMetrics }) => ({
     Rule: String(rule),
@@ -91,18 +103,43 @@ export function ruleOutcomesAsRows(outcomes: readonly RuleOutcome[]): RuleOutcom
   }));
 }
 
+function datasetOf<Row extends object>(
+  data: Dataset<Row> | Iterable<Row>,
+  name: string,
+): Dataset<Row> {
+  const isRows = typeof data === 'object' && data !== null && Symbol.iterator in data;
+  require(data instanceof Dataset || isRows, `${name} has to be a Dataset or an array of objects`);
+  return Dataset.from(data);
+}
+
+function rulesetOf(ruleset: string | DQRuleset | readonly DQRule[]): DQRuleset {
+  if (typeof ruleset === 'string') {
+    return new DQDLParser().parse(ruleset);
+  }
+  const isRules =
+    Array.isArray(ruleset) && ruleset.every((rule: unknown) => rule instanceof DQRule);
+  require(
+    isRules || ruleset instanceof DQRuleset,
+    'The ruleset has to be DQDL text, a DQRuleset or an array of DQRule',
+  );
+  return ruleset instanceof DQRuleset ? ruleset : new DQRuleset(ruleset);
+}
+
 async function evaluateRuleset(
   data: Dataset<any>,
-  ruleset: string | DQRuleset,
+  ruleset: string | DQRuleset | readonly DQRule[],
   { additionalDataSources = {} }: EvaluationOptions,
 ): Promise<{ outcomes: RuleOutcome[]; evaluations: Evaluation[] }> {
-  const { rules } = typeof ruleset === 'string' ? new DQDLParser().parse(ruleset) : ruleset;
+  const { rules, variables } = rulesetOf(ruleset);
   const sources = Object.fromEntries(
-    Object.entries(additionalDataSources).map(([name, source]) => [name, Dataset.from(source)]),
+    Object.entries(additionalDataSources).map(([name, source]) => {
+      require(name.toLowerCase() !== 'primary', `The name '${name}' stands for the data itself`);
+      return [name, datasetOf(source, `additionalDataSources.${name}`)];
+    }),
   );
   const evaluated = await evaluateRules(
     [...new Set(rules.flatMap((rule) => rule.getNestedRulesAsFlattenedList()))],
-    { data, sources },
+    { data, sources, variables },
   );
   const evaluations = rules.map((rule) => combined(rule, evaluated));
   const outcomes = rules.map((rule, i) => {
@@ -117,7 +154,7 @@ async function evaluateRuleset(
   return { outcomes, evaluations };
 }
 
-/** Evaluates rules without nested ones. */
+/** Evaluates rules that have no nested ones. */
 async function evaluateRules(
   rules: readonly DQRule[],
   context: RuleContext,
@@ -171,7 +208,22 @@ function combined(rule: DQRule, evaluated: ReadonlyMap<DQRule, Evaluation>): Eva
     metrics: Object.assign({}, ...parts.map(({ metrics }) => metrics)),
     async rowOutcome() {
       const outcomes = await Promise.all(parts.map(({ rowOutcome }) => rowOutcome?.()));
-      return outcomes.reduce((a, b) => a && b && logical(operator, a, b));
+      return outcomes.every((outcome) => outcome !== undefined)
+        ? joined(operator, outcomes)
+        : undefined;
     },
   };
+}
+
+/** Splits the outcomes in halves, so that the expression does not get deep. */
+function joined(operator: DQRuleLogicalOperator, outcomes: readonly Expression[]): Expression {
+  if (outcomes.length === 1) {
+    return outcomes[0];
+  }
+  const middle = outcomes.length >> 1;
+  return logical(
+    operator,
+    joined(operator, outcomes.slice(0, middle)),
+    joined(operator, outcomes.slice(middle)),
+  );
 }

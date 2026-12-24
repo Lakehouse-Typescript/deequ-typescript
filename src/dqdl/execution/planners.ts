@@ -1,6 +1,9 @@
 import { JavaRegex } from '../../sql/java-regex.ts';
 import { DeequError } from '../../errors.ts';
+import type { NumberBasedCondition, NumericOperand } from '../model/number-condition.ts';
 import type { DQRule } from '../model/rule.ts';
+import { checkRule } from '../model/rule-check.ts';
+import type { DQRuleTypeName } from '../model/rule-type.ts';
 import { columnLengthPlan } from './column-length.ts';
 import { columnValuesPlan } from './column-values.ts';
 import { customSqlRowsPlan } from './custom-sql.ts';
@@ -46,7 +49,7 @@ function patternOf(source: string): JavaRegex {
   }
 }
 
-const PLANNERS: Readonly<Record<string, Planner>> = {
+const PLANNERS: Readonly<Partial<Record<DQRuleTypeName, Planner>>> = {
   ...simplePlanners,
   AggregateMatch: aggregateMatchPlan,
   ColumnDataType: columnDataTypePlan,
@@ -66,11 +69,39 @@ const PLANNERS: Readonly<Record<string, Planner>> = {
 
 /** Finds out how to evaluate a rule that has no nested rules. */
 export function planRule(rule: DQRule, context: RuleContext): RulePlan {
-  if (rule.ruleType === 'Composite') {
+  const { ruleType } = rule;
+  if (ruleType === 'Composite') {
     throw unsupported('Composite rule must have at least one nested rule');
   }
-  if (!Object.hasOwn(PLANNERS, rule.ruleType)) {
-    throw unsupported(`No converter found for rule type: ${rule.ruleType}`);
+  checkRule(rule);
+  const planner = PLANNERS[ruleType];
+  if (planner === undefined) {
+    throw unsupported(
+      ruleType === 'DetectAnomalies'
+        ? `DetectAnomalies ${NEEDS_HISTORY}`
+        : `${ruleType} looks at files, but this library only sees the data`,
+    );
   }
-  return PLANNERS[rule.ruleType](rule, context);
+  checkFunctions(rule);
+  return planner(rule.resolve(context.variables), context);
+}
+
+const NEEDS_HISTORY = 'needs the results of earlier runs, which this library does not keep';
+
+/** All functions of DQDL compute something from the results of earlier runs. */
+function checkFunctions({ condition, thresholdCondition }: DQRule): void {
+  const numbers = [condition, thresholdCondition].filter(
+    (part): part is NumberBasedCondition => part?.kind === 'number',
+  );
+  const call = numbers.flatMap(({ operands }) => operands).find(hasCall);
+  if (call !== undefined) {
+    throw unsupported(`${call} ${NEEDS_HISTORY}`);
+  }
+}
+
+function hasCall(operand: NumericOperand): boolean {
+  return (
+    operand.kind === 'call' ||
+    (operand.kind === 'expression' && (hasCall(operand.operand1) || hasCall(operand.operand2)))
+  );
 }

@@ -187,7 +187,7 @@ test('conditions that are not supported', async () => {
       'failed',
       {},
       'Rule (or nested rule) not supported due to: ' +
-        'ColumnLength rule requires a number-based condition',
+        'ColumnLength needs a condition on a number, such as > 0.9',
     ],
   ]);
 });

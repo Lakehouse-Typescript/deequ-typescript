@@ -6,6 +6,7 @@ import type { Expression } from '../../sql/expression.ts';
 import { formatDouble } from '../../sql/format.ts';
 import { checkOutcome } from '../../verification/row-level.ts';
 import type { DQRule } from '../model/rule.ts';
+import type { Variables } from '../model/variables.ts';
 
 /** What became of a rule. */
 export interface Evaluation {
@@ -22,6 +23,8 @@ export interface RuleContext {
   readonly data: Dataset<any>;
   /** The other datasets by name. */
   readonly sources: Readonly<Record<string, Dataset<any>>>;
+  /** The values of the variables that rules refer to. */
+  readonly variables: Variables;
 }
 
 /** A rule that is evaluated by a check. The checks of all rules share one pass over the data. */

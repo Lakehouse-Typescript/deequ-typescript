@@ -4,12 +4,12 @@ import { formatDouble } from '../../sql/format.ts';
 import { sqlName, textLiteral } from '../../sql/quote.ts';
 import type { ComparisonOperator } from '../model/condition.ts';
 import type { Duration } from '../model/duration-condition.ts';
-import type { DQRule } from '../model/rule.ts';
-import { QuotedStringOperand } from '../model/string-condition.ts';
+import { conditionOf, type DQRule } from '../model/rule.ts';
 import {
   type Evaluation,
   failed,
   type Planner,
+  ratioEvaluation,
   type RuleContext,
   type RulePlan,
   unsupported,
@@ -27,7 +27,7 @@ function rowConditionPlan(
   { data }: RuleContext,
   metric: string,
   sql: (column: string) => string,
-  judge: (ratio: number) => Pick<Evaluation, 'passed' | 'reason'>,
+  judge: (ratio: number, metricName: string) => Evaluation,
 ): RulePlan {
   const target = parameter(rule, 'TargetColumn');
   const name = pathParts(data.schema, target).map(sqlName).join('.');
@@ -44,7 +44,7 @@ function rowConditionPlan(
     evaluate({ constraintResults: [{ metric: compliance }] }) {
       const { success, value, error } = compliance as DoubleMetric;
       if (success && !Number.isNaN(value)) {
-        return { ...judge(value), metrics: { [`Column.${target}.${metric}`]: value } };
+        return judge(value, `Column.${target}.${metric}`);
       }
       return success || error.code === 'EMPTY_STATE'
         ? { passed: true, reason: 'No rows matched the filter' }
@@ -64,10 +64,7 @@ function canResolve(resolve: () => unknown): boolean {
 
 /** `DataFreshness`: a condition on how old the timestamps of a column are. */
 export const dataFreshnessPlan: Planner = (rule, context) => {
-  if (rule.condition?.kind !== 'duration') {
-    throw unsupported('Unsupported condition type for DataFreshness rule');
-  }
-  const { operator, operands } = rule.condition;
+  const { operator, operands } = conditionOf(rule, 'duration');
   const age = (column: string): string =>
     'round((CAST(current_timestamp() AS BIGINT) - ' +
     `CAST(to_timestamp(${column}) AS BIGINT)) / 3600, 2)`;
@@ -76,10 +73,11 @@ export const dataFreshnessPlan: Planner = (rule, context) => {
     context,
     'DataFreshness.Compliance',
     (column) => compareSql(operator, age(column), operands.map(hours)),
-    (ratio) =>
-      ratio === 1
-        ? { passed: true }
-        : { passed: false, reason: `${percent(ratio)} of rows passed` },
+    (ratio, metricName) => ({
+      passed: ratio === 1,
+      reason: ratio === 1 ? undefined : `${percent(ratio)} of rows passed`,
+      metrics: { [metricName]: ratio },
+    }),
   );
 };
 
@@ -137,19 +135,13 @@ const DATE_FORMATS = new Map(
 
 /** `ColumnDataType`: whether the values of a column can be read as a type. */
 export const columnDataTypePlan: Planner = (rule, context) => {
-  const { condition, tags } = rule;
-  if (condition?.kind !== 'string') {
-    throw unsupported('ColumnDataType rule requires a string-based condition');
-  }
-  const { operator, operands } = condition;
+  const { tags } = rule;
+  const { operator, operands } = conditionOf(rule, 'string');
   if (operator !== '=' && operator !== '!=') {
     throw unsupported('Unsupported operator');
   }
   const [operand] = operands;
-  if (operands.length !== 1) {
-    throw unsupported('ColumnDataType rule requires exactly one data type operand');
-  }
-  const name = operand instanceof QuotedStringOperand ? operand.value : String(operand);
+  const name = operand.kind === 'text' ? operand.value : String(operand);
   const decimal = /^DECIMAL\((\d+),\s*(\d+)\)$/i.exec(name);
   const type = decimal ? `DECIMAL(${decimal[1]}, ${decimal[2]})` : TYPES.get(name.toUpperCase());
   if (type === undefined) {
@@ -165,21 +157,15 @@ export const columnDataTypePlan: Planner = (rule, context) => {
     'ColumnDataType.Compliance',
     (column) => {
       const isDate = type === 'DATE' && tags.format !== undefined;
-      const value = isDate ? dateSql(column, tags.format!) : `CAST(${column} AS ${type})`;
+      const value = isDate ? parsedDateSql(column, tags.format!) : `CAST(${column} AS ${type})`;
       return `${value} ${operator === '=' ? 'IS NOT NULL' : 'IS NULL'}`;
     },
-    (ratio) =>
-      isFine(ratio)
-        ? { passed: true }
-        : {
-            passed: false,
-            reason: `Value: ${formatDouble(ratio)} does not meet the constraint requirement.`,
-          },
+    (ratio, metricName) => ratioEvaluation(metricName, ratio, isFine),
   );
 };
 
 /** Reads a text as a date; NULL for formats that DQDL does not have. */
-function dateSql(column: string, format: string): string {
+function parsedDateSql(column: string, format: string): string {
   const known = DATE_FORMATS.get(format);
   if (known === undefined) {
     return 'NULL';

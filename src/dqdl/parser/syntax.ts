@@ -9,14 +9,16 @@ import {
   AtomicNumberOperand,
   BinaryExpressionOperand,
   FunctionCallOperand,
+  inParentheses,
   NullNumericOperand,
   type NumberOperator,
   type NumericOperand,
 } from '../model/number-condition.ts';
-import { DQRuleParameterValue } from '../model/parameter.ts';
+import { DQRuleParameterValue, type ParameterOptions } from '../model/parameter.ts';
 import type { DQRuleLogicalOperator } from '../model/rule.ts';
 import { Size, type SizeUnit } from '../model/size-condition.ts';
 import type { StringKeyword } from '../model/string-condition.ts';
+import { RESERVED, SECTIONS } from '../model/text.ts';
 import { syntaxError, type Token, tokenize } from './lexer.ts';
 
 /** A value in a condition. What a text means depends on the rule. */
@@ -39,10 +41,15 @@ export interface TagSyntax {
   readonly condition: ConditionSyntax;
 }
 
-export type LabelsSyntax = readonly (readonly [key: string, value: string])[];
+export interface LabelsSyntax {
+  /** Where the labels start in the text; other parts have it as well. */
+  readonly start: number;
+  readonly pairs: readonly (readonly [key: string, value: string])[];
+}
 
 export interface RuleSyntax {
   readonly kind: 'rule';
+  readonly start: number;
   readonly type: string;
   /** Without a value where a variable stands. */
   readonly parameters: readonly DQRuleParameterValue[];
@@ -57,7 +64,8 @@ export type TopLevelRuleSyntax =
   | {
       readonly kind: 'composite';
       readonly operator: DQRuleLogicalOperator;
-      readonly rules: readonly [TopLevelRuleSyntax, TopLevelRuleSyntax];
+      /** Two of them or more. */
+      readonly rules: readonly TopLevelRuleSyntax[];
     }
   | {
       readonly kind: 'labelled';
@@ -65,36 +73,35 @@ export type TopLevelRuleSyntax =
       readonly labels: LabelsSyntax;
     };
 
+export type AnalyzerSyntax = Pick<RuleSyntax, 'start' | 'type' | 'parameters'>;
+
 export type DictionarySyntax = readonly (readonly [key: string, value: string | string[]])[];
+
+export interface VariableSyntax {
+  readonly start: number;
+  readonly name: string;
+  readonly value: string | string[];
+}
 
 export interface DocumentSyntax {
   readonly metadata?: DictionarySyntax;
   readonly dataSources?: DictionarySyntax;
-  readonly variables: readonly (readonly [name: string, value: string | string[]])[];
+  readonly variables: readonly VariableSyntax[];
   readonly defaultLabels?: LabelsSyntax;
   readonly rules: readonly TopLevelRuleSyntax[];
-  readonly analyzers: readonly Pick<RuleSyntax, 'type' | 'parameters'>[];
+  readonly analyzers: readonly AnalyzerSyntax[];
 }
 
-const SECTIONS = ['Metadata', 'DataSources', 'DefaultLabels', 'Rules', 'Analyzers'];
+/** How deep parentheses can be nested. Reading them is recursive, so there has to be a limit. */
+const MAX_DEPTH = 500;
+const ORDER =
+  '. The parts of a ruleset stand in this order: ' +
+  'Metadata, DataSources, variables, DefaultLabels, Rules, Analyzers';
 const AND = ['and', 'AND'];
 const OR = ['or', 'OR'];
 const OF = ['of', 'OF'];
 const NULL = ['null', 'NULL'];
 const KEYWORDS = [...NULL, 'empty', 'EMPTY', 'whitespaces_only', 'WHITESPACES_ONLY'];
-/** Words that end the parameters of a rule. */
-const RESERVED = [
-  ...AND,
-  ...OR,
-  ...OF,
-  'between',
-  'in',
-  'not',
-  'matches',
-  'where',
-  'with',
-  'labels',
-];
 const COMPARISONS = ['=', '>=', '>', '<=', '<'] as const;
 const NUMBER_OPERATORS: readonly NumberOperator[] = ['+', '-', '*', '/'];
 const DURATION_UNITS: readonly DurationUnit[] = ['days', 'hours', 'minutes'];
@@ -109,6 +116,7 @@ class SyntaxReader {
   readonly #text: string;
   readonly #tokens: readonly Token[];
   #at = 0;
+  #depth = 0;
 
   constructor(text: string) {
     this.#text = text;
@@ -118,18 +126,19 @@ class SyntaxReader {
   document(): DocumentSyntax {
     const metadata = this.#take('Metadata') ? this.#dictionary() : undefined;
     const dataSources = this.#take('DataSources') ? this.#dictionary() : undefined;
-    const variables: DocumentSyntax['variables'][number][] = [];
+    const variables: VariableSyntax[] = [];
     while (this.#next.kind === 'word' && !this.#is(...SECTIONS)) {
-      variables.push([this.#advance().text, this.#variableValue()]);
+      const { start, text: name } = this.#advance();
+      variables.push({ start, name, value: this.#variableValue() });
     }
     const defaultLabels = this.#take('DefaultLabels') ? this.#labels() : undefined;
     if (!this.#is('Rules', 'Analyzers')) {
-      throw this.#expected("'Rules' or 'Analyzers'");
+      throw this.#expected("'Rules' or 'Analyzers'", this.#next.kind === 'word' ? ORDER : '');
     }
     const rules = this.#take('Rules') ? this.#section(() => this.#topLevelRule()) : [];
     const analyzers = this.#take('Analyzers') ? this.#section(() => this.#analyzer()) : [];
     if (this.#next.kind !== 'end') {
-      throw this.#expected('the end of the ruleset');
+      throw this.#expected('the end of the ruleset', this.#next.kind === 'word' ? ORDER : '');
     }
     return { metadata, dataSources, variables, defaultLabels, rules, analyzers };
   }
@@ -173,10 +182,19 @@ class SyntaxReader {
     return this.#advance().text;
   }
 
-  #expected(what: string): Error {
+  #expected(what: string, advice = ''): Error {
     const { kind, text, start } = this.#next;
     const found = kind === 'end' ? text : kind === 'string' ? `"${text}"` : `'${text}'`;
-    return syntaxError(this.#text, start, `Expected ${what} but found ${found}`);
+    return syntaxError(this.#text, start, `Expected ${what} but found ${found}${advice}`);
+  }
+
+  /** Counts a further level. Whoever leaves levels again sets the depth back. */
+  #deeper(): void {
+    this.#depth++;
+    if (this.#depth > MAX_DEPTH) {
+      const reason = `Parentheses and expressions can only be nested ${MAX_DEPTH} levels deep`;
+      throw syntaxError(this.#text, this.#next.start, reason);
+    }
   }
 
   /** Reads `= [...]` with any number of items. */
@@ -221,12 +239,15 @@ class SyntaxReader {
     return pairs;
   }
 
+  /** Reads what follows the word that announces labels. */
   #labels(): LabelsSyntax {
-    return this.#section(() => {
+    const { start } = this.#tokens[this.#at - 1];
+    const pairs = this.#section(() => {
       const key = this.#expectString();
       this.#expect('=');
       return [key, this.#expectString()] as const;
     });
+    return { start, pairs };
   }
 
   #variableValue(): string | string[] {
@@ -249,33 +270,39 @@ class SyntaxReader {
     return this.#advance().text;
   }
 
+  /** `and` goes before `or`. */
   #topLevelRule(): TopLevelRuleSyntax {
-    let rule = this.#allOf();
-    while (this.#take(...OR)) {
-      rule = { kind: 'composite', operator: 'or', rules: [rule, this.#allOf()] };
-    }
-    return rule;
+    return this.#composite('or', OR, () =>
+      this.#composite('and', AND, () => this.#singleRule()),
+    );
   }
 
-  #allOf(): TopLevelRuleSyntax {
-    let rule = this.#singleRule();
-    while (this.#take(...AND)) {
-      rule = { kind: 'composite', operator: 'and', rules: [rule, this.#singleRule()] };
+  /** Reads rules with an operator between them, or just one rule. */
+  #composite(
+    operator: DQRuleLogicalOperator,
+    words: readonly string[],
+    read: () => TopLevelRuleSyntax,
+  ): TopLevelRuleSyntax {
+    const rules = [read()];
+    while (this.#take(...words)) {
+      rules.push(read());
     }
-    return rule;
+    return rules.length === 1 ? rules[0] : { kind: 'composite', operator, rules };
   }
 
   #singleRule(): TopLevelRuleSyntax {
     if (!this.#take('(')) {
       return this.#rule();
     }
+    this.#deeper();
     const rule = this.#topLevelRule();
+    this.#depth--;
     this.#expect(')');
     return this.#take('labels') ? { kind: 'labelled', rule, labels: this.#labels() } : rule;
   }
 
   #rule(): RuleSyntax {
-    const { type, parameters } = this.#typeAndParameters('a rule');
+    const { start, type, parameters } = this.#typeAndParameters('a rule');
     const condition = this.#condition();
     const tags: TagSyntax[] = [];
     let where: string | undefined;
@@ -288,26 +315,28 @@ class SyntaxReader {
       } else if (this.#take('with')) {
         tags.push(this.#tag());
       } else {
-        return { kind: 'rule', type, parameters, condition, where, labels, tags };
+        return { kind: 'rule', start, type, parameters, condition, where, labels, tags };
       }
     }
   }
 
-  #analyzer(): Pick<RuleSyntax, 'type' | 'parameters'> {
+  #analyzer(): AnalyzerSyntax {
     return this.#typeAndParameters('an analyzer');
   }
 
-  #typeAndParameters(what: string): Pick<RuleSyntax, 'type' | 'parameters'> {
+  #typeAndParameters(what: string): AnalyzerSyntax {
     if (this.#next.kind !== 'word') {
       throw this.#expected(`the name of ${what} type`);
     }
-    const type = this.#advance().text;
+    const { start, text: type } = this.#advance();
     const parameters: DQRuleParameterValue[] = [];
     for (;;) {
       const hasConnector = this.#is(...OF, ...AND) && this.#isParameter(1);
-      const connectorWord = hasConnector ? this.#advance().text : undefined;
+      const connectorWord = hasConnector
+        ? (this.#advance().text as ParameterOptions['connectorWord'])
+        : undefined;
       if (!this.#isParameter(0)) {
-        return { type, parameters };
+        return { start, type, parameters };
       }
       if (this.#is('$')) {
         const variable = this.#variableName();
@@ -428,21 +457,24 @@ class SyntaxReader {
   }
 
   #number(): NumericOperand {
+    const depth = this.#depth;
     let number = this.#singleNumber();
     while (this.#is(...NUMBER_OPERATORS)) {
+      this.#deeper();
       const operator = this.#advance().text as NumberOperator;
       number = new BinaryExpressionOperand(operator, number, this.#singleNumber());
     }
+    this.#depth = depth;
     return number;
   }
 
   #singleNumber(): NumericOperand {
     if (this.#take('(')) {
+      this.#deeper();
       const number = this.#number();
+      this.#depth--;
       this.#expect(')');
-      return number instanceof BinaryExpressionOperand
-        ? new BinaryExpressionOperand(number.operator, number.operand1, number.operand2, true)
-        : number;
+      return inParentheses(number);
     }
     if (this.#take(...NULL)) {
       return new NullNumericOperand();
@@ -461,6 +493,7 @@ class SyntaxReader {
     const name = this.#advance().text;
     const operands: NumericOperand[] = [];
     this.#expect('(');
+    this.#deeper();
     if (!this.#take(')')) {
       do {
         operands.push(this.#number());
@@ -469,6 +502,7 @@ class SyntaxReader {
         throw this.#expected("',' or ')'");
       }
     }
+    this.#depth--;
     return new FunctionCallOperand(name, operands);
   }
 }

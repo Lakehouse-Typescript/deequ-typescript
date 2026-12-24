@@ -1,5 +1,6 @@
 import { Check } from '../../checks/check.ts';
 import type { Assertion, ConstraintOptions } from '../../constraints/factories.ts';
+import { quoted } from '../../sql/quote.ts';
 import type { DQRule } from '../model/rule.ts';
 import { checkPlan, type Planner, type RuleContext, type RulePlan, unsupported } from './plan.ts';
 import {
@@ -8,7 +9,6 @@ import {
   numberAssertion,
   parameter,
   targetColumns,
-  unescapeQuotes,
 } from './rule-parts.ts';
 
 /** The checks of rules have no use for their names, but those are handy in a debugger. */
@@ -70,7 +70,8 @@ export const simplePlanners: Readonly<Record<string, Planner>> = {
   DuplicateRowCount(rule, context) {
     const columns = targetColumns(rule);
     const check = emptyCheck(rule).hasDuplicateRowCount(
-      columns,
+      // Named one by one, the columns also tell which of the rows are the duplicates.
+      columns.length === 0 ? context.data.columns.map(quoted) : columns,
       numberAssertion(rule),
       filterOf(rule),
     );
@@ -137,7 +138,7 @@ export const simplePlanners: Readonly<Record<string, Planner>> = {
 
 /** A `CustomSql` rule with a condition on the number that the statement returns. */
 export const customSqlValuePlan: Planner = (rule, context) => {
-  const statement = unescapeQuotes(parameter(rule, 'CustomSqlStatement'));
+  const statement = parameter(rule, 'CustomSqlStatement');
   const check = emptyCheck(rule).customSql(statement, numberAssertion(rule), {
     tables: context.sources,
   });

@@ -277,7 +277,7 @@ describe('rules as text', () => {
   });
 
   test('where, with and labels can come in any order', () => {
-    const parts = ['where "b > 1"', 'with threshold > 0.5', 'with x = "1"', 'labels=["k"="v"]'];
+    const parts = ['where "b > 1"', 'labels=["k"="v"]', 'with threshold > 0.5', 'with x = "1"'];
     const text = `ColumnValues "a" > 1 ${parts.join(' ')}`;
     for (const order of [parts, parts.toReversed(), [parts[1], parts[3], parts[2], parts[0]]]) {
       assert.equal(String(parseRule(`ColumnValues "a" > 1 ${order.join(' ')}`)), text);
@@ -355,7 +355,7 @@ describe('parameters', () => {
     );
     assert.deepEqual(
       [...rules, ...analyzers].map(({ parameters }) => Object.values(parameters)),
-      [['colA', 'col\\"B', 'col C'], ['colA'], ['col C'], ['AllColumns']],
+      [['colA', 'col"B', 'col C'], ['colA'], ['col C'], ['AllColumns']],
     );
     const { TargetColumn1, TargetColumn2 } = rules[0].parameterValues;
     assert.deepEqual([TargetColumn1.isQuoted, TargetColumn2.isQuoted], [false, true]);
@@ -369,17 +369,17 @@ describe('parameters', () => {
 
   test('are printed with their quotes and the word in front', () => {
     for (const [options, text] of [
-      [{}, '"col-A"'],
-      [{ isQuoted: true }, '"col-A"'],
-      [{ isQuoted: false }, 'col-A'],
-      [{ isQuoted: false, connectorWord: 'of' }, 'of col-A'],
-      [{ isQuoted: true, connectorWord: 'of' }, 'of "col-A"'],
+      [{}, '"colA"'],
+      [{ isQuoted: true }, '"colA"'],
+      [{ isQuoted: false }, 'colA'],
+      [{ isQuoted: false, connectorWord: 'of' }, 'of colA'],
+      [{ isQuoted: true, connectorWord: 'of' }, 'of "colA"'],
       [{ connectorWord: 'of', variable: 'variableName' }, 'of $variableName'],
     ] as const) {
-      const parameter = new DQRuleParameterValue('col-A', options);
+      const parameter = new DQRuleParameterValue('colA', options);
       assert.equal(String(parameter), text);
-      assert.equal(parameter.value, 'col-A');
-      assert.deepEqual(parameter, new DQRuleParameterValue('col-A', options));
+      assert.equal(parameter.value, 'colA');
+      assert.deepEqual(parameter, new DQRuleParameterValue('colA', options));
     }
     assert.equal(new DQRuleParameterValue('col-A').isQuoted, true);
     assert.equal(new DQRuleParameterValue('col-A').connectorWord, undefined);
@@ -417,27 +417,6 @@ describe('rules that are built by hand', () => {
     assert.equal(String(withAll), text);
     assert.equal(String(parseRule(text)), text);
     assert.equal(parseRule(text).whereClause, whereClause);
-  });
-
-  test('withCondition changes a copy', () => {
-    const [simple, dynamic] = parseRules('RowCount > 20', 'RowCount > 10 + 10');
-    assert.equal(String(simple.condition), '> 20');
-    assert.equal(String(dynamic.withCondition(simple.condition)), 'RowCount > 20');
-    assert.equal(String(dynamic), 'RowCount > 10 + 10');
-  });
-
-  test('withNestedRules changes a copy', () => {
-    const [composite, isPrimaryKey] = parseRules(
-      '(IsComplete "name") AND (IsUnique "name")',
-      'IsPrimaryKey "name"',
-    );
-    const modified = composite.withNestedRules([...composite.nestedRules, isPrimaryKey]);
-    assert.equal(String(composite), '(IsComplete "name") AND (IsUnique "name")');
-    assert.equal(
-      String(modified),
-      '(IsComplete "name") AND (IsUnique "name") AND (IsPrimaryKey "name")',
-    );
-    assert.equal(modified.nestedRules.length, 3);
   });
 });
 

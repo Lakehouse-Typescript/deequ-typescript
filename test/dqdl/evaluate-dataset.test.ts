@@ -79,11 +79,11 @@ describe('outcomes', () => {
         { 'Dataset.*.ColumnCount': 3 },
       ],
       [
-        new DQRule('FileCount', { condition: atLeast(2) }),
+        new DQRule('RowsCount' as 'RowCount', { condition: atLeast(2) }),
         'failed',
         {},
-        'Rule (or nested rule) not supported due to: ' +
-          'No converter found for rule type: FileCount',
+        "Rule (or nested rule) not supported due to: There is no rule type 'RowsCount'. " +
+          "Did you mean 'RowCount'?",
       ],
     ]);
   });

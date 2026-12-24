@@ -1,15 +1,20 @@
+import { require } from '../../errors.ts';
 import { type ComparisonOperator, OperandCondition } from './condition.ts';
+import { decimalText } from './text.ts';
 
+/** What the length of a {@link Duration} is counted in. */
 export type DurationUnit = 'days' | 'hours' | 'minutes';
 
 const MINUTES = { days: 1440, hours: 60, minutes: 1 } as const;
 
-/** A length of time such as `3 days`. */
+/** A length of time such as `3 days`. The amount is a whole number. */
 export class Duration {
   readonly amount: number;
   readonly unit: DurationUnit;
 
   constructor(amount: number, unit: DurationUnit) {
+    const isWhole = Number.isInteger(amount) && amount >= 0;
+    require(isWhole, `'${amount} ${unit}' does not have a whole number`);
     this.amount = amount;
     this.unit = unit;
   }
@@ -19,7 +24,7 @@ export class Duration {
   }
 
   toString(): string {
-    return `${this.amount} ${this.unit}`;
+    return `${decimalText(this.amount)} ${this.unit}`;
   }
 }
 

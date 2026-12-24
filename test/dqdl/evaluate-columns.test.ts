@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { DQRule } from '../../src/dqdl/model/rule.ts';
-import { DQDLParser } from '../../src/dqdl/parser/parser.ts';
 import { getDfFull, getDfWithNumericValues } from '../fixtures.ts';
 import { assertClose } from '../helpers.ts';
 import { evaluate, testRules, unmet } from './outcomes.ts';
@@ -36,20 +35,6 @@ describe('statistics', () => {
   /** The moments of 0, 0, 0, 5, 6 and 7 around their mean. */
   const [second, third, fourth] = [28 / 3, 3, 298 / 3];
 
-  /** Deequ knows these rules, but DQDL does not. */
-  const unwritten = ['InterquartileRange', 'Kurtosis', 'Range', 'Skewness', 'ZerosCount'];
-
-  function ruleOf(ruleType: string, condition: string): string | DQRule {
-    if (!unwritten.includes(ruleType)) {
-      return `${ruleType} "att2" ${condition}`;
-    }
-    const [similar] = new DQDLParser().parse(`Rules = [ Mean "att2" ${condition} ]`).rules;
-    return new DQRule(ruleType, {
-      parameters: { TargetColumn: 'att2' },
-      condition: similar.condition,
-    });
-  }
-
   for (const [ruleType, passing, value, failing] of [
     ['DistinctValuesCount', '= 4', 4, '> 4'],
     ['Entropy', '> 1', 0.5 * Math.log(2) + 0.5 * Math.log(6), '< 1'],
@@ -72,7 +57,7 @@ describe('statistics', () => {
       ]) {
         const { outcome, failureReason, evaluatedMetrics } = await evaluate(
           numbers,
-          ruleOf(ruleType, condition),
+          `${ruleType} "att2" ${condition}`,
         );
         assert.equal(outcome, expected, condition);
         assert.deepEqual(Object.keys(evaluatedMetrics), [name]);
@@ -112,7 +97,8 @@ test('IsPrimaryKey', async () => {
       new DQRule('IsPrimaryKey'),
       'failed',
       {},
-      'Rule (or nested rule) not supported due to: Required parameters not found',
+      'Rule (or nested rule) not supported due to: ' +
+        'IsPrimaryKey takes at least 1 parameter (TargetColumn), but has 0',
     ],
   ]);
   await testRules(numbers, [

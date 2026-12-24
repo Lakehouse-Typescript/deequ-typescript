@@ -134,7 +134,7 @@ test('says nothing about single rows', async () => {
 
 test('rules without a condition', async () => {
   const rule = new DQRule('DataFreshness', { parameters: { TargetColumn: 'Some Date' } });
-  const reason = 'Unsupported condition type for DataFreshness rule';
+  const reason = 'DataFreshness needs a condition on a length of time, such as <= 24 hours';
   await testRules(states, [
     [rule, 'failed', {}, `Rule (or nested rule) not supported due to: ${reason}`],
   ]);

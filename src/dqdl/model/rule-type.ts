@@ -1,6 +1,7 @@
 /** What a rule returns to its condition; rules that return `boolean` have none. */
 export type DQReturnType = 'boolean' | 'number' | 'string' | 'date' | 'duration' | 'size';
 
+/** What a rule of some type has to be told, such as the name of a column. */
 export interface DQRuleParameter {
   readonly name: string;
   readonly description: string;
@@ -8,27 +9,70 @@ export interface DQRuleParameter {
   readonly isVarArg?: boolean;
 }
 
-/** A kind of rule and how it is written. */
+/** The names of all types of rules. */
+export type DQRuleTypeName =
+  | 'RowCount'
+  | 'DuplicateRowCount'
+  | 'RowCountMatch'
+  | 'ColumnCount'
+  | 'Completeness'
+  | 'IsComplete'
+  | 'ColumnDataType'
+  | 'ColumnNamesMatchPattern'
+  | 'ColumnExists'
+  | 'ColumnCorrelation'
+  | 'Uniqueness'
+  | 'IsUnique'
+  | 'Mean'
+  | 'Sum'
+  | 'StandardDeviation'
+  | 'Variance'
+  | 'Entropy'
+  | 'DistinctValuesCount'
+  | 'UniqueValueRatio'
+  | 'InterquartileRange'
+  | 'Kurtosis'
+  | 'Range'
+  | 'Skewness'
+  | 'ZerosCount'
+  | 'ColumnLength'
+  | 'IsPrimaryKey'
+  | 'ColumnValues'
+  | 'DataFreshness'
+  | 'CustomSql'
+  | 'ReferentialIntegrity'
+  | 'DatasetMatch'
+  | 'SchemaMatch'
+  | 'AggregateMatch'
+  | 'DetectAnomalies'
+  | 'AllStatistics'
+  | 'FileMatch'
+  | 'FileUniqueness'
+  | 'FileFreshness'
+  | 'FileSize';
+
+/** A type of rules and how they are written. */
 export interface DQRuleType {
-  readonly ruleTypeName: string;
+  readonly ruleTypeName: DQRuleTypeName;
   readonly description: string;
   readonly parameters: readonly DQRuleParameter[];
   readonly returnTypes: readonly DQReturnType[];
-  readonly scope: 'table' | 'column' | 'file';
   readonly isWhereClauseSupported?: boolean;
   readonly isThresholdSupported?: boolean;
-  readonly isExcludedAtRowLevelInCompositeRules?: boolean;
+  /** Whether it can only stand among the analyzers. */
   readonly isAnalyzerOnly?: boolean;
 }
 
-/** All kinds of rules that DQDL has. */
+/**
+ * All types of rules, those with several forms once for each. AWS Glue knows all of them but
+ * `InterquartileRange`, `Kurtosis`, `Range`, `Skewness` and `ZerosCount`.
+ */
 export const ruleTypes: readonly DQRuleType[] = [
   {
     ruleTypeName: 'RowCount',
     description: 'Check the number of rows in the dataset',
     parameters: [],
     returnTypes: ['number'],
-    scope: 'table',
     isWhereClauseSupported: true,
   },
   {
@@ -36,7 +80,6 @@ export const ruleTypes: readonly DQRuleType[] = [
     description: 'Check the number of duplicate rows in the dataset',
     parameters: [],
     returnTypes: ['number'],
-    scope: 'table',
     isWhereClauseSupported: true,
   },
   {
@@ -50,7 +93,6 @@ export const ruleTypes: readonly DQRuleType[] = [
       },
     ],
     returnTypes: ['number'],
-    scope: 'column',
     isWhereClauseSupported: true,
   },
   {
@@ -62,14 +104,12 @@ export const ruleTypes: readonly DQRuleType[] = [
       { name: 'ReferenceDatasetAlias', description: 'Alias of reference dataset' },
     ],
     returnTypes: ['number'],
-    scope: 'column',
   },
   {
     ruleTypeName: 'ColumnCount',
     description: 'Checks the number of columns in the dataset',
     parameters: [],
     returnTypes: ['number'],
-    scope: 'table',
   },
   {
     ruleTypeName: 'Completeness',
@@ -78,9 +118,7 @@ export const ruleTypes: readonly DQRuleType[] = [
       { name: 'TargetColumn', description: 'Name of column to check completeness of' },
     ],
     returnTypes: ['number'],
-    scope: 'column',
     isWhereClauseSupported: true,
-    isExcludedAtRowLevelInCompositeRules: true,
   },
   {
     ruleTypeName: 'IsComplete',
@@ -89,7 +127,6 @@ export const ruleTypes: readonly DQRuleType[] = [
       { name: 'TargetColumn', description: 'Name of column to check completeness of' },
     ],
     returnTypes: ['boolean'],
-    scope: 'column',
     isWhereClauseSupported: true,
   },
   {
@@ -101,7 +138,6 @@ export const ruleTypes: readonly DQRuleType[] = [
       { name: 'TargetColumn', description: 'Name of column to check data type of' },
     ],
     returnTypes: ['string'],
-    scope: 'column',
     isWhereClauseSupported: true,
     isThresholdSupported: true,
   },
@@ -112,7 +148,6 @@ export const ruleTypes: readonly DQRuleType[] = [
       { name: 'PatternToMatch', description: 'Pattern to match against the names of the columns' },
     ],
     returnTypes: ['boolean'],
-    scope: 'table',
   },
   {
     ruleTypeName: 'ColumnExists',
@@ -121,7 +156,6 @@ export const ruleTypes: readonly DQRuleType[] = [
       { name: 'TargetColumn', description: 'Name of column to check existence of' },
     ],
     returnTypes: ['boolean'],
-    scope: 'column',
   },
   {
     ruleTypeName: 'ColumnCorrelation',
@@ -131,7 +165,6 @@ export const ruleTypes: readonly DQRuleType[] = [
       { name: 'TargetColumn2', description: 'Name of second column' },
     ],
     returnTypes: ['number'],
-    scope: 'column',
     isWhereClauseSupported: true,
   },
   {
@@ -145,9 +178,7 @@ export const ruleTypes: readonly DQRuleType[] = [
       },
     ],
     returnTypes: ['number'],
-    scope: 'column',
     isWhereClauseSupported: true,
-    isExcludedAtRowLevelInCompositeRules: true,
   },
   {
     ruleTypeName: 'IsUnique',
@@ -160,7 +191,6 @@ export const ruleTypes: readonly DQRuleType[] = [
       },
     ],
     returnTypes: ['boolean'],
-    scope: 'column',
     isWhereClauseSupported: true,
   },
   {
@@ -170,7 +200,6 @@ export const ruleTypes: readonly DQRuleType[] = [
       { name: 'TargetColumn', description: 'Name of column to check mean of' },
     ],
     returnTypes: ['number'],
-    scope: 'column',
     isWhereClauseSupported: true,
   },
   {
@@ -180,7 +209,6 @@ export const ruleTypes: readonly DQRuleType[] = [
       { name: 'TargetColumn', description: 'Name of column to check sum of' },
     ],
     returnTypes: ['number'],
-    scope: 'column',
     isWhereClauseSupported: true,
   },
   {
@@ -190,7 +218,6 @@ export const ruleTypes: readonly DQRuleType[] = [
       { name: 'TargetColumn', description: 'Name of column to check standard deviation of' },
     ],
     returnTypes: ['number'],
-    scope: 'column',
     isWhereClauseSupported: true,
   },
   {
@@ -200,7 +227,6 @@ export const ruleTypes: readonly DQRuleType[] = [
       { name: 'TargetColumn', description: 'Name of column to check variance of' },
     ],
     returnTypes: ['number'],
-    scope: 'column',
     isWhereClauseSupported: true,
   },
   {
@@ -210,7 +236,6 @@ export const ruleTypes: readonly DQRuleType[] = [
       { name: 'TargetColumn', description: 'Name of column to check entropy of' },
     ],
     returnTypes: ['number'],
-    scope: 'column',
     isWhereClauseSupported: true,
   },
   {
@@ -220,7 +245,6 @@ export const ruleTypes: readonly DQRuleType[] = [
       { name: 'TargetColumn', description: 'Name of column to check distinct values count of' },
     ],
     returnTypes: ['number'],
-    scope: 'column',
     isWhereClauseSupported: true,
   },
   {
@@ -230,7 +254,51 @@ export const ruleTypes: readonly DQRuleType[] = [
       { name: 'TargetColumn', description: 'Name of column to check unique value ratio of' },
     ],
     returnTypes: ['number'],
-    scope: 'column',
+    isWhereClauseSupported: true,
+  },
+  {
+    ruleTypeName: 'InterquartileRange',
+    description: 'Check the interquartile range of all values in a given column',
+    parameters: [
+      { name: 'TargetColumn', description: 'Name of column to check interquartile range of' },
+    ],
+    returnTypes: ['number'],
+    isWhereClauseSupported: true,
+  },
+  {
+    ruleTypeName: 'Kurtosis',
+    description: 'Check the kurtosis of all values in a given column',
+    parameters: [
+      { name: 'TargetColumn', description: 'Name of column to check kurtosis of' },
+    ],
+    returnTypes: ['number'],
+    isWhereClauseSupported: true,
+  },
+  {
+    ruleTypeName: 'Range',
+    description: 'Check the range (maximum minus minimum) of all values in a given column',
+    parameters: [
+      { name: 'TargetColumn', description: 'Name of column to check range of' },
+    ],
+    returnTypes: ['number'],
+    isWhereClauseSupported: true,
+  },
+  {
+    ruleTypeName: 'Skewness',
+    description: 'Check the skewness of all values in a given column',
+    parameters: [
+      { name: 'TargetColumn', description: 'Name of column to check skewness of' },
+    ],
+    returnTypes: ['number'],
+    isWhereClauseSupported: true,
+  },
+  {
+    ruleTypeName: 'ZerosCount',
+    description: 'Check the number of zeros in a given column',
+    parameters: [
+      { name: 'TargetColumn', description: 'Name of column to count the zeros of' },
+    ],
+    returnTypes: ['number'],
     isWhereClauseSupported: true,
   },
   {
@@ -240,7 +308,6 @@ export const ruleTypes: readonly DQRuleType[] = [
       { name: 'TargetColumn', description: 'Name of column to check the length of the values of' },
     ],
     returnTypes: ['number'],
-    scope: 'column',
     isWhereClauseSupported: true,
   },
   {
@@ -256,7 +323,6 @@ export const ruleTypes: readonly DQRuleType[] = [
       },
     ],
     returnTypes: ['boolean'],
-    scope: 'column',
     isWhereClauseSupported: true,
   },
   {
@@ -266,7 +332,6 @@ export const ruleTypes: readonly DQRuleType[] = [
       { name: 'TargetColumn', description: 'Name of column to return the values of' },
     ],
     returnTypes: ['string', 'number', 'date'],
-    scope: 'column',
     isWhereClauseSupported: true,
     isThresholdSupported: true,
   },
@@ -277,7 +342,6 @@ export const ruleTypes: readonly DQRuleType[] = [
       { name: 'TargetColumn', description: 'Name of column to check the freshness of' },
     ],
     returnTypes: ['duration'],
-    scope: 'column',
     isWhereClauseSupported: true,
   },
   {
@@ -290,7 +354,6 @@ export const ruleTypes: readonly DQRuleType[] = [
       },
     ],
     returnTypes: ['number', 'boolean'],
-    scope: 'table',
     isThresholdSupported: true,
   },
   {
@@ -310,8 +373,6 @@ export const ruleTypes: readonly DQRuleType[] = [
       },
     ],
     returnTypes: ['number'],
-    scope: 'table',
-    isExcludedAtRowLevelInCompositeRules: true,
   },
   {
     ruleTypeName: 'DatasetMatch',
@@ -326,8 +387,6 @@ export const ruleTypes: readonly DQRuleType[] = [
       },
     ],
     returnTypes: ['number'],
-    scope: 'table',
-    isExcludedAtRowLevelInCompositeRules: true,
   },
   {
     ruleTypeName: 'DatasetMatch',
@@ -343,7 +402,6 @@ export const ruleTypes: readonly DQRuleType[] = [
       { name: 'MatchColumnMappings', description: 'Mappings of columns used for matching' },
     ],
     returnTypes: ['number'],
-    scope: 'table',
   },
   {
     ruleTypeName: 'SchemaMatch',
@@ -354,7 +412,6 @@ export const ruleTypes: readonly DQRuleType[] = [
       { name: 'ReferenceDatasetAlias', description: 'Alias of reference dataset' },
     ],
     returnTypes: ['number'],
-    scope: 'table',
   },
   {
     ruleTypeName: 'AggregateMatch',
@@ -364,7 +421,6 @@ export const ruleTypes: readonly DQRuleType[] = [
       { name: 'AggregateExpression2', description: 'The second aggregate expression' },
     ],
     returnTypes: ['number'],
-    scope: 'column',
   },
   {
     ruleTypeName: 'DetectAnomalies',
@@ -381,7 +437,6 @@ export const ruleTypes: readonly DQRuleType[] = [
       },
     ],
     returnTypes: ['boolean'],
-    scope: 'column',
   },
   {
     ruleTypeName: 'AllStatistics',
@@ -390,7 +445,6 @@ export const ruleTypes: readonly DQRuleType[] = [
       { name: 'TargetColumn', description: 'Name of the column to analyze' },
     ],
     returnTypes: ['number'],
-    scope: 'column',
     isAnalyzerOnly: true,
   },
   {
@@ -401,7 +455,6 @@ export const ruleTypes: readonly DQRuleType[] = [
       { name: 'CompareDataPath', description: 'Other File/Directory for comparison' },
     ],
     returnTypes: ['boolean'],
-    scope: 'file',
   },
   {
     ruleTypeName: 'FileMatch',
@@ -411,7 +464,6 @@ export const ruleTypes: readonly DQRuleType[] = [
       { name: 'DataPath', description: 'File/Directory for comparison' },
     ],
     returnTypes: ['string'],
-    scope: 'file',
   },
   {
     ruleTypeName: 'FileMatch',
@@ -419,7 +471,6 @@ export const ruleTypes: readonly DQRuleType[] = [
       'Match Files/Directories inferred from DataFrames against a list of checksum values',
     parameters: [],
     returnTypes: ['string'],
-    scope: 'file',
   },
   {
     ruleTypeName: 'FileUniqueness',
@@ -428,14 +479,12 @@ export const ruleTypes: readonly DQRuleType[] = [
       { name: 'DataPath', description: 'Data Path for FileUniqueness' },
     ],
     returnTypes: ['number'],
-    scope: 'file',
   },
   {
     ruleTypeName: 'FileUniqueness',
     description: 'Checks the contents of an inferred folder and the uniqueness of each file within',
     parameters: [],
     returnTypes: ['number'],
-    scope: 'file',
   },
   {
     ruleTypeName: 'FileFreshness',
@@ -444,7 +493,6 @@ export const ruleTypes: readonly DQRuleType[] = [
       { name: 'DataPath', description: 'Data Path for FileFreshness' },
     ],
     returnTypes: ['date'],
-    scope: 'file',
     isThresholdSupported: true,
   },
   {
@@ -452,7 +500,6 @@ export const ruleTypes: readonly DQRuleType[] = [
     description: 'Checks the age of an inferred file against a specified date',
     parameters: [],
     returnTypes: ['date'],
-    scope: 'file',
     isThresholdSupported: true,
   },
   {
@@ -462,7 +509,6 @@ export const ruleTypes: readonly DQRuleType[] = [
       { name: 'DataPath', description: 'Data Path for FileSize' },
     ],
     returnTypes: ['size'],
-    scope: 'file',
     isThresholdSupported: true,
   },
   {
@@ -470,12 +516,11 @@ export const ruleTypes: readonly DQRuleType[] = [
     description: 'Checks the size of an inferred file',
     parameters: [],
     returnTypes: ['size'],
-    scope: 'file',
     isThresholdSupported: true,
   },
 ];
 
-/** Finds the kind of rule with a name that takes a number of parameters. */
+/** Finds the form of a rule type that takes a number of parameters. */
 export function findRuleType(name: string, parameterCount: number): DQRuleType | undefined {
   return ruleTypes.find(
     ({ ruleTypeName, parameters }) =>
@@ -483,5 +528,21 @@ export function findRuleType(name: string, parameterCount: number): DQRuleType |
       (parameters.at(-1)?.isVarArg
         ? parameterCount >= parameters.length
         : parameterCount === parameters.length),
+  );
+}
+
+/** The names of the parameters of a rule, in the order in which they are written. */
+export function parameterNames(
+  { ruleTypeName, parameters }: DQRuleType,
+  parameterCount: number,
+): string[] {
+  const isNumbered =
+    parameterCount > 1 || (ruleTypeName !== 'Uniqueness' && ruleTypeName !== 'IsUnique');
+  return parameters.flatMap(({ name, isVarArg }, i) =>
+    isVarArg
+      ? Array.from({ length: parameterCount - i }, (_, j) =>
+          isNumbered ? `${name}${i + j + 1}` : name,
+        )
+      : [name],
   );
 }

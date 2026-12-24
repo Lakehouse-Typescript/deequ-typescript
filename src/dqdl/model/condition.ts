@@ -1,6 +1,6 @@
 import { require } from '../../errors.ts';
 
-/** How a condition compares a value with its operands. */
+/** How a condition compares a value with its operands. The bounds of `between` are excluded. */
 export type ComparisonOperator =
   | 'between'
   | 'not between'
@@ -20,9 +20,13 @@ export abstract class OperandCondition<Operator extends string, Operand extends 
 
   constructor(operator: Operator, operands: readonly Operand[]) {
     const isRange = operator === 'between' || operator === 'not between';
+    const isList = operator === 'in' || operator === 'not in';
+    const count = operands.length;
     require(
-      isRange ? operands.length === 2 : operands.length > 0,
-      `A condition with '${operator}' needs ${isRange ? 'two operands' : 'an operand'}`,
+      isList ? count > 0 : count === (isRange ? 2 : 1),
+      `A condition with '${operator}' needs ${
+        isRange ? 'two operands' : isList ? 'at least one operand' : 'one operand'
+      }, but has ${count}`,
     );
     this.operator = operator;
     this.operands = operands;
@@ -31,13 +35,6 @@ export abstract class OperandCondition<Operator extends string, Operand extends 
   /** The condition as DQDL text. */
   toString(): string {
     return formatCondition(this.operator, this.operands.map(String));
-  }
-
-  /** The same, with the values of a list in order. Equal for lists that differ in order only. */
-  toSortedString(): string {
-    const texts = this.operands.map(String);
-    const isList = this.operator === 'in' || this.operator === 'not in';
-    return formatCondition(this.operator, isList ? texts.sort() : texts);
   }
 }
 

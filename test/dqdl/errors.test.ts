@@ -1,5 +1,6 @@
+import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { rejects, rejectsRule } from './parse.ts';
+import { parseRule, rejects, rejectsRule } from './parse.ts';
 
 const typeOf = (rule: string): string => rule.split(' ')[0];
 
@@ -179,49 +180,128 @@ test('syntax errors name the place and what is missing there', () => {
   }
 });
 
+const ORDER =
+  'The parts of a ruleset stand in this order: ' +
+  'Metadata, DataSources, variables, DefaultLabels, Rules, Analyzers';
+
 test('nothing can follow the document', () => {
   for (const [text, message] of [
     ['Rules = [ RowCount > 1 ] ]', "line 1:25 Expected the end of the ruleset but found ']'"],
     [
       'Rules = [ RowCount > 1 ]\nRules = [ RowCount > 2 ]',
-      "line 2:0 Expected the end of the ruleset but found 'Rules'",
-    ],
-    [
-      'Analyzers = [ RowCount ] Rules = [ RowCount > 2 ]',
-      "line 1:25 Expected the end of the ruleset but found 'Rules'",
+      `line 2:0 Expected the end of the ruleset but found 'Rules'. ${ORDER}`,
     ],
   ]) {
     rejects(text, message);
   }
 });
 
+test('the parts of a document have an order', () => {
+  const rules = 'Rules = [ RowCount > 1 ]';
+  for (const [text, message] of [
+    [
+      `DefaultLabels = ["a"="b"]\nlimit = "5"\n${rules}`,
+      "line 2:0 Expected 'Rules' or 'Analyzers' but found 'limit'",
+    ],
+    [
+      `limit = "5" Metadata = { "Version": "1.0" } ${rules}`,
+      "line 1:12 Expected 'Rules' or 'Analyzers' but found 'Metadata'",
+    ],
+    [
+      `Analyzers = [ RowCount ] ${rules}`,
+      "line 1:25 Expected the end of the ruleset but found 'Rules'",
+    ],
+  ]) {
+    rejects(text, `${message}. ${ORDER}`);
+  }
+});
+
+test('what is nested too deeply is refused', () => {
+  const tooDeep = 'Parentheses and expressions can only be nested 500 levels deep';
+  const nested = (levels: number) => `${'('.repeat(levels)}RowCount > 0${')'.repeat(levels)}`;
+  const expression = (levels: number) => `RowCount > ${'('.repeat(levels)}1${')'.repeat(levels)}`;
+  assert.equal(String(parseRule(nested(500))), 'RowCount > 0');
+  assert.equal(String(parseRule(expression(500))), 'RowCount > 1');
+  rejectsRule(nested(5000), `line 1:511 ${tooDeep}`);
+  rejectsRule(expression(5000), `line 1:522 ${tooDeep}`);
+  rejectsRule(`RowCount > ${'f('.repeat(5000)}`, `line 1:1023 ${tooDeep}`);
+  rejectsRule(`RowCount > 1${' + 1'.repeat(5000)}`, `line 1:2023 ${tooDeep}`);
+});
+
 describe('rules', () => {
-  test('need a type with that number of parameters', () => {
-    for (const rule of [
-      'Foo "col-A"',
-      'ColumnDataType "col-A" "col-B"',
-      'ReferentialIntegrity "col-A" "reference" "col-A1"',
-      'ReferentialIntegrity "col-A" = 0.99',
-      'DatasetMatch "reference" = 0.99',
-      'SchemaMatch with threshold between 0.2 and 0.4',
-      'SchemaMatch "ref-1" "ref-2"',
-      'RowCountMatch > 0.1',
-      'RowCountMatch "reference-1" "col-1" > 0.1',
-      'AggregateMatch > 0.1',
-      'AggregateMatch "sum(col-A)" > 0.1',
-      'DetectAnomalies',
-      'FileMatch SHA SHA SHA',
-      'FileFreshness "S3://PATH" "S3://PATH"',
+  test('need a type that exists', () => {
+    for (const [rule, name, advice] of [
+      ['Foo "col-A"', 'Foo', ''],
+      ['IsCompleet "a"', 'IsCompleet', ". Did you mean 'IsComplete'?"],
+      ['columnvalues "a" > 1', 'columnvalues', ". Did you mean 'ColumnValues'?"],
+      ['RowCont > 1', 'RowCont', ". Did you mean 'RowCount'?"],
+      ['Average "a" > 1', 'Average', ''],
     ]) {
-      rejectsRule(rule, `Rule Type: ${typeOf(rule)} is not valid`);
+      rejectsRule(rule, `line 1:10 There is no rule type '${name}'${advice}`);
+    }
+    rejects(
+      'Rules = [\n  RowCount > 1,\n  (IsUnique "a") and (IsUniqe "b")\n]',
+      "line 3:22 There is no rule type 'IsUniqe'. Did you mean 'IsUnique'?",
+    );
+  });
+
+  test('need the number of parameters that their type has', () => {
+    for (const [rule, takes] of [
+      ['RowCount "a" > 1', 'no parameters, but has 1'],
+      ['ColumnDataType "col-A" "col-B"', '1 parameter (TargetColumn), but has 2'],
+      [
+        'ReferentialIntegrity "col-A" "reference" "col-A1"',
+        '2 parameters (PrimaryDatasetColumns, ReferenceDatasetColumns), but has 3',
+      ],
+      [
+        'DatasetMatch "reference" = 0.99',
+        '2 or 3 parameters (ReferenceDatasetAlias, KeyColumnMappings, MatchColumnMappings), ' +
+          'but has 1',
+      ],
+      [
+        'SchemaMatch with threshold between 0.2 and 0.4',
+        '1 parameter (ReferenceDatasetAlias), but has 0',
+      ],
+      ['RowCountMatch > 0.1', '1 parameter (ReferenceDatasetAlias), but has 0'],
+      [
+        'AggregateMatch "sum(col-A)" > 0.1',
+        '2 parameters (AggregateExpression1, AggregateExpression2), but has 1',
+      ],
+      ['IsUnique', 'at least 1 parameter (TargetColumn), but has 0'],
+      ['DetectAnomalies', 'at least 1 parameter (MetricParameter), but has 0'],
+      ['FileMatch SHA SHA SHA', '0 or 1 or 2 parameters (DataPath, CompareDataPath), but has 3'],
+      ['FileFreshness "S3://PATH" "S3://PATH"', '0 or 1 parameter (DataPath), but has 2'],
+    ]) {
+      rejectsRule(rule, `line 1:10 ${typeOf(rule)} takes ${takes}`);
     }
   });
 
+  test('need parentheses before they are combined after a parameter', () => {
+    for (const [rule, first, second] of [
+      ['IsUnique "a" and IsUnique "b"', 'IsUnique', 'IsUnique'],
+      ['IsComplete "a" and RowCount > 1', 'IsComplete', 'RowCount'],
+      ['RowCount and IsComplete "a"', 'RowCount', 'IsComplete'],
+    ]) {
+      rejectsRule(
+        rule,
+        "line 1:10 Rules that are combined with 'and' have to stand in parentheses: " +
+          `(${first} ...) and (${second} ...)`,
+      );
+    }
+    const combined = '(IsPrimaryKey "a") AND (RowCount > 1)';
+    assert.equal(String(parseRule('IsPrimaryKey "a" AND (RowCount > 1)')), combined);
+    // Two columns are what the type takes, whatever their names are.
+    const correlation = 'ColumnCorrelation of Sum and Mean > 0.5';
+    assert.equal(String(parseRule(correlation)), correlation);
+    assert.equal(String(parseRule('IsUnique a and "Sum"')), 'IsUnique a and "Sum"');
+  });
+
   test('need a condition on what their type returns', () => {
-    for (const [returnType, ...rules] of [
+    for (const [advice, ...rules] of [
       [
-        'number',
+        'needs a condition on a number, such as > 0.9',
         'Completeness "col-A"',
+        'Completeness "col-A" = "x"',
         'DatasetMatch "reference" "ID"',
         'DatasetMatch "reference" "ID" "colA"',
         'AggregateMatch "sum(col-A)" "sum(reference.colA)"',
@@ -230,34 +310,44 @@ describe('rules', () => {
         'RowCount > $min_count',
       ],
       [
-        'string',
+        'needs a condition on a text, such as in ["a","b"]',
         'ColumnDataType "col-A"',
         'ColumnDataType "col-A" with threshold > 0.7',
-        'ColumnValues "col-A" in [1,"2"]',
         'FileMatch',
         'FileMatch s3Path',
       ],
       [
-        'boolean',
+        'needs a condition on a text, a number or a date, such as in ["a","b"]',
+        'ColumnValues "col-A"',
+        'ColumnValues "col-A" in [1,"2"]',
+      ],
+      [
+        'takes no condition',
         'IsComplete "col-A" > 0.05',
         'IsUnique "col-A" <= 1.5',
         'IsPrimaryKey "col-A" between 1 and 2',
       ],
+      ['can only have a condition on a number, such as > 0.9', 'CustomSql "select 1" = "x"'],
       [
-        'duration',
+        'needs a condition on a length of time, such as <= 24 hours',
         'DataFreshness "col-A" <= 3',
         'DataFreshness "col-A" > 30',
         'DataFreshness "col-A" between 2 and 4 days',
       ],
-      ['size', 'FileSize'],
-      ['date', 'FileFreshness', 'FileFreshness > 5'],
+      [
+        'needs a condition on the size of files, such as < 10 MB',
+        'FileSize',
+        'FileSize > "a"',
+        'FileSize > NULL',
+      ],
+      [
+        'needs a condition on a date, such as > (now() - 3 days)',
+        'FileFreshness',
+        'FileFreshness > 5',
+      ],
     ]) {
       for (const rule of rules) {
-        const type = typeOf(rule);
-        rejectsRule(
-          rule,
-          `Unexpected condition for rule of type ${type} with ${returnType} return type`,
-        );
+        rejectsRule(rule, `line 1:10 ${typeOf(rule)} ${advice}`);
       }
     }
   });
@@ -271,11 +361,11 @@ describe('rules', () => {
       'AggregateMatch "sum(col-A)" "sum(reference.colA)" > 0.8 where "col-A > 100"',
       'DetectAnomalies "col-A"  where "col-A > 100"',
     ]) {
-      rejectsRule(rule, `Where clause is not supported for rule type: ${typeOf(rule)}`);
+      rejectsRule(rule, `line 1:10 Where clause is not supported for rule type: ${typeOf(rule)}`);
     }
     rejectsRule(
       'IsComplete "colA" where ""',
-      'Empty where condition provided for rule type: IsComplete',
+      'line 1:10 Empty where condition provided for rule type: IsComplete',
     );
   });
 
@@ -286,13 +376,16 @@ describe('rules', () => {
       'SchemaMatch "ref-1" between 0.2 and 0.4 with threshold > 0.5',
       'RowCountMatch "reference-1" > 0.1 with threshold > 0.1',
     ]) {
-      rejectsRule(rule, `Threshold condition not supported for rule type: ${typeOf(rule)}`);
+      rejectsRule(
+        rule,
+        `line 1:10 Threshold condition not supported for rule type: ${typeOf(rule)}`,
+      );
     }
     for (const rule of [
       'ColumnDataType "col_1" in ["Date","String"] with threshold > 0.9 with threshold > 0.7',
       'FileFreshness "S3://PATH" > "9:30 PM" with threshold > 1 with threshold = 2',
     ]) {
-      rejectsRule(rule, 'Only one threshold condition at a time is supported.');
+      rejectsRule(rule, 'line 1:10 Only one threshold condition at a time is supported.');
     }
   });
 
@@ -304,7 +397,7 @@ describe('rules', () => {
     ]) {
       rejectsRule(
         `FileSize > 1 KB with exampleTag ${tag}`,
-        `${kind} tags only support the equality operator.`,
+        `line 1:10 ${kind} tags only support the equality operator.`,
       );
     }
   });
@@ -312,14 +405,15 @@ describe('rules', () => {
   test('and analyzers differ in their types', () => {
     rejectsRule(
       'AllStatistics "id" > 0',
-      'Analyzer Type: AllStatistics is not supported in rules section',
+      'line 1:10 AllStatistics is for analyzers only, not for rules',
     );
     const rules = 'Rules = [ IsPrimaryKey "col-A"]';
     for (const [analyzers, message] of [
-      ['IsComplete "colA"', 'Analyzer Type: IsComplete is not supported'],
-      ['Completeness "colA", Foo', 'Analyzer Type: Foo is not valid'],
+      ['IsComplete "colA"', '1:46 IsComplete measures nothing, so it is no analyzer'],
+      ['Completeness "colA", Foo', "1:67 There is no rule type 'Foo'"],
+      ['Completeness', '1:46 Completeness takes 1 parameter (TargetColumn), but has 0'],
     ]) {
-      rejects(`${rules} Analyzers = [ ${analyzers} ]`, message);
+      rejects(`${rules} Analyzers = [ ${analyzers} ]`, `line ${message}`);
     }
   });
 });
