@@ -195,11 +195,8 @@ async function readReference(
   compared: ColumnPairs | string,
   operator: '=' | '<=>',
 ): Promise<Reference> {
-  const pairs = orProblem(() => ({
-    keys: castPairs(ds1, keys, '='),
-    compared: typeof compared === 'string' ? [] : castPairs(ds1, compared, operator),
-  }));
-  const all = typeof pairs === 'string' ? [] : [...pairs.keys, ...pairs.compared];
+  const pairs = comparablePairs(ds1, keys, compared, operator);
+  const all = pairs instanceof Error ? [] : pairs;
   const needed = columnsOf([...keys.right, ...all.map((pair) => pair.right)]);
   const reads = columnsOf([...keys.left, ...all.map((pair) => pair.left)]);
   const types = ds2.schema.fields.map((field) => field.type);
@@ -209,9 +206,25 @@ async function readReference(
   if (typeof compared === 'string' || !counter.isUnique) {
     return { keys: counter, reads };
   }
-  const matcher =
-    typeof pairs === 'string' ? pairs : new RowMatcher(pairs.keys, pairs.compared, scope);
+  const matcher = pairs instanceof Error ? pairs : new RowMatcher(pairs, scope);
   return { keys: counter, reads, matcher };
+}
+
+/** The columns in the types in which they are compared, or the error that there are none. */
+function comparablePairs(
+  ds1: Dataset<any>,
+  keys: ColumnPairs,
+  compared: ColumnPairs | string,
+  operator: '=' | '<=>',
+): KeyPair[] | Error {
+  try {
+    return [
+      ...castPairs(ds1, keys, '='),
+      ...(typeof compared === 'string' ? [] : castPairs(ds1, compared, operator)),
+    ];
+  } catch (error) {
+    return error as Error;
+  }
 }
 
 function duplicateKeys(

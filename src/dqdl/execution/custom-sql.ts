@@ -72,7 +72,7 @@ function matchRows({ data }: RuleContext, { schema, batch }: QueryResult): Expre
   const left = findColumns(data, schema.names.map(quoted)).found;
   const right = schema.fields.map(({ name, type }, i) => new ColumnReference(i, name, type));
   const pairs = castPairs(data, { left, right }, '<=>');
-  return new RowMatcher(pairs, [], new Scope(batch)).hasPartner();
+  return new RowMatcher(pairs, new Scope(batch)).hasPartner();
 }
 
 function allRowsFailed(reason: string): Evaluation {
