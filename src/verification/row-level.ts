@@ -1,7 +1,6 @@
 import { identity } from '../analyzers/scala-text.ts';
-import type { ConstraintResult } from '../constraints/constraint.ts';
+import { type ConstraintResult, isEmptyByFilter } from '../constraints/constraint.ts';
 import type { Dataset } from '../data/dataset.ts';
-import type { DoubleMetric } from '../metrics/metric.ts';
 import type { RowValue } from '../metrics/row-level.ts';
 import { logical } from '../sql/bind.ts';
 import { type Expression, Literal, selection, VectorExpression } from '../sql/expression.ts';
@@ -11,12 +10,14 @@ import { BooleanVector, type NumberVector } from '../vector/vector.ts';
 /** Whether each row meets a constraint; undefined when the constraint cannot tell. */
 async function rowOutcome(
   data: Dataset<any>,
-  { constraint: { rowLevel }, metric }: ConstraintResult,
+  { constraint: { analyzer, rowLevel }, metric }: ConstraintResult,
 ): Promise<Expression | undefined> {
   if (rowLevel === undefined) {
     return undefined;
   }
-  const column = (metric as DoubleMetric | undefined)?.rowLevelColumn;
+  // Without a selected row there is no number, but the other rows still have their outcome.
+  const judgesRows = metric?.success || isEmptyByFilter(analyzer, metric);
+  const column = judgesRows ? analyzer?.rowLevelColumn() : undefined;
   if (column?.kind === 'outcome') {
     return column.resolve(data);
   }

@@ -86,6 +86,14 @@ export function exactlyNColumns(columns: readonly string[], n: number): Precondi
   };
 }
 
+/** Checks that a parameter is a whole number of at least 1. */
+export function isCount(name: string, value: number): Precondition {
+  return parameter(
+    Number.isSafeInteger(value) && value >= 1,
+    `${name} must be a whole number of at least 1. Currently, the value is: ${value}!`,
+  );
+}
+
 /** A condition on the parameters of an analyzer. */
 export function parameter(isValid: boolean, message: string): Precondition {
   return () => {

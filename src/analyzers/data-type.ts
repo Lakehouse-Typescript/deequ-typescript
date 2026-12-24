@@ -142,17 +142,21 @@ export class DataType<Column extends string = string> extends ScanShareableAnaly
     const common = kindOfType(column.type);
     const source = common === undefined ? castTo(column, STRING, data.timeZone) : column;
     const counts: number[] = [...NONE];
+    let hasRows = filter.condition === undefined;
     return {
       update: (scope) => {
         const { values, nulls } = scope.evaluate(source);
         const selected = filter.selected(scope);
         for (let i = 0; i < scope.length; i++) {
-          const isMissing =
-            (selected !== undefined && selected[i] === 0) || (nulls !== null && nulls[i] === 1);
+          if (selected !== undefined && selected[i] === 0) {
+            continue;
+          }
+          const isMissing = nulls !== null && nulls[i] === 1;
           counts[isMissing ? 0 : (common ?? kindOfText(values[i] as string))] += 1;
+          hasRows = true;
         }
       },
-      result: () => new DataTypeHistogram(counts),
+      result: () => (hasRows ? new DataTypeHistogram(counts) : undefined),
     };
   }
 

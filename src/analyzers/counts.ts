@@ -29,10 +29,7 @@ export class Size extends StandardScanShareableAnalyzer<NumMatches, never> {
     const counter = new RowCounter(new RowFilter(data, this.where));
     return {
       update: (scope) => counter.update(scope),
-      result: () => {
-        const count = counter.result();
-        return count === undefined ? undefined : new NumMatches(count);
-      },
+      result: () => new NumMatches(counter.result() ?? 0),
     };
   }
 
@@ -96,7 +93,7 @@ export class Completeness<Column extends string = string> extends StandardScanSh
     }));
   }
 
-  protected override rowLevelColumn(): RowOutcome {
+  override rowLevelColumn(): RowOutcome {
     return {
       kind: 'outcome',
       resolve: (data) =>
@@ -106,7 +103,7 @@ export class Completeness<Column extends string = string> extends StandardScanSh
 
   override computeMetricFrom(state: NumMatchesAndCount | undefined): DoubleMetric {
     return state?.count === 0 && this.where !== undefined
-      ? this.emptyMetric(this.rowLevelColumn())
+      ? this.emptyMetric()
       : super.computeMetricFrom(state);
   }
 
@@ -167,7 +164,7 @@ export class Compliance<Column extends string = never> extends StandardScanShare
     );
   }
 
-  protected override rowLevelColumn(): RowOutcome {
+  override rowLevelColumn(): RowOutcome {
     return {
       kind: 'outcome',
       resolve: (data) =>
@@ -177,7 +174,7 @@ export class Compliance<Column extends string = never> extends StandardScanShare
 
   override computeMetricFrom(state: NumMatchesAndCount | undefined): DoubleMetric {
     return state === undefined && this.where !== undefined
-      ? this.emptyMetric(this.rowLevelColumn())
+      ? this.emptyMetric()
       : super.computeMetricFrom(state);
   }
 
@@ -249,7 +246,7 @@ export class PatternMatch<Column extends string = string> extends StandardScanSh
     );
   }
 
-  protected override rowLevelColumn(): RowOutcome {
+  override rowLevelColumn(): RowOutcome {
     return {
       kind: 'outcome',
       resolve: (data) => {
@@ -270,7 +267,10 @@ export class PatternMatch<Column extends string = string> extends StandardScanSh
   }
 
   override get key(): string {
-    return caseClass('PatternMatch', this.column, patternText(this.pattern), option(this.where));
+    const { pattern, column, where } = this;
+    // Both kinds of patterns can look the same, but Java and JavaScript read some differently.
+    const text = typeof pattern === 'string' ? pattern : `/${pattern.source}/${flagsOf(pattern)}`;
+    return caseClass('PatternMatch', column, text, option(where));
   }
 }
 
@@ -283,12 +283,17 @@ export function patternText(pattern: string | RegExp): string {
   return flags === '' ? pattern.source : `(?${flags})${pattern.source}`;
 }
 
+/** The flags that make a difference for a single test. */
+export function flagsOf(pattern: RegExp): string {
+  return pattern.flags.replace(/[dgy]/g, '');
+}
+
 /** Whether the first match in a text exists and is not empty. */
 function patternTest(pattern: string | RegExp): (text: string) => boolean {
   const regex =
     typeof pattern === 'string'
       ? compileJavaRegex(pattern)
-      : new RegExp(pattern.source, pattern.flags.replace(/[gy]/g, ''));
+      : new RegExp(pattern.source, flagsOf(pattern));
   return (text) => {
     const match = regex.exec(text);
     return match !== null && match[0] !== '';

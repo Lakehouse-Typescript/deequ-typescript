@@ -19,6 +19,11 @@ export interface AnalysisResult {
 export interface MetricsRepository {
   /** Stores the successful metrics under a key and replaces what was stored there. */
   save(resultKey: ResultKey, analyzerContext: AnalyzerContext): void | Promise<void>;
+  /**
+   * Adds metrics to the ones that are stored under a key. Runs use it when it exists; otherwise
+   * they load, merge and save, during which another run may save as well.
+   */
+  append?(resultKey: ResultKey, analyzerContext: AnalyzerContext): void | Promise<void>;
   loadByKey(
     resultKey: ResultKey,
   ): AnalyzerContext | undefined | Promise<AnalyzerContext | undefined>;
@@ -135,12 +140,20 @@ function resultRows(
     };
     for (const [tag, value] of Object.entries(resultKey.tags ?? {})) {
       if (withTags.length === 0 || withTags.includes(tag)) {
-        const name = tag.replace(/[^A-Za-z0-9_]/g, '').toLowerCase();
-        row[name in row ? `${name}_2` : name] = value;
+        const name = tag.replace(/[^\p{L}\p{N}_]/gu, '').toLowerCase();
+        row[freeName(row, name)] = value;
       }
     }
     return row as unknown as ResultRow;
   });
+}
+
+function freeName(row: Readonly<Record<string, unknown>>, name: string): string {
+  let free = name;
+  for (let i = 2; Object.hasOwn(row, free); i++) {
+    free = `${name}_${i}`;
+  }
+  return free;
 }
 
 /** A text that is the same for equal keys. */
@@ -162,6 +175,11 @@ export class InMemoryMetricsRepository implements MetricsRepository {
       resultKey,
       analyzerContext: onlySuccessful(analyzerContext),
     });
+  }
+
+  append(resultKey: ResultKey, analyzerContext: AnalyzerContext): void {
+    const current = this.loadByKey(resultKey);
+    this.save(resultKey, current?.merge(analyzerContext) ?? analyzerContext);
   }
 
   loadByKey(resultKey: ResultKey): AnalyzerContext | undefined {

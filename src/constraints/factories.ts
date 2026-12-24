@@ -92,10 +92,11 @@ function countConstraint<Value, Column extends string>(
   });
 }
 
-function rowsOf(columns: string | readonly string[]): RowLevelOutcome {
-  const columnName = typeof columns === 'string' ? columns : columns[0];
-  return { columnName, whenMissing: 'skip' };
-}
+/** Rows are judged when the metric can tell them apart, and fail together when there is none. */
+const EVERY_ROW: RowLevelOutcome = { whenMissing: 'fail' };
+
+/** Rows are judged when there is a metric. */
+const KNOWN_ROWS: RowLevelOutcome = { whenMissing: 'skip' };
 
 export function sizeConstraint(
   assertion: Assertion,
@@ -132,7 +133,7 @@ export function duplicateRowCountConstraint<Column extends string>(
     Math.trunc,
     assertion,
     options,
-    columns.length === 0 ? undefined : rowsOf(columns),
+    columns.length === 0 ? undefined : KNOWN_ROWS,
   );
 }
 
@@ -209,10 +210,7 @@ export function completenessConstraint<Column extends string>(
   options?: ConstraintOptions & RowLevelOptions,
 ): NumberConstraint<Column> {
   const analyzer = new Completeness(column, options);
-  return numberConstraint('CompletenessConstraint', analyzer, assertion, options, {
-    columnName: `Completeness-${column}`,
-    whenMissing: 'fail',
-  });
+  return numberConstraint('CompletenessConstraint', analyzer, assertion, options, EVERY_ROW);
 }
 
 export function uniquenessConstraint<Column extends string>(
@@ -221,7 +219,7 @@ export function uniquenessConstraint<Column extends string>(
   options?: ConstraintOptions & RowLevelOptions,
 ): NumberConstraint<Column> {
   const analyzer = new Uniqueness(columns, options);
-  return numberConstraint('UniquenessConstraint', analyzer, assertion, options, rowsOf(columns));
+  return numberConstraint('UniquenessConstraint', analyzer, assertion, options, KNOWN_ROWS);
 }
 
 export function distinctnessConstraint<Column extends string>(
@@ -243,7 +241,7 @@ export function uniqueValueRatioConstraint<Column extends string>(
     // Deequ leaves out the last parenthesis, too; the names of constraints should agree.
     name: `UniqueValueRatioConstraint(${analyzer}`,
     hint: options.hint,
-    rowLevel: rowsOf(columns),
+    rowLevel: KNOWN_ROWS,
   });
 }
 
@@ -255,10 +253,7 @@ export function complianceConstraint<Column extends string = never>(
   options?: ComplianceOptions<Column> & HintOptions,
 ): NumberConstraint<Column> {
   const analyzer = new Compliance<Column>(name, condition, options);
-  return numberConstraint('ComplianceConstraint', analyzer, assertion, options, {
-    columnName: `ColumnsCompliance-${condition}`,
-    whenMissing: 'fail',
-  });
+  return numberConstraint('ComplianceConstraint', analyzer, assertion, options, EVERY_ROW);
 }
 
 export function patternMatchConstraint<Column extends string>(
@@ -270,7 +265,7 @@ export function patternMatchConstraint<Column extends string>(
   return new AnalysisBasedConstraint(new PatternMatch(column, pattern, options), assertion, {
     name: options.name ?? `PatternMatchConstraint(${column}, ${patternText(pattern)})`,
     hint: options.hint,
-    rowLevel: { columnName: `ColumnPattern-${column}`, whenMissing: 'fail' },
+    rowLevel: EVERY_ROW,
   });
 }
 
@@ -313,8 +308,8 @@ export function exactQuantileConstraint<Column extends string>(
   return numberConstraint('ExactQuantileConstraint', analyzer, assertion, options);
 }
 
-function assertedRows(columnName: string, assertion: Assertion): RowLevelOutcome {
-  return { columnName, whenMissing: 'fail', assertion };
+function assertedRows(assertion: Assertion): RowLevelOutcome {
+  return { ...EVERY_ROW, assertion };
 }
 
 export function maxLengthConstraint<Column extends string>(
@@ -322,7 +317,7 @@ export function maxLengthConstraint<Column extends string>(
   assertion: Assertion,
   options?: ConstraintOptions & AnalyzerOptions,
 ): NumberConstraint<Column> {
-  const rows = assertedRows(`ColumnLength-${column}`, assertion);
+  const rows = assertedRows(assertion);
   const analyzer = new MaxLength(column, options);
   return numberConstraint('MaxLengthConstraint', analyzer, assertion, options, rows);
 }
@@ -332,7 +327,7 @@ export function minLengthConstraint<Column extends string>(
   assertion: Assertion,
   options?: ConstraintOptions & AnalyzerOptions,
 ): NumberConstraint<Column> {
-  const rows = assertedRows(`ColumnLength-${column}`, assertion);
+  const rows = assertedRows(assertion);
   const analyzer = new MinLength(column, options);
   return numberConstraint('MinLengthConstraint', analyzer, assertion, options, rows);
 }
@@ -342,7 +337,7 @@ export function minConstraint<Column extends string>(
   assertion: Assertion,
   options?: ConstraintOptions & AnalyzerOptions,
 ): NumberConstraint<Column> {
-  const rows = assertedRows(`ColumnMax-${column}`, assertion);
+  const rows = assertedRows(assertion);
   const analyzer = new Minimum(column, options);
   return numberConstraint('MinimumConstraint', analyzer, assertion, options, rows);
 }
@@ -352,7 +347,7 @@ export function maxConstraint<Column extends string>(
   assertion: Assertion,
   options?: ConstraintOptions & AnalyzerOptions,
 ): NumberConstraint<Column> {
-  const rows = assertedRows(`ColumnMax-${column}`, assertion);
+  const rows = assertedRows(assertion);
   const analyzer = new Maximum(column, options);
   return numberConstraint('MaximumConstraint', analyzer, assertion, options, rows);
 }

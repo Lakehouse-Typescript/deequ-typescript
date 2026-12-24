@@ -18,8 +18,6 @@ export interface ConstraintResult {
 
 /** How a constraint shows in row-level results. */
 export interface RowLevelOutcome {
-  /** Names the outcome, such as `Completeness-id`. */
-  readonly columnName: string;
   /** Whether rows fail or are not judged when the metric says nothing about single rows. */
   readonly whenMissing: 'fail' | 'skip';
   /** Judges the number that the metric gives a row. */
@@ -87,9 +85,7 @@ export class AnalysisBasedConstraint<Value, Asserted = Value, Column extends str
       return this.#failure("Missing Analysis, can't run the constraint!");
     }
     if (!metric.success) {
-      const isEmptyDueToFilter =
-        metric.error.code === 'EMPTY_STATE' && this.analyzer.where !== undefined;
-      return isEmptyDueToFilter
+      return isEmptyByFilter(this.analyzer, metric)
         ? { constraint: this, status: 'success', metric }
         : this.#failure(metric.error.message, metric);
     }
@@ -127,6 +123,14 @@ export class AnalysisBasedConstraint<Value, Asserted = Value, Column extends str
       )
     );
   }
+}
+
+/** Whether there is no number because the `where` condition of the analyzer selects no row. */
+export function isEmptyByFilter(
+  analyzer: Analyzer | undefined,
+  metric: Metric | undefined,
+): boolean {
+  return analyzer?.where !== undefined && metric?.error?.code === 'EMPTY_STATE';
 }
 
 /** Calls an assertion; anything but true or false is a mistake in it, not an outcome. */

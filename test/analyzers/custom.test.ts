@@ -126,7 +126,7 @@ describe('ColumnCount and ColumnExists', () => {
   test('counts the columns', async () => {
     const metric = await new ColumnCount().calculate(getDfWithStringColumns());
     assert.deepEqual(parts(metric), ['Dataset', 'ColumnCount', '*', 5]);
-    assert.equal(metric.rowLevelColumn, undefined);
+    assert.equal(new ColumnCount().rowLevelColumn(), undefined);
   });
 
   test('is 1 for a column of that name, in the same case', async () => {

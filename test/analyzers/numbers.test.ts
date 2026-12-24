@@ -237,8 +237,8 @@ describe('Minimum and Maximum', () => {
     const data = getDfWithNumericValues();
     for (const Extreme of [Minimum, Maximum]) {
       const rows = async (name: string) => {
-        const metric = await new Extreme(name).calculate(data);
-        return rowLevelValues(metric.rowLevelColumn, data);
+        const analyzer = new Extreme(name);
+        return rowLevelValues(analyzer.rowLevelColumn(), data);
       };
       assert.deepEqual(await rows('att1'), [1, 2, 3, 4, 5, 6]);
       assert.deepEqual(await rows('attNull'), [null, null, null, 5, 6, 7]);
@@ -252,7 +252,7 @@ describe('Minimum and Maximum', () => {
       assert.equal(await analyzer.computeStateFrom(data), undefined);
       const metric = await analyzer.calculate(data);
       assertFailed(metric, 'EMPTY_STATE');
-      assert.deepEqual(await rowLevelValues(metric.rowLevelColumn, data), [1, 2, 3, 4, 5, 6]);
+      assert.deepEqual(await rowLevelValues(analyzer.rowLevelColumn(), data), [1, 2, 3, 4, 5, 6]);
     }
   });
 });

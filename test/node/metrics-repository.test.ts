@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import { copyFile, readdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { describe, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { Completeness, Size } from '../../src/analyzers/counts.ts';
+import { Completeness, PatternMatch, Size } from '../../src/analyzers/counts.ts';
+import { Maximum } from '../../src/analyzers/extremes.ts';
 import { Histogram } from '../../src/analyzers/histogram.ts';
+import { Dataset } from '../../src/data/dataset.ts';
 import { doubleMetric, succeeded } from '../../src/metrics/metric.ts';
 import { FileSystemMetricsRepository } from '../../src/node/metrics-repository.ts';
+import { AnalysisRunner } from '../../src/runners/analysis-runner.ts';
 import { AnalyzerContext } from '../../src/runners/analyzer-context.ts';
 import { analyze, assertSameContext, testRepository } from '../repository/suite.ts';
 import { fixture, temporaryFolders } from './files.ts';
@@ -91,16 +94,55 @@ describe('the file of a FileSystemMetricsRepository', () => {
     });
   });
 
+  const metric = doubleMetric('Column', 'any', 'a', succeeded(1));
+
   test('survives a save that fails', async () => {
-    const repository = new FileSystemMetricsRepository(await newFile());
-    const metric = doubleMetric('Column', 'any', 'a', succeeded(1));
-    const binning = new Histogram('a', { binningFunction: String });
-    const failing = repository.save({ dataSetDate: 1 }, new AnalyzerContext([[binning, metric]]));
-    const size = new AnalyzerContext([[new Size(), metric]]);
-    const working = repository.save({ dataSetDate: 2 }, size);
-    await assert.rejects(failing, { code: 'UNSUPPORTED' });
+    const file = await newFile();
+    await writeFile(file, 'not JSON');
+    const repository = new FileSystemMetricsRepository(file);
+    const context = new AnalyzerContext([[new Size(), metric]]);
+    const failing = repository.save({ dataSetDate: 1 }, context);
+    const working = failing
+      .catch(() => writeFile(file, '[]'))
+      .then(() => repository.save({ dataSetDate: 2 }, context));
+    await assert.rejects(failing, { code: 'INVALID_DATA' });
     await working;
     assert.equal((await repository.load().get()).length, 1);
+  });
+
+  test('holds the metrics that Deequ has a format for', async () => {
+    const repository = new FileSystemMetricsRepository(await newFile());
+    const binning = new Histogram('a', { binningFunction: String });
+    const context = new AnalyzerContext([[binning, metric], [new Size(), metric]]);
+    await repository.save({ dataSetDate: 1 }, context);
+    const stored = await repository.loadByKey({ dataSetDate: 1 });
+    assert.deepEqual(stored?.analyzers.map(String), ['Size(None)']);
+  });
+
+  test('keeps the results of runs that end at the same time', async () => {
+    const file = await newFile();
+    const data = Dataset.fromRows([{ a: 1, b: 2, c: 3, d: 4 }]);
+    const key = { dataSetDate: 1 };
+    await Promise.all(
+      (['a', 'b', 'c', 'd'] as const).map((column, i) =>
+        AnalysisRunner.onData(data)
+          .useRepository(new FileSystemMetricsRepository(i % 2 === 0 ? file : relative('', file)))
+          .addAnalyzer(new Maximum(column))
+          .saveOrAppendResult(key)
+          .run(),
+      ),
+    );
+    const stored = await new FileSystemMetricsRepository(file).loadByKey(key);
+    assert.deepEqual(stored?.allMetrics.map((item) => item.get()).toSorted(), [1, 2, 3, 4]);
+  });
+
+  test('tells JavaScript patterns from Java patterns', async () => {
+    const repository = new FileSystemMetricsRepository(await newFile());
+    const patterns = [/^a/i, /^a/iu, '(?i)^a'].map((pattern) => new PatternMatch('a', pattern));
+    const context = new AnalyzerContext(patterns.map((analyzer) => [analyzer, metric]));
+    await repository.save({ dataSetDate: 1 }, context);
+    const stored = await repository.loadByKey({ dataSetDate: 1 });
+    assert.deepEqual(stored?.analyzers, patterns);
   });
 
   test('has to be a local one', () => {

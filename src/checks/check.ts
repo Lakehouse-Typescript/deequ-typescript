@@ -133,13 +133,6 @@ export class Check<Column extends string = never, Allowed extends string = strin
     return [...analyzers.values()];
   }
 
-  /** The names of the outcomes that single rows get from this check. */
-  getRowLevelConstraintColumnNames(): string[] {
-    return this.constraints.flatMap(({ rowLevel }) =>
-      rowLevel?.whenMissing === 'fail' ? [rowLevel.columnName] : [],
-    );
-  }
-
   /** Applies the constraints to metrics that were computed before. */
   async evaluate(metrics: AnalyzerContext): Promise<CheckResult> {
     const constraintResults = await Promise.all(

@@ -52,7 +52,7 @@ export class FileSystemStateProvider implements StateLoader, StatePersister {
       return (await this.#loadFrequencies(path)) as S | undefined;
     }
     if (analyzer.stateCodec === undefined) {
-      throw new DeequError('UNSUPPORTED', `Unable to load state for analyzer ${analyzer}.`);
+      throw withoutFormat('load', analyzer);
     }
     return readState(`${path}.bin`, analyzer.stateCodec);
   }
@@ -65,7 +65,7 @@ export class FileSystemStateProvider implements StateLoader, StatePersister {
       return;
     }
     if (analyzer.stateCodec === undefined) {
-      throw new DeequError('UNSUPPORTED', `Unable to persist state for analyzer ${analyzer}.`);
+      throw withoutFormat('persist', analyzer);
     }
     await this.#write(`${path}.bin`, state, analyzer.stateCodec);
   }
@@ -81,7 +81,8 @@ export class FileSystemStateProvider implements StateLoader, StatePersister {
   async #write<S>(path: string, state: S, codec: StateCodec<S>): Promise<void> {
     const out = new ByteWriter();
     codec.write(state, out);
-    await writeBytes(path, out.finish(), { overwrite: this.allowOverwrite });
+    const options = { overwrite: this.allowOverwrite, optionName: 'allowOverwrite' };
+    await writeBytes(path, out.finish(), options);
   }
 
   async #loadFrequencies(path: string): Promise<FrequenciesAndNumRows | undefined> {
@@ -113,7 +114,7 @@ export class FileSystemStateProvider implements StateLoader, StatePersister {
     const folder = `${path}-frequencies.pqt`;
     const numRowsFile = `${path}-num_rows.bin`;
     if (!this.allowOverwrite && (await ifExists(stat(folder))) !== undefined) {
-      throw alreadyExists(folder);
+      throw alreadyExists(folder, 'allowOverwrite');
     }
     const temporary = temporaryPath(folder);
     try {
@@ -129,6 +130,14 @@ export class FileSystemStateProvider implements StateLoader, StatePersister {
     }
     await this.#write(numRowsFile, new NumMatches(state.numRows), NumMatches.codec);
   }
+}
+
+function withoutFormat(action: 'load' | 'persist', analyzer: Analyzer): DeequError {
+  return new DeequError(
+    'UNSUPPORTED',
+    `Unable to ${action} state for analyzer ${analyzer}. Deequ has no file format for this kind ` +
+      'of state; InMemoryStateProvider keeps states of every kind.',
+  );
 }
 
 /** Whether the state of the analyzer is stored as a table. */

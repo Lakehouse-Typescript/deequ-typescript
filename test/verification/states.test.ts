@@ -195,7 +195,9 @@ describe('states of parts', () => {
       .isComplete('nope')
       .hasMean('item', isOne);
     const states = await statesOf(new Check('error', '').hasSize(isOne), parts);
-    const { checkResults } = await suite.runOnAggregatedStates(SCHEMA, [check], states);
+    const { checkResults } = await suite.runOnAggregatedStates(SCHEMA, [check], states, {
+      allowMissingStates: true,
+    });
     assert.deepEqual(
       checkResults.get(check)?.constraintResults.map(({ message }) => message),
       [

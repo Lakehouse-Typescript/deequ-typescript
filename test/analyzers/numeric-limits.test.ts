@@ -90,13 +90,14 @@ describe('numbers at the limits of their types', () => {
     assert.deepEqual(await bins(data), [['0.1', 2], ['0.3', 1]]);
   });
 
-  test('longs beyond 2^53 are added up exactly and wrap around', async () => {
+  test('longs beyond 2^53 are added up exactly', async () => {
     await assertValues(column('x BIGINT', [9007199254740993n, -9007199254740992n]), [
       [new Sum('x'), 1],
       [new Mean('x'), 0.5],
     ]);
     await assertValues(column('x BIGINT', [9223372036854775807n, 1n]), [
-      [new Sum('x'), -(2 ** 63)],
+      [new Sum('x'), 2 ** 63],
+      [new Mean('x'), 2 ** 62],
       [new Maximum('x'), 2 ** 63],
     ]);
   });

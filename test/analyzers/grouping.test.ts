@@ -91,8 +91,8 @@ describe('Uniqueness', () => {
 
   const rows = async (columns: string | string[], options = {}) => {
     const data = getDfWithUniqueColumns();
-    const metric = await new Uniqueness(columns, options).calculate(data);
-    return rowLevelValues(metric.rowLevelColumn, data);
+    const analyzer = new Uniqueness(columns, options);
+    return rowLevelValues(analyzer.rowLevelColumn(), data);
   };
 
   test('tells which rows are unique', async () => {
@@ -194,9 +194,9 @@ describe('DuplicateRowCount', () => {
   test('tells which rows have no duplicate', async () => {
     const data = table('col1 STRING, col2 INT', [['a', 1], ['b', 2], ['a', 1], ['c', 3]]);
     for (const columns of [both, []]) {
-      const metric = await new DuplicateRowCount(columns).calculate(data);
+      const analyzer = new DuplicateRowCount(columns);
       assert.deepEqual(
-        await rowLevelValues(metric.rowLevelColumn, data),
+        await rowLevelValues(analyzer.rowLevelColumn(), data),
         [false, true, false, true],
       );
     }

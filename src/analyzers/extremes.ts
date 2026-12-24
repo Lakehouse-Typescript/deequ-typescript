@@ -1,5 +1,4 @@
 import type { Dataset } from '../data/dataset.ts';
-import type { DoubleMetric } from '../metrics/metric.ts';
 import type { RowValue } from '../metrics/row-level.ts';
 import type { Expression, Scope } from '../sql/expression.ts';
 import {
@@ -119,7 +118,7 @@ abstract class ExtremeAnalyzer<
     };
   }
 
-  protected override rowLevelColumn(): RowValue {
+  override rowLevelColumn(): RowValue {
     return {
       kind: 'value',
       resolve: (data) => this.value(data),
@@ -140,12 +139,6 @@ abstract class NumberExtremeAnalyzer<
 > extends ExtremeAnalyzer<S, Column> {
   protected value(data: Dataset<any>): Expression {
     return doublesOf(data, this.column, true);
-  }
-
-  override computeMetricFrom(state: S | undefined): DoubleMetric {
-    return state === undefined && this.where !== undefined
-      ? this.emptyMetric(this.rowLevelColumn())
-      : super.computeMetricFrom(state);
   }
 }
 

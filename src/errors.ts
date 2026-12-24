@@ -8,6 +8,7 @@ export type DeequErrorCode =
   | 'INVALID_SQL'
   | 'IO'
   | 'METRIC_CALCULATION'
+  | 'MISSING_STATES'
   | 'NO_COLUMNS_SPECIFIED'
   | 'NO_SUCH_COLUMN'
   | 'NUMBER_OF_SPECIFIED_COLUMNS'

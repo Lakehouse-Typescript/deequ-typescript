@@ -15,7 +15,7 @@ import { isAtomic, isFloating, LONG, STRING } from '../types/data-type.ts';
 import { cellAt, type NumberVector, StringVector, toDoubles, type Vector } from '../vector/vector.ts';
 import { emptyState, type Scan, ScanShareableAnalyzer, type WhereOptions } from './analyzer.ts';
 import { FrequenciesAndNumRows, GroupTotals } from './frequencies.ts';
-import { hasColumn, isNumeric, parameter, type Precondition } from './preconditions.ts';
+import { hasColumn, isCount, isNumeric, parameter, type Precondition } from './preconditions.ts';
 import { caseClass, identity, option } from './scala-text.ts';
 import { columnOf, RowFilter } from './scan.ts';
 
@@ -113,6 +113,7 @@ export class Histogram<Column extends string = string> extends ScanShareableAnal
         this.maxDetailBins <= MAXIMUM_DETAIL_BINS,
         `Cannot return histogram values for more than ${MAXIMUM_DETAIL_BINS} values`,
       ),
+      isCount('maxDetailBins', this.maxDetailBins),
       hasColumn(this.column),
       ...aggregateColumns(this.aggregate).map(isNumeric),
     ];
@@ -127,8 +128,9 @@ export class Histogram<Column extends string = string> extends ScanShareableAnal
     return {
       update: (scope) => {
         const added = amounts.read(scope);
-        numRows += added === undefined ? scope.length : added.reduce((a, b) => a + b, 0);
-        values.add(scope, filter.selected(scope), added);
+        const selected = filter.selected(scope);
+        numRows += totalOf(added, selected, scope.length);
+        values.add(scope, selected, added);
       },
       result: () => {
         const totals = values.byText(this.binningFunction);
@@ -147,8 +149,13 @@ export class Histogram<Column extends string = string> extends ScanShareableAnal
       ? this.toFailureMetric(emptyState(this))
       : histogramMetric(
           this.column,
-          attempt(() => distributionOf(state, this.column, this.maxDetailBins)),
+          attempt(() => distributionOf(state, this.column, this.#wholeOf(state), this.maxDetailBins)),
         );
+  }
+
+  /** What ratios are a share of. Merged states add up the 1 that stands for "as they are". */
+  #wholeOf({ numRows }: FrequenciesAndNumRows): number {
+    return this.computeFrequenciesAsRatio ? numRows : 1;
   }
 
   toFailureMetric(error: unknown): HistogramMetric {
@@ -173,13 +180,30 @@ export class Histogram<Column extends string = string> extends ScanShareableAnal
   }
 }
 
+/** The sum of the amounts of the selected rows. */
+function totalOf(
+  amounts: Float64Array | undefined,
+  selected: Uint8Array | undefined,
+  length: number,
+): number {
+  if (amounts === undefined && selected === undefined) {
+    return length;
+  }
+  let total = 0;
+  for (let i = 0; i < length; i++) {
+    total += selected === undefined || selected[i] === 1 ? (amounts?.[i] ?? 1) : 0;
+  }
+  return total;
+}
+
 /** The most frequent values of a column of frequencies, with details for a number of them. */
 export function distributionOf(
   state: FrequenciesAndNumRows,
   column: string,
+  whole = state.numRows,
   maxDetailBins = Infinity,
 ): Distribution {
-  const { counts, numRows, size } = state;
+  const { counts, size } = state;
   const texts = state.key(column).values as readonly string[];
   const order = Array.from(texts, (_, i) => i).sort(
     (a, b) => counts[b] - counts[a] || compareCells(texts[a], texts[b], STRING),
@@ -187,7 +211,7 @@ export function distributionOf(
   const details = order.slice(0, maxDetailBins);
   const tail = order.slice(details.length).reduce((sum, i) => sum + counts[i], 0);
   return new Distribution(
-    new Map(details.map((i) => [texts[i], { absolute: counts[i], ratio: counts[i] / numRows }])),
+    new Map(details.map((i) => [texts[i], { absolute: counts[i], ratio: counts[i] / whole }])),
     size,
     tail,
   );

@@ -6,7 +6,7 @@ import type { Vector } from '../vector/vector.ts';
 
 const SUM_PRECISION = 38;
 
-/** Adds numbers as Spark's `sum` does: integers exactly, and floating-point ones in order. */
+/** Adds numbers: integers and decimals exactly, and floating-point ones in order. */
 export class SumAccumulator {
   readonly #type: DataType;
   readonly #isExact: boolean;
@@ -69,7 +69,7 @@ export class SumAccumulator {
     }
     const total = this.#settled + BigInt(this.#running);
     if (this.#type.name !== 'decimal') {
-      return Number(BigInt.asIntN(64, total));
+      return Number(total);
     }
     const { precision, scale } = this.#type;
     const type = decimal(Math.min(precision + 10, SUM_PRECISION), scale);

@@ -74,6 +74,11 @@ export abstract class Analyzer<
     return [];
   }
 
+  /** What the analyzer says about single rows, for row-level results; undefined for nothing. */
+  rowLevelColumn(): RowLevelColumn | undefined {
+    return undefined;
+  }
+
   /** Combines the states of two datasets. */
   mergeStates(a: S, b: S): S {
     return (a as State<S>).sum(b);
@@ -201,27 +206,15 @@ export abstract class StandardScanShareableAnalyzer<
     this.entity = entity;
   }
 
-  /** What the metric says about single rows, if anything. */
-  protected rowLevelColumn(): RowLevelColumn | undefined {
-    return undefined;
-  }
-
   computeMetricFrom(state: S | undefined): DoubleMetric {
     return state === undefined
       ? this.emptyMetric()
-      : doubleMetric(
-          this.entity,
-          this.name,
-          this.instance,
-          succeeded(state.metricValue()),
-          this.rowLevelColumn(),
-        );
+      : doubleMetric(this.entity, this.name, this.instance, succeeded(state.metricValue()));
   }
 
   /** The metric for data without any value to look at. */
-  protected emptyMetric(rowLevelColumn?: RowLevelColumn): DoubleMetric {
-    const outcome = failed(emptyState(this));
-    return doubleMetric(this.entity, this.name, this.instance, outcome, rowLevelColumn);
+  protected emptyMetric(): DoubleMetric {
+    return this.toFailureMetric(emptyState(this));
   }
 
   toFailureMetric(error: unknown): DoubleMetric {

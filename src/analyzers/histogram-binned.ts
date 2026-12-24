@@ -19,7 +19,7 @@ import {
   type HistogramBaseOptions,
   MAXIMUM_DETAIL_BINS,
 } from './histogram.ts';
-import { hasColumn, isNumeric, parameter, type Precondition } from './preconditions.ts';
+import { hasColumn, isCount, isNumeric, parameter, type Precondition } from './preconditions.ts';
 import { caseClass, double, option } from './scala-text.ts';
 import { columnOf, NumberSource, RowFilter } from './scan.ts';
 import type { State } from './state.ts';
@@ -109,6 +109,11 @@ export class HistogramBinned<Column extends string = string> extends Analyzer<
         bins <= MAXIMUM_DETAIL_BINS,
         `Cannot return histogram values for more than ${MAXIMUM_DETAIL_BINS} bins`,
       ),
+      isCount('binCount', this.binCount ?? 1),
+      parameter(
+        !this.customEdges?.some(Number.isNaN),
+        'Custom edges must be numbers. Currently, one of them is NaN!',
+      ),
       hasColumn(this.column),
       ...aggregateColumns(this.aggregate).map(isNumeric),
     ];
@@ -151,11 +156,11 @@ export class HistogramBinned<Column extends string = string> extends Analyzer<
       const selected = filter.selected(scope);
       const { values, nulls } = scope.evaluate(value) as NumberVector;
       for (let i = 0; i < scope.length; i++) {
-        const amount = added === undefined ? 1 : added[i];
-        numRows += amount;
         if (selected !== undefined && selected[i] === 0) {
           continue;
         }
+        const amount = added === undefined ? 1 : added[i];
+        numRows += amount;
         if ((nulls !== null && nulls[i] === 1) || edges.length === 0) {
           nullCount += amount;
           continue;

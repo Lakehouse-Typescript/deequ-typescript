@@ -1,5 +1,4 @@
 import { DeequError, toError } from '../errors.ts';
-import type { RowLevelColumn } from './row-level.ts';
 
 /** What a metric describes: the whole dataset, one column or several columns. */
 export type Entity = 'Dataset' | 'Column' | 'Multicolumn';
@@ -37,10 +36,7 @@ export interface MetricFields<Kind extends string, T> {
 export type MetricOf<Kind extends string, T> = MetricFields<Kind, T> & Outcome<T>;
 
 /** A single number. */
-export type DoubleMetric = MetricOf<'double', number> & {
-  /** What the metric says about single rows, for row-level results. */
-  readonly rowLevelColumn?: RowLevelColumn;
-};
+export type DoubleMetric = MetricOf<'double', number>;
 
 /** Several numbers of one analyzer, each with a key. */
 export type KeyedDoubleMetric = MetricOf<'keyed-double', ReadonlyMap<string, number>>;
@@ -152,19 +148,8 @@ export function createMetric<Kind extends string, T>(
 }
 
 class DoubleMetricValue extends MetricValue<'double', number> {
-  readonly rowLevelColumn?: RowLevelColumn;
-
-  constructor(
-    entity: Entity,
-    name: string,
-    instance: string,
-    outcome: Outcome<number>,
-    rowLevelColumn: RowLevelColumn | undefined,
-  ) {
+  constructor(entity: Entity, name: string, instance: string, outcome: Outcome<number>) {
     super('double', entity, name, instance, outcome, () => [], name);
-    if (rowLevelColumn !== undefined) {
-      this.rowLevelColumn = rowLevelColumn;
-    }
   }
 
   override flatten(): DoubleMetric[] {
@@ -177,15 +162,8 @@ export function doubleMetric(
   name: string,
   instance: string,
   outcome: Outcome<number>,
-  rowLevelColumn?: RowLevelColumn,
 ): DoubleMetric {
-  return new DoubleMetricValue(
-    entity,
-    name,
-    instance,
-    outcome,
-    rowLevelColumn,
-  ) as unknown as DoubleMetric;
+  return new DoubleMetricValue(entity, name, instance, outcome) as unknown as DoubleMetric;
 }
 
 export function keyedDoubleMetric(

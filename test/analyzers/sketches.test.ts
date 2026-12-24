@@ -126,6 +126,16 @@ describe('KLLSketch', () => {
     assert.deepEqual([1, 2, 3, 4].map((value) => both.sketch.rank(value)), [1, 2, 3, 4]);
   });
 
+  test('begins and ends with the numbers themselves, however large', async () => {
+    const first = 1_700_000_000_000;
+    const data = column('x BIGINT', Array.from({ length: 100 }, (_, i) => BigInt(first + i)));
+    const { buckets } = await valueOf(new KLLSketch('x', { numberOfBuckets: 2 }), data);
+    assert.deepEqual(buckets, [
+      { lowValue: first, highValue: first + 49.5, count: 50 },
+      { lowValue: first + 49.5, highValue: first + 99, count: 50 },
+    ]);
+  });
+
   test('describes its metric', async () => {
     const analyzer = new KLLSketch('att1', small);
     const metric = await analyzer.calculate(getDfWithNumericFractionalValues());

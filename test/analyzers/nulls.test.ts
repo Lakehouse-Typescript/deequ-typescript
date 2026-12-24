@@ -54,6 +54,7 @@ const WITHOUT_METRIC: Analyzer[] = [
   new ApproxQuantile('a', 0.5),
   new RatioOfSums('a', 'b'),
   new Correlation('a', 'b'),
+  new KLLSketch('a'),
   new MinLength('text'),
   new MaxLength('text'),
   new Compliance('rule', 'a > 0'),
@@ -121,7 +122,6 @@ describe('columns with nothing but NULL', () => {
     }
     assert.equal((await valueOf(new DataType('text'), nulls)).get('Unknown').ratio, 1);
     assert.deepEqual(await valueOf(new ApproxQuantiles('a', [0.5]), nulls), new Map());
-    assert.deepEqual((await valueOf(new KLLSketch('a'), nulls)).data, [[]]);
   });
 });
 

@@ -8,7 +8,7 @@ import {
   type Outcome,
   succeeded,
 } from '../metrics/metric.ts';
-import type { RowLevelColumn, RowOutcome } from '../metrics/row-level.ts';
+import type { RowOutcome } from '../metrics/row-level.ts';
 import {
   type ColumnReference,
   type Expression,
@@ -148,23 +148,19 @@ export abstract class FrequencyBasedAnalyzer<
   /** The metric for data with at least one row; undefined when it is not defined. */
   protected abstract compute(state: FrequenciesAndNumRows): number | undefined;
 
-  protected rowLevelColumn(): RowLevelColumn | undefined {
-    return undefined;
-  }
-
   computeMetricFrom(state: FrequenciesAndNumRows | undefined): DoubleMetric {
     const value = state === undefined ? undefined : this.compute(state);
     return value === undefined
       ? this.toFailureMetric(emptyState(this))
-      : this.metric(succeeded(value), this.rowLevelColumn());
+      : this.metric(succeeded(value));
   }
 
   toFailureMetric(error: unknown): DoubleMetric {
     return this.metric(failed(error));
   }
 
-  protected metric(outcome: Outcome<number>, rowLevelColumn?: RowLevelColumn): DoubleMetric {
-    return doubleMetric(this.entity, this.name, this.instance, outcome, rowLevelColumn);
+  protected metric(outcome: Outcome<number>): DoubleMetric {
+    return doubleMetric(this.entity, this.name, this.instance, outcome);
   }
 
   toString(): string {
@@ -237,7 +233,7 @@ abstract class RowLevelFrequencyAnalyzer<
     return count === 1;
   }
 
-  protected override rowLevelColumn(): RowOutcome {
+  override rowLevelColumn(): RowOutcome {
     return {
       kind: 'outcome',
       resolve: async (data) => {

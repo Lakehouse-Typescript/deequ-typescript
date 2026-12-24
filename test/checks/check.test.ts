@@ -31,15 +31,6 @@ describe('completeness', () => {
     const data = getDfCompleteAndInCompleteColumns();
     assert.deepEqual(await statusesOf(data, ...checks), ['success', 'error', 'warning', 'success']);
     assert.deepEqual(await messagesOf(data, checks[1]), [unmet('0.6666666666666666')]);
-    assert.deepEqual(
-      checks.map((item) => item.getRowLevelConstraintColumnNames()),
-      [
-        ['Completeness-att1', 'Completeness-att1'],
-        ['Completeness-att2'],
-        ['Completeness-att2'],
-        ['Completeness-att2', 'Completeness-att2'],
-      ],
-    );
   });
 
   test('of some rows', async () => {
@@ -47,7 +38,6 @@ describe('completeness', () => {
       .hasCompleteness('ZipCode', (value) => value > 0.6)
       .where('City is NOT NULL');
     assert.deepEqual(await messagesOf(getDfForWhereClause(), zipCode), ['']);
-    assert.deepEqual(zipCode.getRowLevelConstraintColumnNames(), ['Completeness-ZipCode']);
   });
 
   test('of several columns together', async () => {

@@ -241,14 +241,17 @@ describe('state providers', () => {
       new KLLSketch('count'),
       new RatioOfSums('count', 'price'),
     ];
+    const reason =
+      'Deequ has no file format for this kind of state; ' +
+      'InMemoryStateProvider keeps states of every kind.';
     for (const analyzer of analyzers) {
       await assert.rejects(provider.persist<any>(analyzer, {}), {
         code: 'UNSUPPORTED',
-        message: `Unable to persist state for analyzer ${analyzer}.`,
+        message: `Unable to persist state for analyzer ${analyzer}. ${reason}`,
       });
       await assert.rejects(provider.load<any>(analyzer), {
         code: 'UNSUPPORTED',
-        message: `Unable to load state for analyzer ${analyzer}.`,
+        message: `Unable to load state for analyzer ${analyzer}. ${reason}`,
       });
     }
   });
@@ -264,7 +267,7 @@ describe('storing the state of an analyzer again', () => {
       await provider.persist(analyzer, state);
       await assert.rejects(provider.persist(analyzer, state), {
         code: 'IO',
-        message: /state-.*(pqt|bin) already exists$/,
+        message: /state-.*(pqt|bin) already exists; allowOverwrite: true replaces it$/,
       });
       assert.ok((await provider.load(analyzer)) !== undefined);
     }

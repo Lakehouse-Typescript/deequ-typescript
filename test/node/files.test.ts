@@ -38,7 +38,7 @@ describe('writeTextFile', () => {
     await writeTextFile(path, 'one');
     await assert.rejects(writeTextFile(path, 'two'), {
       code: 'IO',
-      message: `${path} already exists`,
+      message: `${path} already exists; overwrite: true replaces it`,
     });
     assert.equal(await readFile(path, 'utf8'), 'one\n');
     await writeFile(join(folder, '.metrics.json.crc'), 'crc');

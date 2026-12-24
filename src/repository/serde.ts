@@ -1,4 +1,5 @@
 import type { Analyzer } from '../analyzers/analyzer.ts';
+import { DeequError } from '../errors.ts';
 import type { Metric } from '../metrics/metric.ts';
 import { AnalyzerContext } from '../runners/analyzer-context.ts';
 import { readAnalyzer, writeAnalyzer } from './analyzer-serde.ts';
@@ -18,6 +19,21 @@ export function serializeAnalysisResults(results: readonly AnalysisResult[]): st
     })),
     true,
   );
+}
+
+/** Leaves out the metrics that Deequ has no format for, such as those of custom analyzers. */
+export function onlySerializable(analyzerContext: AnalyzerContext): AnalyzerContext {
+  return analyzerContext.filter((analyzer, metric) => {
+    try {
+      writeEntry([analyzer, metric]);
+      return true;
+    } catch (error) {
+      if (error instanceof DeequError && error.code === 'UNSUPPORTED') {
+        return false;
+      }
+      throw error;
+    }
+  });
 }
 
 function writeEntry([analyzer, metric]: readonly [Analyzer, Metric]): JsonFields {

@@ -54,8 +54,8 @@ for (const [Length, name, length, where, filteredLength, worst] of [
       nullBehavior?: NullBehavior,
       data = getEmptyColumnDataDf(),
     ) => {
-      const metric = await new Length(columnName, { nullBehavior }).calculate(data);
-      return rowLevelValues(metric.rowLevelColumn, data);
+      const analyzer = new Length(columnName, { nullBehavior });
+      return rowLevelValues(analyzer.rowLevelColumn(), data);
     };
 
     test('gives every row its length', async () => {

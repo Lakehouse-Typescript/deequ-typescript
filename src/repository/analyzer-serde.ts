@@ -1,6 +1,13 @@
 import type { Analyzer, WhereOptions } from '../analyzers/analyzer.ts';
 import { ApproxCountDistinct } from '../analyzers/approx-count-distinct.ts';
-import { Completeness, Compliance, PatternMatch, patternText, Size } from '../analyzers/counts.ts';
+import {
+  Completeness,
+  Compliance,
+  flagsOf,
+  PatternMatch,
+  patternText,
+  Size,
+} from '../analyzers/counts.ts';
 import { DataType } from '../analyzers/data-type.ts';
 import { Maximum, MaxLength, Minimum, MinLength, Range } from '../analyzers/extremes.ts';
 import {
@@ -141,9 +148,11 @@ const FORMATS: readonly AnalyzerFormat[] = [
       where: analyzer.where,
       pattern: patternText(analyzer.pattern),
       analyzerOptions: writeOptions(analyzer),
+      // Not known to Deequ, which reads the pattern as a Java one.
+      regExp: analyzer.pattern instanceof RegExp ? regExpFields(analyzer.pattern) : undefined,
     }),
     (json) =>
-      new PatternMatch(json.text('column'), json.text('pattern'), {
+      new PatternMatch(json.text('column'), readPattern(json), {
         ...readWhere(json),
         ...readOptions(json),
       }),
@@ -221,6 +230,19 @@ const FORMATS: readonly AnalyzerFormat[] = [
   ),
   format('KLLSketch', KLLSketch, writeKllSketch, readKllSketch),
 ];
+
+/** What a JavaScript pattern needs besides its text to be created again. */
+function regExpFields(pattern: RegExp): JsonFields {
+  return { source: pattern.source, flags: flagsOf(pattern) };
+}
+
+function readPattern(json: JsonReader): string | RegExp {
+  if (!json.has('regExp')) {
+    return json.text('pattern');
+  }
+  const fields = json.object('regExp');
+  return new RegExp(fields.text('source'), fields.text('flags'));
+}
 
 const BY_NAME = new Map(FORMATS.map((item) => [item.name, item]));
 const BY_TYPE = new Map<unknown, AnalyzerFormat>(FORMATS.map((item) => [item.type, item]));

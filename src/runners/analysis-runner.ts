@@ -9,6 +9,7 @@ import {
 } from '../analyzers/analyzer.ts';
 import type { FrequenciesAndNumRows } from '../analyzers/frequencies.ts';
 import { FrequencyBasedAnalyzer } from '../analyzers/grouping.ts';
+import { SchemaAnalyzer } from '../analyzers/columns.ts';
 import { list } from '../analyzers/scala-text.ts';
 import { type ColumnName, Dataset } from '../data/dataset.ts';
 import { DeequError, require } from '../errors.ts';
@@ -29,9 +30,16 @@ export interface AnalysisRunOptions extends CalculateOptions {
 }
 
 export interface AggregatedStatesOptions {
+  /** Receives the merged states. */
   readonly saveStatesWith?: StatePersister;
   readonly repository?: MetricsRepository;
+  /** Adds the results to what the repository has stored under this key. */
   readonly saveOrAppendResultsWithKey?: ResultKey;
+  /**
+   * Accepts loaders that have no state for any of the analyzers. By default that is an error,
+   * because it mostly means a wrong path, and the metrics would silently cover less data.
+   */
+  readonly allowMissingStates?: boolean;
 }
 
 /** Computes the metrics of analyzers, with as few passes over the data as possible. */
@@ -191,8 +199,7 @@ async function finishGrouping(
     if (loaded !== undefined) {
       state = state.sum(loaded);
     }
-    // The state is stored once, under the first of the analyzers.
-    await saveStatesWith?.persist(group[0], state);
+    await persistAll(group, state, saveStatesWith);
     computeAll(group, state, metrics);
   } catch (error) {
     failAll(group, error, metrics);
@@ -223,6 +230,19 @@ function computeAll(
   }
 }
 
+/** Stores a shared state under each of its analyzers, so that later runs can ask for any of them. */
+async function persistAll<S>(
+  group: readonly Analyzer<S>[],
+  state: S,
+  persister: StatePersister | undefined,
+): Promise<void> {
+  if (persister !== undefined) {
+    for (const analyzer of group) {
+      await persister.persist(analyzer, state);
+    }
+  }
+}
+
 /** Finds a state under whichever of the analyzers that share it it was stored. */
 async function loadState<S>(
   group: readonly Analyzer<S>[],
@@ -243,7 +263,12 @@ export async function saveOrAppend(
   repository: MetricsRepository | undefined,
   key: ResultKey | undefined,
 ): Promise<void> {
-  if (repository !== undefined && key !== undefined) {
+  if (repository === undefined || key === undefined) {
+    return;
+  }
+  if (repository.append !== undefined) {
+    await repository.append(key, results);
+  } else {
     const current = (await repository.loadByKey(key)) ?? AnalyzerContext.empty;
     await repository.save(key, current.merge(results));
   }
@@ -260,24 +285,42 @@ async function runOnStates(
     return AnalyzerContext.empty;
   }
   const { saveStatesWith, repository, saveOrAppendResultsWithKey } = options;
+  const used = new Set<StateLoader>();
   const metrics = new Map<Analyzer, Metric>();
   const passed = splitOffFailures(analyzers, schema, metrics);
   const groupings = groupBy(
     passed.filter((analyzer) => analyzer instanceof FrequencyBasedAnalyzer),
     (analyzer) => analyzer.grouping,
   );
-  const others = passed.filter((analyzer) => !(analyzer instanceof FrequencyBasedAnalyzer));
+  const others = passed.filter(
+    (analyzer) =>
+      !(analyzer instanceof FrequencyBasedAnalyzer) && !(analyzer instanceof SchemaAnalyzer),
+  );
+  for (const analyzer of passed) {
+    if (analyzer instanceof SchemaAnalyzer) {
+      metrics.set(analyzer, analyzer.computeMetricFrom(schema));
+    }
+  }
   for (const group of [...groupings.values(), ...others.map((analyzer) => [analyzer])]) {
     const [first] = group;
     try {
-      const state = await mergeStates(stateLoaders, first, (loader) => loadState(group, loader));
+      const state = await mergeStates(stateLoaders, first, async (loader) => {
+        const loaded = await loadState(group, loader);
+        if (loaded !== undefined) {
+          used.add(loader);
+        }
+        return loaded;
+      });
       if (state !== undefined) {
-        await saveStatesWith?.persist(first, state);
+        await persistAll(group, state, saveStatesWith);
         computeAll(group, state, metrics);
       }
     } catch (error) {
       failAll(group, error, metrics);
     }
+  }
+  if (!options.allowMissingStates && others.length + groupings.size > 0) {
+    requireStates(stateLoaders, used);
   }
   const results = new AnalyzerContext(
     analyzers
@@ -286,6 +329,17 @@ async function runOnStates(
   );
   await saveOrAppend(results, repository, saveOrAppendResultsWithKey);
   return results;
+}
+
+function requireStates(loaders: readonly StateLoader[], used: ReadonlySet<StateLoader>): void {
+  const position = loaders.findIndex((loader) => !used.has(loader));
+  if (position >= 0) {
+    throw new DeequError(
+      'MISSING_STATES',
+      `State loader ${position + 1} of ${loaders.length} has no state for any of the analyzers. ` +
+        'Set allowMissingStates to go on with the states of the others.',
+    );
+  }
 }
 
 async function mergeStates<S>(

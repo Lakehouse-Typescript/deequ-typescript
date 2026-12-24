@@ -53,7 +53,7 @@ export class VerificationSuite {
       schema,
       analyzersOf(checks, requiredAnalyzers),
       stateLoaders,
-      { saveStatesWith },
+      { saveStatesWith, allowMissingStates: options.allowMissingStates },
     );
     const result = await evaluate(checks, metrics);
     await saveOrAppend(metrics, repository, options.saveOrAppendResultsWithKey);

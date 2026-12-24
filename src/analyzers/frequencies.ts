@@ -1,8 +1,9 @@
 import { Grouper } from '../data/grouping.ts';
 import { DeequError } from '../errors.ts';
 import { castVector } from '../sql/cast.ts';
+import { widerTypeForTwo } from '../sql/coercion.ts';
 import { UTC } from '../sql/datetime.ts';
-import { type Field, sameType } from '../types/data-type.ts';
+import { type DataType, type Field, STRING } from '../types/data-type.ts';
 import type { Vector } from '../vector/vector.ts';
 import { quoted, unquoted } from './preconditions.ts';
 import type { State } from './state.ts';
@@ -53,13 +54,16 @@ export class FrequenciesAndNumRows implements State<FrequenciesAndNumRows> {
   }
 
   sum(other: FrequenciesAndNumRows): FrequenciesAndNumRows {
-    const grouper = new Grouper(this.columns.map((field) => field.type));
-    const otherKeys = this.columns.map(({ name, type }) => {
-      const vector = other.key(quoted(name));
-      return sameType(vector.type, type) ? vector : castVector(vector, type, UTC);
-    });
-    const ours = grouper.add(this.keys, this.size);
-    const theirs = grouper.add(otherKeys, other.size);
+    const otherKeys = this.columns.map(({ name }) => other.key(quoted(name)));
+    const columns = this.columns.map((column, i) => ({
+      ...column,
+      type: commonType(column.type, otherKeys[i].type),
+    }));
+    const grouper = new Grouper(columns.map((column) => column.type));
+    const inCommonTypes = (keys: readonly Vector[]) =>
+      keys.map((key, i) => castVector(key, columns[i].type, UTC));
+    const ours = grouper.add(inCommonTypes(this.keys), this.size);
+    const theirs = grouper.add(inCommonTypes(otherKeys), other.size);
     const counts = new Float64Array(grouper.size);
     ours.forEach((group, i) => {
       counts[group] += this.counts[i];
@@ -68,12 +72,17 @@ export class FrequenciesAndNumRows implements State<FrequenciesAndNumRows> {
       counts[group] += other.counts[i];
     });
     return new FrequenciesAndNumRows(
-      this.columns,
+      columns,
       grouper.keys(),
       counts,
       this.numRows + other.numRows,
     );
   }
+}
+
+/** A type that keeps the values of both, for when a column changed its type between two states. */
+function commonType(a: DataType, b: DataType): DataType {
+  return widerTypeForTwo(a, b) ?? STRING;
 }
 
 /** Numbers per group that grow with the number of groups. */

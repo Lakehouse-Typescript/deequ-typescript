@@ -33,7 +33,7 @@ import {
 import { Mean, Sum } from '../../src/analyzers/sums.ts';
 import type { MeanState } from '../../src/analyzers/state.ts';
 import { Dataset } from '../../src/data/dataset.ts';
-import { type DoubleMetric, doubleMetric, succeeded } from '../../src/metrics/metric.ts';
+import { doubleMetric, succeeded } from '../../src/metrics/metric.ts';
 import { InMemoryMetricsRepository } from '../../src/repository/repository.ts';
 import { AnalysisRunner } from '../../src/runners/analysis-runner.ts';
 import { AnalyzerContext } from '../../src/runners/analyzer-context.ts';
@@ -177,8 +177,6 @@ describe('AnalysisRunner', () => {
         ['CountDistinct', 6],
       ],
     );
-    assert.ok(context.metric(new Minimum('att1'))?.rowLevelColumn);
-    assert.ok(context.metric(new Maximum('att1'))?.rowLevelColumn);
   });
 
   test('computes the lengths of texts', async () => {
@@ -188,8 +186,6 @@ describe('AnalysisRunner', () => {
       context.allMetrics.map((metric) => [metric.name, metric.get()]),
       [['MaxLength', 4], ['MinLength', 0]],
     );
-    assert.ok(context.metric(new MaxLength('att1'))?.rowLevelColumn);
-    assert.ok(context.metric(new MinLength('att1'))?.rowLevelColumn);
   });
 
   test('works for columns that are called like a function', async () => {
@@ -441,9 +437,7 @@ test('row-level results do not depend on where batches end', async () => {
   const uniqueness = new Uniqueness(['att1', 'att2']);
   for (const batchSize of [1, 3, 10]) {
     const data = Dataset.fromRows(rows, { schema, batchSize });
-    const context = await run(data, completeness, uniqueness);
-    const levels = (analyzer: Analyzer<any, DoubleMetric>) =>
-      rowLevelValues(context.metric(analyzer)?.rowLevelColumn, data);
+    const levels = (analyzer: Analyzer) => rowLevelValues(analyzer.rowLevelColumn(), data);
     assert.deepEqual(await levels(completeness), [true, true, true, true]);
     assert.deepEqual(await levels(uniqueness), [false, false, false, true]);
   }

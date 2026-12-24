@@ -1,4 +1,5 @@
 import { stat } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { DeequError, messageOf } from '../errors.ts';
 import {
   type AnalysisResult,
@@ -8,7 +9,11 @@ import {
   type ResultKey,
   resultKeyText,
 } from '../repository/repository.ts';
-import { deserializeAnalysisResults, serializeAnalysisResults } from '../repository/serde.ts';
+import {
+  deserializeAnalysisResults,
+  onlySerializable,
+  serializeAnalysisResults,
+} from '../repository/serde.ts';
 import type { AnalyzerContext } from '../runners/analyzer-context.ts';
 import { ifExists, type PathLike, readBytes, toPath, writeBytes } from './files.ts';
 
@@ -18,11 +23,32 @@ interface Snapshot {
   readonly results: readonly AnalysisResult[];
 }
 
-/** Keeps results in one JSON file, which Deequ for Scala can read and write as well. */
+/** The last write to each file; writes of all repositories in this process take turns. */
+const lastWrites = new Map<string, Promise<unknown>>();
+
+/** Runs a task when all earlier ones for the same file are done. */
+function inTurn(path: string, task: () => Promise<void>): Promise<void> {
+  const file = resolve(path);
+  const result = (lastWrites.get(file) ?? Promise.resolve()).then(task);
+  const settled = result
+    .catch(() => undefined)
+    .then(() => {
+      if (lastWrites.get(file) === settled) {
+        lastWrites.delete(file);
+      }
+    });
+  lastWrites.set(file, settled);
+  return result;
+}
+
+/**
+ * Keeps results in one JSON file, which Deequ for Scala can read and write as well. The file holds
+ * the metrics of the analyzers that Deequ knows how to write; use
+ * {@link InMemoryMetricsRepository} or a repository of your own for those of custom analyzers.
+ */
 export class FileSystemMetricsRepository implements MetricsRepository {
   readonly path: string;
   #snapshot: Snapshot = { version: '', results: [] };
-  #lastSave: Promise<void> = Promise.resolve();
 
   /** @param path the JSON file; it is created by the first save */
   constructor(path: PathLike) {
@@ -31,16 +57,27 @@ export class FileSystemMetricsRepository implements MetricsRepository {
 
   /** Stores the successful metrics under a key and replaces what was stored there. */
   save(resultKey: ResultKey, analyzerContext: AnalyzerContext): Promise<void> {
-    const save = this.#lastSave.then(() => this.#save(resultKey, analyzerContext));
-    this.#lastSave = save.catch(() => undefined);
-    return save;
+    return this.#write(resultKey, () => analyzerContext);
   }
 
-  async #save(resultKey: ResultKey, analyzerContext: AnalyzerContext): Promise<void> {
-    const key = resultKeyText(resultKey);
-    const others = (await this.#read()).filter((other) => resultKeyText(other.resultKey) !== key);
-    const results = [...others, { resultKey, analyzerContext: onlySuccessful(analyzerContext) }];
-    await writeBytes(this.path, serializeAnalysisResults(results), { overwrite: true });
+  /** Adds the successful metrics to those that are stored under the key. */
+  append(resultKey: ResultKey, analyzerContext: AnalyzerContext): Promise<void> {
+    return this.#write(resultKey, (current) => current?.merge(analyzerContext) ?? analyzerContext);
+  }
+
+  #write(
+    resultKey: ResultKey,
+    update: (current: AnalyzerContext | undefined) => AnalyzerContext,
+  ): Promise<void> {
+    return inTurn(this.path, async () => {
+      const key = resultKeyText(resultKey);
+      const isOther = (result: AnalysisResult) => resultKeyText(result.resultKey) !== key;
+      const stored = await this.#read();
+      const context = update(stored.find((result) => !isOther(result))?.analyzerContext);
+      const analyzerContext = onlySerializable(onlySuccessful(context));
+      const results = [...stored.filter(isOther), { resultKey, analyzerContext }];
+      await writeBytes(this.path, serializeAnalysisResults(results), { overwrite: true });
+    });
   }
 
   async loadByKey(resultKey: ResultKey): Promise<AnalyzerContext | undefined> {

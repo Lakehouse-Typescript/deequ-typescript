@@ -76,9 +76,9 @@ describe('Completeness', () => {
 
   test('tells which rows have a value', async () => {
     const data = getDfWithStringColumns();
-    const metric = await new Completeness('Address Line 3').calculate(data);
+    const analyzer = new Completeness('Address Line 3');
     assert.deepEqual(
-      await rowLevelValues(metric.rowLevelColumn, data),
+      await rowLevelValues(analyzer.rowLevelColumn(), data),
       [true, true, true, true, false, true, true, false],
     );
   });
@@ -86,9 +86,8 @@ describe('Completeness', () => {
   test('filtered rows are null or true', async () => {
     const data = getDfCompleteAndInCompleteColumns();
     const rows = async (options: RowLevelOptions) => {
-      const metric = await new Completeness('att2', { where: 'att1 = "a"', ...options })
-        .calculate(data);
-      return rowLevelValues(metric.rowLevelColumn, data);
+      const analyzer = new Completeness('att2', { where: 'att1 = "a"', ...options });
+      return rowLevelValues(analyzer.rowLevelColumn(), data);
     };
     assert.deepEqual(await rows(asNull), [true, null, false, true, null, true]);
     assert.deepEqual(await rows({}), [true, true, false, true, true, true]);
@@ -101,7 +100,7 @@ describe('Completeness', () => {
     assert.deepEqual(state, new NumMatchesAndCount(0, 0));
     const metric = analyzer.computeMetricFrom(state);
     assertFailed(metric, 'EMPTY_STATE');
-    assert.deepEqual(await rowLevelValues(metric.rowLevelColumn, data), Array(6).fill(null));
+    assert.deepEqual(await rowLevelValues(analyzer.rowLevelColumn(), data), Array(6).fill(null));
   });
 });
 
@@ -112,7 +111,6 @@ describe('Compliance', () => {
       new Compliance(instance, predicate, { columns: ['att1'] }).calculate(data);
     const first = await share('rule1', 'att1 > 3');
     assert.deepEqual(parts(first), ['Column', 'Compliance', 'rule1', 3 / 6]);
-    assert.ok(first.rowLevelColumn);
     assert.deepEqual(
       parts(await share('rule2', 'att1 > 2')),
       ['Column', 'Compliance', 'rule2', 4 / 6],
@@ -126,7 +124,6 @@ describe('Compliance', () => {
     });
     const metric = await analyzer.calculate(getDfWithNumericValues());
     assert.deepEqual(parts(metric), ['Column', 'Compliance', 'rule1', 1]);
-    assert.ok(metric.rowLevelColumn);
   });
 
   test('fails for columns that do not exist', async () => {
@@ -150,7 +147,7 @@ describe('Compliance', () => {
     assert.equal(state, undefined);
     const metric = analyzer.computeMetricFrom(state);
     assertFailed(metric, 'EMPTY_STATE');
-    assert.deepEqual(await rowLevelValues(metric.rowLevelColumn, data), Array(6).fill(null));
+    assert.deepEqual(await rowLevelValues(analyzer.rowLevelColumn(), data), Array(6).fill(null));
   });
 
   const rows = async (
@@ -158,8 +155,8 @@ describe('Compliance', () => {
     options: ComplianceOptions = {},
     data = getDfWithNumericValues(),
   ) => {
-    const metric = await new Compliance('rule1', predicate, options).calculate(data);
-    return rowLevelValues(metric.rowLevelColumn, data);
+    const analyzer = new Compliance('rule1', predicate, options);
+    return rowLevelValues(analyzer.rowLevelColumn(), data);
   };
 
   test('tells which rows satisfy the predicate', async () => {
@@ -232,7 +229,9 @@ describe('PatternMatch', () => {
   test('analyzers with the same pattern are the same', () => {
     const key = (pattern: string | RegExp) => new PatternMatch('col1', pattern).key;
     assert.equal(key('[a-z]'), key('[a-z]'));
-    assert.equal(key(/[a-z]/), key('[a-z]'));
+    assert.equal(key(/[a-z]/g), key(/[a-z]/));
+    assert.notEqual(key(/[a-z]/), key('[a-z]'));
+    assert.notEqual(key(/[a-z]/iu), key(/[a-z]/i));
     assert.notEqual(key(/[a-z]/i), key('[a-z]'));
   });
 
@@ -325,8 +324,8 @@ describe('PatternMatch', () => {
   const rows = async (name: string, pattern: string, options: RowLevelOptions = {}) => {
     const data = getDfWithStringColumns();
     const where = options.filteredRow === undefined ? undefined : 'id < 5';
-    const metric = await new PatternMatch(name, pattern, { where, ...options }).calculate(data);
-    return rowLevelValues(metric.rowLevelColumn, data);
+    const analyzer = new PatternMatch(name, pattern, { where, ...options });
+    return rowLevelValues(analyzer.rowLevelColumn(), data);
   };
 
   test('tells which rows match', async () => {

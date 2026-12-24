@@ -8,7 +8,7 @@ import {
 import { attempt, failed } from '../metrics/metric.ts';
 import { KllSketch } from '../stats/kll.ts';
 import { emptyState, type Scan, ScanShareableAnalyzer } from './analyzer.ts';
-import { hasColumn, isNumeric, parameter, type Precondition } from './preconditions.ts';
+import { hasColumn, isCount, isNumeric, parameter, type Precondition } from './preconditions.ts';
 import { caseClass, double, option } from './scala-text.ts';
 import { NumberSource } from './scan.ts';
 import { KLLState } from './state.ts';
@@ -16,8 +16,6 @@ import { KLLState } from './state.ts';
 const DEFAULT_SKETCH_SIZE = 2048;
 const DEFAULT_SHRINKING_FACTOR = 0.64;
 const MAXIMUM_BUCKETS = 100;
-const LARGEST_INT = 2 ** 31 - 1;
-const SMALLEST_INT = -(2 ** 31);
 
 export interface KLLParameters {
   /** How many numbers the first level keeps; more numbers mean a better estimate. Default: 2048. */
@@ -57,6 +55,13 @@ export class KLLSketch<Column extends string = string> extends ScanShareableAnal
         this.numberOfBuckets <= MAXIMUM_BUCKETS,
         `Cannot return KLL Sketch related values for more than ${MAXIMUM_BUCKETS} values`,
       ),
+      isCount('numberOfBuckets', this.numberOfBuckets),
+      isCount('sketchSize', this.sketchSize),
+      parameter(
+        this.shrinkingFactor > 0 && this.shrinkingFactor <= 1,
+        'shrinkingFactor must be greater than 0 and at most 1. ' +
+          `Currently, the value is: ${double(this.shrinkingFactor)}!`,
+      ),
       hasColumn(this.column),
       isNumeric(this.column),
     ];
@@ -65,18 +70,20 @@ export class KLLSketch<Column extends string = string> extends ScanShareableAnal
   scan(data: Dataset<any>): Scan<KLLState> {
     const source = NumberSource.of(data, this.column, undefined);
     const sketch = new KllSketch(this.sketchSize, this.shrinkingFactor);
-    let min = LARGEST_INT;
-    let max = SMALLEST_INT;
+    let min = Infinity;
+    let max = -Infinity;
+    let hasValues = false;
     return {
       update: (scope) => {
         const values = source.read(scope);
+        hasValues ||= values.length > 0;
         for (let i = 0; i < values.length; i++) {
           sketch.add(values[i]);
           min = Math.min(min, values[i]);
           max = Math.max(max, values[i]);
         }
       },
-      result: () => new KLLState(sketch, max, min),
+      result: () => (hasValues ? new KLLState(sketch, max, min) : undefined),
     };
   }
 

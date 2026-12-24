@@ -13,6 +13,11 @@ export interface WriteOptions {
   readonly overwrite?: boolean;
 }
 
+export interface WriteBytesOptions extends WriteOptions {
+  /** What the option is called for the caller, for the message of the error. */
+  readonly optionName?: string;
+}
+
 /** Turns `file:` URLs into paths and rejects the ones of other file systems. */
 export function toPath(path: PathLike): string {
   const text = String(path);
@@ -42,9 +47,9 @@ export async function ifExists<Result>(operation: Promise<Result>): Promise<Resu
   }
 }
 
-/** The error for a file that is in the way. */
-export function alreadyExists(path: string, cause?: unknown): DeequError {
-  return new DeequError('IO', `${path} already exists`, { cause });
+/** The error for a file that is in the way; `option` is the setting that allows to replace it. */
+export function alreadyExists(path: string, option: string, cause?: unknown): DeequError {
+  return new DeequError('IO', `${path} already exists; ${option}: true replaces it`, { cause });
 }
 
 /** The bytes of a file, or undefined when it does not exist. */
@@ -66,14 +71,14 @@ export function temporaryPath(path: string): string {
 export async function writeBytes(
   path: string,
   data: Uint8Array | string,
-  { overwrite = false }: WriteOptions = {},
+  { overwrite = false, optionName = 'overwrite' }: WriteBytesOptions = {},
 ): Promise<void> {
   await createParent(path);
   if (!overwrite) {
     try {
       await writeFile(path, data, { flag: 'wx' });
     } catch (error) {
-      throw hasCode(error, 'EEXIST') ? alreadyExists(path, error) : error;
+      throw hasCode(error, 'EEXIST') ? alreadyExists(path, optionName, error) : error;
     }
     await removeChecksum(path);
     return;
