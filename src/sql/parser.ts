@@ -235,19 +235,19 @@ class Parser {
   }
 
   expression(): Expr {
-    let left = this.#conjunction();
+    const parts = [this.#conjunction()];
     while (this.#takeWord('OR')) {
-      left = { kind: 'binary', op: 'or', left, right: this.#conjunction() };
+      parts.push(this.#conjunction());
     }
-    return left;
+    return balanced('or', parts);
   }
 
   #conjunction(): Expr {
-    let left = this.#negation();
+    const parts = [this.#negation()];
     while (this.#takeWord('AND')) {
-      left = { kind: 'binary', op: 'and', left, right: this.#negation() };
+      parts.push(this.#negation());
     }
-    return left;
+    return balanced('and', parts);
   }
 
   #negation(): Expr {
@@ -1118,13 +1118,16 @@ class Parser {
   }
 
   #namedWindows(): ReadonlyMap<string, WindowSpec> {
-    return new Map(
-      this.#list((): [string, WindowSpec] => {
-        const name = this.#name().toLowerCase();
-        this.#expectWord('AS');
-        return [name, this.#windowSpec()];
-      }),
-    );
+    const windows = new Map<string, WindowSpec>();
+    this.#list(() => {
+      const name = this.#name();
+      if (windows.has(name)) {
+        throw new SqlError(`WINDOW defines ${name} twice`);
+      }
+      this.#expectWord('AS');
+      windows.set(name, this.#windowSpec());
+    });
+    return windows;
   }
 
   #grouping(): Pick<SelectBody, 'groupBy' | 'groupByAll' | 'groupingSets'> {
@@ -1313,6 +1316,16 @@ function operatorOf(text: string): BinaryOperator {
     default:
       return text as BinaryOperator;
   }
+}
+
+/** Joins conditions like Spark: as a tree of the least depth, whose order stays the same. */
+function balanced(op: 'and' | 'or', parts: readonly Expr[]): Expr {
+  if (parts.length === 1) {
+    return parts[0];
+  }
+  const middle = Math.ceil(parts.length / 2);
+  const [left, right] = [parts.slice(0, middle), parts.slice(middle)];
+  return { kind: 'binary', op, left: balanced(op, left), right: balanced(op, right) };
 }
 
 function call(name: string, args: readonly Expr[]): CallExpr {

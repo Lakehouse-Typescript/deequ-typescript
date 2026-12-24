@@ -15,6 +15,10 @@ const cases: Readonly<Record<string, readonly string[]>> = {
     'CAST((id + 1) AS DOUBLE) DOUBLE',
     '((id > 1) AND (NOT (shop IS NULL))) BOOLEAN',
   ],
+  'SELECT id>1 AND id>2 AND id>3 AND id>4 AND id>5, id=1 OR id=2 OR id=3 FROM sales': [
+    '((((id > 1) AND (id > 2)) AND (id > 3)) AND ((id > 4) AND (id > 5))) BOOLEAN',
+    '(((id = 1) OR (id = 2)) OR (id = 3)) BOOLEAN',
+  ],
   'SELECT count(*), count(DISTINCT id), max(day) FILTER (WHERE id > 1) FROM sales': [
     'count(1) BIGINT',
     'count(DISTINCT id) BIGINT',

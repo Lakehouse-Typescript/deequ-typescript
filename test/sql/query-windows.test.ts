@@ -193,7 +193,8 @@ describe('window functions: inside windows', () => {
   check(
     `
       SELECT id, max(row_number() OVER (ORDER BY id)) OVER (PARTITION BY shop) AS last,
-        sum(lag(amount, 1, 0) OVER (ORDER BY id)) OVER (ORDER BY id) AS before FROM sales ORDER BY id
+        sum(lag(amount, 1, 0) OVER (ORDER BY id)) OVER (ORDER BY id) AS before
+      FROM sales ORDER BY id
     `,
     [[1, 6, 0], [2, 6, 3], [3, 4, 4], [4, 4, 4], [5, 5, 6], [6, 6, 11], [7, 7, 14]],
   );

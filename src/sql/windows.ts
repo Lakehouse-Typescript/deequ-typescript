@@ -267,13 +267,13 @@ function resolveSpec(
   if (spec.name === undefined) {
     return spec;
   }
-  const name = spec.name.toLowerCase();
+  const { name } = spec;
   if (known.includes(name)) {
-    throw new SqlError(`The window ${spec.name} is defined by itself`);
+    throw new SqlError(`The window ${name} is defined by itself`);
   }
   const base = windows.get(name);
   if (!base) {
-    throw new SqlError(`There is no window named ${spec.name}`);
+    throw new SqlError(`There is no window named ${name}`);
   }
   const { partitionBy, orderBy, frame } = resolveSpec(base, windows, [...known, name]);
   return {

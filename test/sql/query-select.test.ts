@@ -193,3 +193,20 @@ describe('conditions that guard others', () => {
     [[1], [6]],
   );
 });
+
+describe('long conditions keep their order', () => {
+  check(
+    `
+      SELECT id FROM sales WHERE id < 7 AND amount IS NOT NULL AND amount > 1
+        AND element_at(array('a', 'b', 'c', 'd'), amount - 1) >= 'b' AND id > 0 ORDER BY id
+    `,
+    [[1], [5], [6]],
+  );
+  check(
+    `
+      SELECT id FROM sales WHERE amount IS NULL OR amount = 1 OR id = 1
+        OR element_at(array('a', 'b', 'c', 'd'), amount - 1) = 'a' OR id = 6 ORDER BY id
+    `,
+    [[1], [2], [3], [4], [6], [7]],
+  );
+});

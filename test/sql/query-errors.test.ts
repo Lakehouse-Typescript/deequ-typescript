@@ -86,6 +86,8 @@ describe('windows that are not possible', () => {
       'A window ordered by STRING cannot have offsets of INT',
     'SELECT sum(id) OVER a FROM sales WINDOW a AS (b), b AS (a)':
       'The window a is defined by itself',
+    'SELECT sum(id) OVER a FROM sales WINDOW a AS (ORDER BY id), a AS (ORDER BY shop)':
+      'WINDOW defines a twice',
   });
 });
 
