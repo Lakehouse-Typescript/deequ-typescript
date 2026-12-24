@@ -204,9 +204,11 @@ export const aggregateMatchPlan: Planner = (rule, context) => {
 };
 
 function aggregate(expression: string): Aggregate {
-  const [, functionName, target] = /^(sum|avg|SUM|AVG)\((.*)\)$/.exec(expression) ?? [];
+  const [, functionName, target] = /^(sum|avg)\((.*)\)$/i.exec(expression) ?? [];
   if (functionName === undefined) {
-    throw unsupported('Unsupported Rule');
+    throw unsupported(
+      `AggregateMatch takes 'sum(column)' or 'avg(source.column)', not '${expression}'`,
+    );
   }
   const dot = target.lastIndexOf('.');
   return {

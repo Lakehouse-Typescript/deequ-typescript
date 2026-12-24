@@ -385,7 +385,9 @@ describe('AggregateMatch', () => {
           'AggregateMatch "max(amount)" "sum(amount)" > 0.5',
           'failed',
           {},
-          unsupported('Unsupported Rule'),
+          unsupported(
+            "AggregateMatch takes 'sum(column)' or 'avg(source.column)', not 'max(amount)'",
+          ),
         ],
       ],
       { ref: column('other_column DOUBLE', [100]) },
