@@ -14,7 +14,9 @@ export function formatDouble(value: number): string {
     const text = String(value);
     return text.includes('.') ? text : `${text}.0`;
   }
-  return scientific(value.toExponential());
+  const shortest = value.toExponential();
+  // Java gives at least two digits, which matters for the smallest numbers: 4.9E-324.
+  return scientific(shortest.includes('.') ? shortest : value.toExponential(1));
 }
 
 /** Formats a number that was rounded to 32 bits with the fewest digits that identify it. */
@@ -23,7 +25,7 @@ export function formatFloat(value: number): string {
     return formatDouble(value);
   }
   let digits = '';
-  for (let precision = 1; precision <= 9; precision++) {
+  for (let precision = 2; precision <= 9; precision++) {
     digits = value.toExponential(precision - 1);
     if (Math.fround(Number(digits)) === value) {
       break;

@@ -1,0 +1,125 @@
+import type { Dataset } from '../data/dataset.ts';
+import {
+  BucketDistribution,
+  type BucketValue,
+  type KLLMetric,
+  kllMetric,
+} from '../metrics/kll.ts';
+import { attempt, failed } from '../metrics/metric.ts';
+import { KllSketch } from '../stats/kll.ts';
+import { emptyState, type Scan, ScanShareableAnalyzer } from './analyzer.ts';
+import { hasColumn, isNumeric, parameter, type Precondition } from './preconditions.ts';
+import { caseClass, double, option } from './scala-text.ts';
+import { NumberSource } from './scan.ts';
+import { KLLState } from './state.ts';
+
+const DEFAULT_SKETCH_SIZE = 2048;
+const DEFAULT_SHRINKING_FACTOR = 0.64;
+const MAXIMUM_BUCKETS = 100;
+const LARGEST_INT = 2 ** 31 - 1;
+const SMALLEST_INT = -(2 ** 31);
+
+export interface KLLParameters {
+  /** How many numbers the first level keeps; more numbers mean a better estimate. Default: 2048. */
+  readonly sketchSize?: number;
+  /** How much smaller each further level is. Default: 0.64. */
+  readonly shrinkingFactor?: number;
+  /** Into how many buckets of equal width the result is cut, at most 100. Default: 100. */
+  readonly numberOfBuckets?: number;
+}
+
+/** The approximate distribution of a numeric column. */
+export class KLLSketch<Column extends string = string> extends ScanShareableAnalyzer<
+  KLLState,
+  KLLMetric,
+  Column
+> {
+  readonly column: Column;
+  readonly columns: readonly Column[];
+  readonly parameters: KLLParameters | undefined;
+  readonly sketchSize: number;
+  readonly shrinkingFactor: number;
+  readonly numberOfBuckets: number;
+
+  constructor(column: Column, parameters?: KLLParameters) {
+    super();
+    this.column = column;
+    this.columns = [column];
+    this.parameters = parameters;
+    this.sketchSize = parameters?.sketchSize ?? DEFAULT_SKETCH_SIZE;
+    this.shrinkingFactor = parameters?.shrinkingFactor ?? DEFAULT_SHRINKING_FACTOR;
+    this.numberOfBuckets = parameters?.numberOfBuckets ?? MAXIMUM_BUCKETS;
+  }
+
+  override preconditions(): Precondition[] {
+    return [
+      parameter(
+        this.numberOfBuckets <= MAXIMUM_BUCKETS,
+        `Cannot return KLL Sketch related values for more than ${MAXIMUM_BUCKETS} values`,
+      ),
+      hasColumn(this.column),
+      isNumeric(this.column),
+    ];
+  }
+
+  scan(data: Dataset<any>): Scan<KLLState> {
+    const source = NumberSource.of(data, this.column, undefined);
+    const sketch = new KllSketch(this.sketchSize, this.shrinkingFactor);
+    let min = LARGEST_INT;
+    let max = SMALLEST_INT;
+    return {
+      update: (scope) => {
+        const values = source.read(scope);
+        for (let i = 0; i < values.length; i++) {
+          sketch.add(values[i]);
+          min = Math.min(min, values[i]);
+          max = Math.max(max, values[i]);
+        }
+      },
+      result: () => new KLLState(sketch, max, min),
+    };
+  }
+
+  computeMetricFrom(state: KLLState | undefined): KLLMetric {
+    return state === undefined
+      ? this.toFailureMetric(emptyState(this))
+      : kllMetric(
+          this.column,
+          attempt(() => this.#distribution(state)),
+        );
+  }
+
+  #distribution({ sketch, globalMin, globalMax }: KLLState): BucketDistribution {
+    const count = this.numberOfBuckets;
+    const bound = (i: number) => globalMin + ((globalMax - globalMin) * i) / count;
+    const buckets = Array.from({ length: count }, (_, i): BucketValue => {
+      const lowValue = bound(i);
+      const highValue = bound(i + 1);
+      const upTo = i === count - 1 ? sketch.rank(highValue) : sketch.rankExclusive(highValue);
+      return { lowValue, highValue, count: upTo - sketch.rankExclusive(lowValue) };
+    });
+    return new BucketDistribution(
+      buckets,
+      [sketch.shrinkingFactor, sketch.sketchSize],
+      sketch.levels(),
+    );
+  }
+
+  toFailureMetric(error: unknown): KLLMetric {
+    return kllMetric(this.column, failed(error));
+  }
+
+  toString(): string {
+    const parameters = caseClass(
+      'KLLParameters',
+      String(this.sketchSize),
+      double(this.shrinkingFactor),
+      String(this.numberOfBuckets),
+    );
+    return caseClass(
+      'KLLSketch',
+      this.column,
+      option(this.parameters === undefined ? undefined : parameters),
+    );
+  }
+}

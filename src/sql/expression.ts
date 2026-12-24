@@ -18,6 +18,7 @@ export class Scope {
   readonly batch: Batch;
   readonly length: number;
   readonly #results = new Map<string, Vector>();
+  readonly #memos = new Map<string, unknown>();
 
   constructor(batch: Batch) {
     this.batch = batch;
@@ -32,6 +33,16 @@ export class Scope {
     if (result === undefined) {
       result = expression.compute(this);
       this.#results.set(expression.key, result);
+    }
+    return result;
+  }
+
+  /** Keeps anything else that several users of the batch need. */
+  memo<T>(key: string, compute: () => T): T {
+    let result = this.#memos.get(key) as T | undefined;
+    if (result === undefined) {
+      result = compute();
+      this.#memos.set(key, result);
     }
     return result;
   }
@@ -128,6 +139,7 @@ export type VectorKernel = (args: readonly Vector[], length: number, type: DataT
 
 /** An expression backed by a function over vectors. */
 export class VectorExpression extends Expression {
+  readonly name: string;
   readonly type: DataType;
   readonly children: readonly Expression[];
   readonly key: string;
@@ -135,6 +147,7 @@ export class VectorExpression extends Expression {
 
   constructor(name: string, children: readonly Expression[], type: DataType, kernel: VectorKernel) {
     super();
+    this.name = name;
     this.type = type;
     this.children = children;
     this.key = `${name}(${children.map((child) => child.key).join(',')})`;

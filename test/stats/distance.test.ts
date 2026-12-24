@@ -1,0 +1,102 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  categoricalDistance,
+  numericalDistance,
+  populationStabilityIndex,
+} from '../../src/stats/distance.ts';
+import { KllSketch } from '../../src/stats/kll.ts';
+
+const counts = (entries: Record<string, number>) => new Map(Object.entries(entries));
+const near = (actual: number, expected: number, tolerance = 1e-12) =>
+  assert.ok(Math.abs(actual / expected - 1) <= tolerance, `${actual} is not ${expected}`);
+
+const plain = { correctForLowNumberOfSamples: true } as const;
+const chiSquare = { method: { name: 'chi-square' } } as const;
+
+test('distance of two sketches', () => {
+  const a = KllSketch.of(4, 0.64, [[1, 2, 3, 4]]);
+  const b = KllSketch.of(4, 0.64, [[2, 3, 4, 5]]);
+  assert.equal(numericalDistance(a, b, plain), 0.25);
+  assert.equal(numericalDistance(a, b), 0);
+});
+
+test('l-infinity distance of categories', () => {
+  const sample = counts({ a: 10, b: 20, c: 25, d: 10, e: 5 });
+  const similar = counts({ a: 11, b: 20, c: 25, d: 10, e: 10 });
+  const other = counts({ f: 11, a: 20, c: 25, d: 10, e: 10 });
+  assert.equal(categoricalDistance(sample, similar, plain), 0.06015037593984962);
+  assert.equal(categoricalDistance(sample, similar), 0);
+  assert.equal(categoricalDistance(sample, other, plain), 0.2857142857142857);
+  assert.equal(categoricalDistance(sample, other), 0);
+});
+
+test('l-infinity distance with a significance level', () => {
+  const sample = counts({ a: 207, b: 20, c: 25, d: 14, e: 25, g: 13 });
+  const other = counts({ a: 22, b: 20, c: 25, d: 12, e: 13, f: 15 });
+  const distance = (alpha: number) =>
+    categoricalDistance(sample, other, { method: { name: 'l-infinity', alpha } });
+  near(distance(0.003), 0.2726338046550349);
+  near(distance(0.1), 0.33774199396969184);
+});
+
+test('chi-square statistic and p-value', () => {
+  const sample = counts({ a: 207, b: 20, c: 25, d: 14, e: 25, g: 13 });
+  const other = counts({ a: 223, b: 20, c: 25, d: 12, e: 13, f: 15 });
+  near(categoricalDistance(sample, other, { ...plain, ...chiSquare }), 28.175042782458068);
+  near(categoricalDistance(sample, other, chiSquare), 3.3640191298478506e-5, 1e-9);
+  sample.delete('g');
+  other.delete('f');
+  near(categoricalDistance(sample, other, chiSquare), 0.013227994814265176, 1e-11);
+  near(
+    categoricalDistance(counts({ a: 30 }), counts({ a: 20, b: 20 }), chiSquare),
+    4.3204630539861455e-8,
+    1e-7,
+  );
+});
+
+test('chi-square joins small categories', () => {
+  const statistic = (sample: Record<string, number>, expected: Record<string, number>) =>
+    categoricalDistance(counts(sample), counts(expected), { ...plain, ...chiSquare });
+  near(
+    statistic(
+      { a: 100, b: 20, c: 25, d: 10, e: 5, f: 2 },
+      { a: 100, b: 22, c: 25, d: 5, e: 13, f: 2 },
+    ),
+    8.789790456457125,
+  );
+  near(
+    statistic({ a: 100, b: 40, c: 30, d: 10 }, { a: 100, b: 40, c: 30, e: 4 }),
+    0.38754325259515626,
+  );
+  near(
+    statistic({ a: 100, b: 4, c: 3, d: 27 }, { a: 100, b: 4, c: 3, d: 34 }),
+    1.1507901668129925,
+  );
+  near(
+    statistic(
+      { a: 100, b: 4, c: 3, d: 27, e: 20, f: 20, g: 20, h: 20 },
+      { a: 100, b: 2, c: 1, d: 34, e: 20, f: 20, g: 20, h: 20 },
+    ),
+    6.827423492761593,
+  );
+});
+
+test('chi-square needs two categories', () => {
+  const pValue = (sample: Record<string, number>, expected: Record<string, number>) =>
+    categoricalDistance(counts(sample), counts(expected), chiSquare);
+  assert.ok(Number.isNaN(pValue({ a: 100, b: 4, c: 3 }, { a: 100, b: 4, c: 3 })));
+  assert.ok(Number.isNaN(pValue({ a: 10, b: 20 }, { b: 20 })));
+  assert.ok(Number.isNaN(pValue({ a: 15, b: 20 }, { c: 20, d: 20 })));
+});
+
+test('population stability index of ten buckets', () => {
+  const buckets = (values: number[]) => values.map((count) => ({ count }));
+  near(
+    populationStabilityIndex(
+      buckets([426, 437, 429, 391, 469, 433, 360, 443, 371, 418]),
+      buckets([428, 425, 414, 427, 440, 447, 380, 386, 444, 386]),
+    ),
+    0.007406694184014186,
+  );
+});

@@ -1,0 +1,384 @@
+import {
+  type Analyzer,
+  type CalculateOptions,
+  type Scan,
+  ScanPool,
+  ScanShareableAnalyzer,
+  type StateLoader,
+  type StatePersister,
+} from '../analyzers/analyzer.ts';
+import type { FrequenciesAndNumRows } from '../analyzers/frequencies.ts';
+import { FrequencyBasedAnalyzer } from '../analyzers/grouping.ts';
+import { list } from '../analyzers/scala-text.ts';
+import { type ColumnName, Dataset } from '../data/dataset.ts';
+import { DeequError, require } from '../errors.ts';
+import type { Metric } from '../metrics/metric.ts';
+import type { MetricsRepository, ResultKey } from '../repository/repository.ts';
+import { Scope } from '../sql/expression.ts';
+import { Schema, type SchemaInput } from '../types/schema.ts';
+import { AnalyzerContext } from './analyzer-context.ts';
+
+export interface AnalysisRunOptions extends CalculateOptions {
+  readonly repository?: MetricsRepository;
+  /** Takes the metrics that are stored under this key instead of computing them again. */
+  readonly reuseExistingResultsForKey?: ResultKey;
+  /** Throws when a metric is not stored under that key, instead of computing it. */
+  readonly failIfResultsMissing?: boolean;
+  /** Adds the results to what is stored under this key. */
+  readonly saveOrAppendResultsWithKey?: ResultKey;
+}
+
+export interface AggregatedStatesOptions {
+  readonly saveStatesWith?: StatePersister;
+  readonly repository?: MetricsRepository;
+  readonly saveOrAppendResultsWithKey?: ResultKey;
+}
+
+/** Computes the metrics of analyzers, with as few passes over the data as possible. */
+export async function runAnalyzers(
+  data: Dataset<any>,
+  analyzers: readonly Analyzer[],
+  options: AnalysisRunOptions = {},
+): Promise<AnalyzerContext> {
+  if (analyzers.length === 0) {
+    return AnalyzerContext.empty;
+  }
+  requireDistinct(analyzers);
+  const { repository, reuseExistingResultsForKey: reuseKey } = options;
+  const previous =
+    (reuseKey === undefined ? undefined : await repository?.loadByKey(reuseKey)) ??
+    AnalyzerContext.empty;
+  const missing = analyzers.filter((analyzer) => !previous.has(analyzer));
+  if (options.failIfResultsMissing && missing.length > 0) {
+    throw new DeequError(
+      'REUSING_NOT_POSSIBLE_RESULTS_MISSING',
+      'Could not find all necessary results in the MetricsRepository, the calculation of ' +
+        `the metrics for these analyzers would be needed: ${missing.join(', ')}`,
+    );
+  }
+
+  const metrics = new Map<Analyzer, Metric>();
+  const passed = splitOffFailures(missing, data.schema, metrics);
+  await runScans(
+    data,
+    passed.filter((analyzer) => analyzer instanceof ScanShareableAnalyzer),
+    options,
+    metrics,
+  );
+  for (const analyzer of passed) {
+    if (!metrics.has(analyzer)) {
+      metrics.set(analyzer, await analyzer.calculate(data, options));
+    }
+  }
+  const computed = missing.map((analyzer) => [analyzer, metrics.get(analyzer)!] as const);
+  const result = previous.merge(new AnalyzerContext(computed));
+  await saveOrAppend(result, repository, options.saveOrAppendResultsWithKey);
+  return result;
+}
+
+function requireDistinct(analyzers: readonly Analyzer[]): void {
+  const seen = new Set<string>();
+  const duplicates = new Map<string, Analyzer>();
+  for (const analyzer of analyzers) {
+    if (seen.has(analyzer.key)) {
+      duplicates.set(analyzer.key, analyzer);
+    }
+    seen.add(analyzer.key);
+  }
+  require(
+    duplicates.size === 0,
+    `Duplicate analyzers found: ${list([...duplicates.values()].map(String))}`,
+  );
+}
+
+/** Stores a failed metric for analyzers that do not fit the columns and returns the others. */
+function splitOffFailures(
+  analyzers: readonly Analyzer[],
+  schema: Schema,
+  metrics: Map<Analyzer, Metric>,
+): Analyzer[] {
+  return analyzers.filter((analyzer) => {
+    try {
+      analyzer.preconditions().forEach((check) => check(schema));
+      return true;
+    } catch (error) {
+      metrics.set(analyzer, analyzer.toFailureMetric(error));
+      return false;
+    }
+  });
+}
+
+/** Reads the data once for all analyzers. An error in one of them leaves the others alone. */
+async function runScans(
+  data: Dataset<any>,
+  analyzers: readonly ScanShareableAnalyzer[],
+  options: CalculateOptions,
+  metrics: Map<Analyzer, Metric>,
+): Promise<void> {
+  const pool = new ScanPool();
+  const scans = new Map<ScanShareableAnalyzer, Scan<unknown>>();
+  const attempt = (analyzer: ScanShareableAnalyzer, action: () => void) => {
+    try {
+      action();
+    } catch (error) {
+      metrics.set(analyzer, analyzer.toFailureMetric(error));
+      scans.delete(analyzer);
+    }
+  };
+  for (const analyzer of analyzers) {
+    attempt(analyzer, () => scans.set(analyzer, analyzer.scan(data, pool)));
+  }
+  if (scans.size === 0) {
+    return;
+  }
+  try {
+    for await (const batch of data.batches()) {
+      const scope = new Scope(batch);
+      for (const [analyzer, scan] of scans) {
+        attempt(analyzer, () => scan.update(scope));
+      }
+    }
+  } catch (error) {
+    failAll(scans.keys(), error, metrics);
+    return;
+  }
+
+  const groupings = groupBy(
+    [...scans.keys()].filter((analyzer) => analyzer instanceof FrequencyBasedAnalyzer),
+    (analyzer) => analyzer.grouping,
+  );
+  for (const group of groupings.values()) {
+    await finishGrouping(group, () => scans.get(group[0])!.result(), options, metrics);
+  }
+  for (const [analyzer, scan] of scans) {
+    if (!metrics.has(analyzer)) {
+      try {
+        metrics.set(analyzer, await analyzer.calculateMetric(scan.result(), options));
+      } catch (error) {
+        metrics.set(analyzer, analyzer.toFailureMetric(error));
+      }
+    }
+  }
+}
+
+function groupBy<Item>(
+  items: readonly Item[],
+  key: (item: Item) => string,
+): Map<string, Item[]> {
+  const groups = new Map<string, Item[]>();
+  for (const item of items) {
+    const group = groups.get(key(item));
+    if (group === undefined) {
+      groups.set(key(item), [item]);
+    } else {
+      group.push(item);
+    }
+  }
+  return groups;
+}
+
+/** Computes the metrics of analyzers that share the frequencies of the same columns. */
+async function finishGrouping(
+  group: readonly FrequencyBasedAnalyzer[],
+  result: () => unknown,
+  { aggregateWith, saveStatesWith }: CalculateOptions,
+  metrics: Map<Analyzer, Metric>,
+): Promise<void> {
+  try {
+    let state = result() as FrequenciesAndNumRows;
+    const loaded = aggregateWith && (await loadState(group, aggregateWith));
+    if (loaded !== undefined) {
+      state = state.sum(loaded);
+    }
+    // The state is stored once, under the first of the analyzers.
+    await saveStatesWith?.persist(group[0], state);
+    computeAll(group, state, metrics);
+  } catch (error) {
+    failAll(group, error, metrics);
+  }
+}
+
+function failAll(
+  analyzers: Iterable<Analyzer>,
+  error: unknown,
+  metrics: Map<Analyzer, Metric>,
+): void {
+  for (const analyzer of analyzers) {
+    metrics.set(analyzer, analyzer.toFailureMetric(error));
+  }
+}
+
+function computeAll(
+  group: readonly Analyzer[],
+  state: unknown,
+  metrics: Map<Analyzer, Metric>,
+): void {
+  for (const analyzer of group) {
+    try {
+      metrics.set(analyzer, analyzer.computeMetricFrom(state));
+    } catch (error) {
+      metrics.set(analyzer, analyzer.toFailureMetric(error));
+    }
+  }
+}
+
+/** Finds a state under whichever of the analyzers that share it it was stored. */
+async function loadState<S>(
+  group: readonly Analyzer<S>[],
+  loader: StateLoader,
+): Promise<S | undefined> {
+  for (const analyzer of group) {
+    const state = await loader.load<S>(analyzer);
+    if (state !== undefined) {
+      return state;
+    }
+  }
+  return undefined;
+}
+
+async function saveOrAppend(
+  results: AnalyzerContext,
+  repository: MetricsRepository | undefined,
+  key: ResultKey | undefined,
+): Promise<void> {
+  if (repository !== undefined && key !== undefined) {
+    const current = (await repository.loadByKey(key)) ?? AnalyzerContext.empty;
+    await repository.save(key, current.merge(results));
+  }
+}
+
+/** Computes metrics from states that were saved before, without reading any data. */
+async function runOnStates(
+  schema: Schema,
+  analyzers: readonly Analyzer[],
+  stateLoaders: readonly StateLoader[],
+  options: AggregatedStatesOptions,
+): Promise<AnalyzerContext> {
+  if (analyzers.length === 0 || stateLoaders.length === 0) {
+    return AnalyzerContext.empty;
+  }
+  const { saveStatesWith, repository, saveOrAppendResultsWithKey } = options;
+  const metrics = new Map<Analyzer, Metric>();
+  const passed = splitOffFailures(analyzers, schema, metrics);
+  const groupings = groupBy(
+    passed.filter((analyzer) => analyzer instanceof FrequencyBasedAnalyzer),
+    (analyzer) => analyzer.grouping,
+  );
+  const others = passed.filter((analyzer) => !(analyzer instanceof FrequencyBasedAnalyzer));
+  for (const group of [...groupings.values(), ...others.map((analyzer) => [analyzer])]) {
+    const [first] = group;
+    try {
+      const state = await mergeStates(stateLoaders, first, (loader) => loadState(group, loader));
+      if (state !== undefined) {
+        await saveStatesWith?.persist(first, state);
+        computeAll(group, state, metrics);
+      }
+    } catch (error) {
+      failAll(group, error, metrics);
+    }
+  }
+  const results = new AnalyzerContext(
+    analyzers
+      .filter((analyzer) => metrics.has(analyzer))
+      .map((analyzer) => [analyzer, metrics.get(analyzer)!] as const),
+  );
+  await saveOrAppend(results, repository, saveOrAppendResultsWithKey);
+  return results;
+}
+
+async function mergeStates<S>(
+  loaders: readonly StateLoader[],
+  analyzer: Analyzer<S>,
+  load: (loader: StateLoader) => S | undefined | Promise<S | undefined>,
+): Promise<S | undefined> {
+  let merged: S | undefined;
+  for (const loader of loaders) {
+    const state = await load(loader);
+    if (state !== undefined) {
+      merged = merged === undefined ? state : analyzer.mergeStates(merged, state);
+    }
+  }
+  return merged;
+}
+
+/** Entry point to compute metrics without checks. */
+export const AnalysisRunner = {
+  /** Starts an analysis of a dataset or an array of rows. */
+  onData<Row extends object>(data: Dataset<Row> | Iterable<Row>): AnalysisRunBuilder<Row> {
+    return new AnalysisRunBuilder(Dataset.from(data));
+  },
+
+  /** Merges states that were saved earlier and computes the metrics of all of their data. */
+  runOnAggregatedStates(
+    schema: SchemaInput,
+    analyzers: readonly Analyzer[],
+    stateLoaders: readonly StateLoader[],
+    options: AggregatedStatesOptions = {},
+  ): Promise<AnalyzerContext> {
+    return runOnStates(Schema.from(schema), analyzers, stateLoaders, options);
+  },
+};
+
+/** Collects what a run computes and where it stores the results. */
+export class AnalysisRunBuilder<Row extends object = any> {
+  readonly data: Dataset<Row>;
+  readonly #analyzers: Analyzer[] = [];
+  #options: AnalysisRunOptions = {};
+
+  constructor(data: Dataset<Row>) {
+    this.data = data;
+  }
+
+  #set(options: AnalysisRunOptions): this {
+    this.#options = { ...this.#options, ...options };
+    return this;
+  }
+
+  addAnalyzer(analyzer: Analyzer<any, Metric, ColumnName<Row>>): this {
+    this.#analyzers.push(analyzer);
+    return this;
+  }
+
+  addAnalyzers(analyzers: readonly Analyzer<any, Metric, ColumnName<Row>>[]): this {
+    this.#analyzers.push(...analyzers);
+    return this;
+  }
+
+  /** Merges states of earlier data into the results. */
+  aggregateWith(stateLoader: StateLoader): this {
+    return this.#set({ aggregateWith: stateLoader });
+  }
+
+  /** Saves the states of this run. */
+  saveStatesWith(statePersister: StatePersister): this {
+    return this.#set({ saveStatesWith: statePersister });
+  }
+
+  /** The repository for {@link reuseExistingResultsForKey} and {@link saveOrAppendResult}. */
+  useRepository(repository: MetricsRepository): this {
+    return this.#set({ repository });
+  }
+
+  /** Takes metrics from the repository where they are stored under the key. */
+  reuseExistingResultsForKey(
+    resultKey: ResultKey,
+    options: { readonly failIfResultsMissing?: boolean } = {},
+  ): this {
+    return this.#set({ ...options, reuseExistingResultsForKey: resultKey });
+  }
+
+  /** Stores the metrics in the repository, next to others that are already under the key. */
+  saveOrAppendResult(resultKey: ResultKey): this {
+    return this.#set({ saveOrAppendResultsWithKey: resultKey });
+  }
+
+  async run(): Promise<AnalyzerContext> {
+    const { repository, reuseExistingResultsForKey, saveOrAppendResultsWithKey } = this.#options;
+    require(
+      repository !== undefined ||
+        (reuseExistingResultsForKey === undefined && saveOrAppendResultsWithKey === undefined),
+      'Results can only be reused or saved with a repository; add one with useRepository()',
+    );
+    return runAnalyzers(this.data, this.#analyzers, this.#options);
+  }
+}

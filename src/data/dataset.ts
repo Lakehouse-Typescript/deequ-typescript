@@ -211,6 +211,12 @@ export class Dataset<Row extends object = AnyRow> {
     return this.bind(parseExpression(expression, this.timeZone));
   }
 
+  /** Resolves an SQL expression that has to be a condition. */
+  resolveCondition(condition: string): Expression {
+    const binder = new Binder(schemaNames(this.schema), this.timeZone);
+    return binder.bindCondition(parseExpression(condition, this.timeZone), condition);
+  }
+
   /** Resolves a parsed expression against the columns. */
   bind(expression: Expr): Expression {
     return new Binder(schemaNames(this.schema), this.timeZone).bind(expression);
