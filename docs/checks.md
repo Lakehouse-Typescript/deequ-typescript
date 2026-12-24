@@ -125,7 +125,8 @@ console.log(await rows.select('id', 'orders').toRows());
 ```
 
 The result has a boolean column for every check, which is true for the rows that satisfy all of its
-constraints. Constraints on the dataset as a whole, such as `hasSize`, have no say in it. The
+constraints. Constraints on the dataset as a whole, such as `hasSize`, have no say in it. A
+constraint that cannot be evaluated, for example because of its column's type, is met by no row. The
 options `filteredRow` and `nullBehavior` of a constraint decide how rows outside of `where` and
 NULLs count.
 
