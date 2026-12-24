@@ -10,6 +10,7 @@ import {
 import { JavaRegex } from '../java-regex.ts';
 import { parseJavaUri } from '../java-uri.ts';
 import { caseWhen } from '../predicates.ts';
+import { charsetOf } from './charsets.ts';
 import { unify } from './conditional.ts';
 import { DecimalFormat } from './decimal-format.ts';
 import { JavaFormat } from './java-format.ts';
@@ -26,39 +27,34 @@ export { library as encodingFunctions };
 const TO_UTF8 = new TextEncoder();
 const FROM_UTF8 = new TextDecoder('utf-8', { ignoreBOM: true });
 
-const DIGITS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+library.scalar('base64', [BINARY], STRING, (bytes: Uint8Array) => {
+  const text = toBase64(bytes);
+  if (text.length <= LINE) {
+    return text;
+  }
+  const lines: string[] = [];
+  for (let i = 0; i < text.length; i += LINE) {
+    lines.push(text.slice(i, i + LINE));
+  }
+  return lines.join('\r\n');
+});
 
-library.scalar('base64', [BINARY], STRING, toBase64);
-
-/** Encodes bytes in lines of 76 characters. */
-export function toBase64(bytes: Uint8Array): string {
-  return encodeBase64(bytes, 57);
-}
+/** The length of the lines in the MIME form of base64. */
+const LINE = 76;
 
 /** Encodes bytes in a single line. */
-export function toPlainBase64(bytes: Uint8Array): string {
-  return encodeBase64(bytes, Number.POSITIVE_INFINITY);
-}
-
-function encodeBase64(bytes: Uint8Array, bytesPerLine: number): string {
+export function toBase64(bytes: Uint8Array): string {
   let text = '';
-  for (let i = 0; i < bytes.length; i += 3) {
-    if (i > 0 && i % bytesPerLine === 0) {
-      text += '\r\n';
-    }
-    const bits = (bytes[i] << 16) | ((bytes[i + 1] ?? 0) << 8) | (bytes[i + 2] ?? 0);
-    text += DIGITS[bits >> 18] + DIGITS[(bits >> 12) & 63];
-    text += i + 1 < bytes.length ? DIGITS[(bits >> 6) & 63] : '=';
-    text += i + 2 < bytes.length ? DIGITS[bits & 63] : '=';
+  for (let i = 0; i < bytes.length; i++) {
+    text += String.fromCharCode(bytes[i]);
   }
-  return text;
+  return btoa(text);
 }
 
 library.scalar('unbase64', [STRING], BINARY, fromBase64);
 
 /** Decodes a text the way Java's MIME decoder does, which skips all other characters. */
-export function fromBase64(text: string): Uint8Array {
-  const bytes: number[] = [];
+function fromBase64(text: string): Uint8Array {
   const end = text.indexOf('=');
   const digits = (end < 0 ? text : text.slice(0, end)).replace(/[^A-Za-z0-9+/]/g, '');
   const rest = digits.length % 4;
@@ -67,97 +63,27 @@ export function fromBase64(text: string): Uint8Array {
   if (isWrong || (end >= 0 && /[A-Za-z0-9+/]/.test(text.slice(end)))) {
     throw new SqlError(`'${text}' is not valid base64`);
   }
-  for (let i = 0; i < digits.length; i += 4) {
-    let bits = 0;
-    for (let j = 0; j < 4; j++) {
-      bits = (bits << 6) | Math.max(0, DIGITS.indexOf(digits[i + j] ?? 'A'));
-    }
-    bytes.push(bits >> 16, (bits >> 8) & 255, bits & 255);
+  const decoded = atob(digits);
+  const bytes = new Uint8Array(decoded.length);
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = decoded.charCodeAt(i);
   }
-  return Uint8Array.from(bytes.slice(0, Math.floor((digits.length * 3) / 4)));
+  return bytes;
 }
 
-type Charset = 'utf-8' | 'us-ascii' | 'iso-8859-1' | 'utf-16' | 'utf-16be' | 'utf-16le';
-
-const CHARSETS: Readonly<Record<string, Charset>> = {
-  'utf-8': 'utf-8',
-  utf8: 'utf-8',
-  'us-ascii': 'us-ascii',
-  ascii: 'us-ascii',
-  'iso-8859-1': 'iso-8859-1',
-  'iso8859-1': 'iso-8859-1',
-  iso8859_1: 'iso-8859-1',
-  latin1: 'iso-8859-1',
-  'utf-16': 'utf-16',
-  utf_16: 'utf-16',
-  utf16: 'utf-16',
-  'utf-16be': 'utf-16be',
-  'utf-16le': 'utf-16le',
-};
-
-function charsetOf(name: string): Charset {
-  const charset = CHARSETS[name.toLowerCase()];
-  if (!charset) {
-    throw new SqlError(`Unknown character set '${name}'`);
-  }
-  return charset;
-}
-
-library.scalar('encode', [STRING, STRING], BINARY, (text, name) => encode(text, charsetOf(name)));
-
-function encode(text: string, charset: Charset): Uint8Array {
-  switch (charset) {
-    case 'utf-8':
-      return TO_UTF8.encode(text);
-    case 'us-ascii':
-    case 'iso-8859-1': {
-      const most = charset === 'us-ascii' ? 0x7f : 0xff;
-      return Uint8Array.from(Array.from(text), (char) => {
-        const code = char.codePointAt(0) as number;
-        return code > most ? 0x3f : code;
-      });
-    }
-    default: {
-      const marked = charset === 'utf-16' && text !== '' ? `\ufeff${text}` : text;
-      const bytes = new Uint8Array(marked.length * 2);
-      const view = new DataView(bytes.buffer);
-      for (let i = 0; i < marked.length; i++) {
-        view.setUint16(2 * i, marked.charCodeAt(i), charset === 'utf-16le');
-      }
-      return bytes;
-    }
-  }
-}
-
-function decode(bytes: Uint8Array, charset: Charset): string {
-  switch (charset) {
-    case 'utf-8':
-      return FROM_UTF8.decode(bytes);
-    case 'us-ascii':
-    case 'iso-8859-1': {
-      const most = charset === 'us-ascii' ? 0x7f : 0xff;
-      return Array.from(bytes, (byte) => String.fromCharCode(byte > most ? 0xfffd : byte)).join('');
-    }
-    default:
-      return decodeUtf16(bytes, charset);
-  }
-}
-
-function decodeUtf16(bytes: Uint8Array, charset: Charset): string {
-  const mark = charset === 'utf-16' ? (bytes[0] << 8) | bytes[1] : 0;
-  const isLittle = charset === 'utf-16le' || mark === 0xfffe;
-  const name = isLittle ? 'utf-16le' : 'utf-16be';
-  const start = mark === 0xfeff || mark === 0xfffe ? 2 : 0;
-  return new TextDecoder(name, { ignoreBOM: true }).decode(bytes.subarray(start));
-}
+library.scalarFor('encode', [STRING, STRING], BINARY, () => {
+  const charset = remember(charsetOf);
+  return (text: string, name: string) => charset(name).encode(text);
+});
 
 library.define('decode', {
   arity: [2, Number.POSITIVE_INFINITY],
   build: (args, context) => {
     if (args.length === 2) {
       const [bytes, name] = implicitCasts('decode', args, [BINARY, STRING], context.zone);
-      return new RowExpression('decode', [bytes, name], STRING, (value: Uint8Array, charset) =>
-        decode(value, charsetOf(charset)),
+      const charset = remember(charsetOf);
+      return new RowExpression('decode', [bytes, name], STRING, (value: Uint8Array, wanted) =>
+        charset(wanted).decode(value),
       );
     }
     return chooseBySearch(args, context);
@@ -184,12 +110,12 @@ function chooseBySearch(
   );
 }
 
-const BINARY_FORMATS: Readonly<Record<string, (text: string) => Uint8Array | null>> = {
-  hex: unhex,
-  'utf-8': (text) => TO_UTF8.encode(text),
-  utf8: (text) => TO_UTF8.encode(text),
-  base64: (text) => (isBase64(text) ? fromBase64(text) : null),
-};
+const BINARY_FORMATS: ReadonlyMap<string, (text: string) => Uint8Array | null> = new Map([
+  ['hex', unhex],
+  ['utf-8', (text) => TO_UTF8.encode(text)],
+  ['utf8', (text) => TO_UTF8.encode(text)],
+  ['base64', (text) => (isBase64(text) ? fromBase64(text) : null)],
+]);
 
 for (const [name, isTry] of [
   ['to_binary', false],
@@ -202,9 +128,9 @@ for (const [name, isTry] of [
         throw new SqlError(`The format of ${name} must be a constant text`);
       }
       const given = constantValue(format) as string | null;
-      const read = given === null ? undefined : BINARY_FORMATS[given.toLowerCase()];
+      const read = given === null ? undefined : BINARY_FORMATS.get(given.toLowerCase());
       if (!read && given !== null && !isTry) {
-        throw new SqlError(`Unknown binary format '${given}'`);
+        throw new SqlError(`Unknown binary format '${given}'. The known ones are hex, utf-8, base64`);
       }
       const arg = implicitCast(name, value, STRING, 0, zone);
       return !read

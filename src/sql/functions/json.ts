@@ -11,7 +11,7 @@ import { formatCell } from '../cast.ts';
 import { UTC } from '../datetime.ts';
 import { constantValue, Literal, RowExpression } from '../expression.ts';
 import { formatDouble, formatFloat } from '../format.ts';
-import { toPlainBase64 } from './encoding.ts';
+import { toBase64 } from './encoding.ts';
 import { JsonConverter } from './json-convert.ts';
 import { parseJsonPath, selectJson } from './json-path.ts';
 import { isBlankJson, JsonObject, type JsonRules, readJson } from './json-reader.ts';
@@ -191,7 +191,7 @@ function writerFor(type: DataType, options: TextOptions): Writer {
     case 'string':
       return (cell) => quoteJson(cell as string);
     case 'binary':
-      return (cell) => `"${toPlainBase64(cell as Uint8Array)}"`;
+      return (cell) => `"${toBase64(cell as Uint8Array)}"`;
     case 'date':
     case 'timestamp':
     case 'timestamp_ntz': {
