@@ -35,16 +35,9 @@ class LazyExpression extends VectorExpression {
   }
 
   override compute(scope: Scope): Vector {
-    // The first argument is needed for every row.
-    const vectors = [scope.evaluate(this.children[0])];
-    for (let i = 1; i < this.children.length; i++) {
-      const child = this.children[i];
-      const needed = () => this.#need(vectors, scope.length, i);
-      vectors.push(
-        this.#failed.has(child)
-          ? computeSome(scope, child, needed())
-          : this.#tryAll(scope, child, needed),
-      );
+    const vectors: Vector[] = [];
+    for (const [i, child] of this.children.entries()) {
+      vectors.push(evaluateFor(scope, child, () => this.#need(vectors, scope.length, i)));
     }
     return this.#kernel(vectors, scope.length, this.type);
   }
@@ -63,8 +56,28 @@ class LazyExpression extends VectorExpression {
   }
 }
 
-/** Computes an expression for some rows of a batch; the others get NULL. */
-function computeSome(scope: Scope, expression: Expression, selected: Uint8Array): Vector {
+/**
+ * Evaluates an expression for all rows of a batch or, when that fails, for those that need it.
+ * The others then get NULL.
+ */
+export function evaluateFor(
+  scope: Scope,
+  expression: Expression,
+  needed: () => Uint8Array,
+): Vector {
+  try {
+    return scope.evaluate(expression);
+  } catch (error) {
+    return evaluateSome(scope, expression, needed(), error);
+  }
+}
+
+function evaluateSome(
+  scope: Scope,
+  expression: Expression,
+  selected: Uint8Array,
+  error: unknown,
+): Vector {
   const count = countSelected(selected);
   if (count === scope.length) {
     return scope.evaluate(expression);

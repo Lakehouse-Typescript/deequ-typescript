@@ -21,10 +21,22 @@ export class Scope {
   readonly length: number;
   readonly #results = new Map<string, Vector>();
   readonly #memos = new Map<string, unknown>();
+  /** Values that do not follow from the batch, by the keys of their expressions. */
+  readonly #given = new Map<string, Vector>();
 
   constructor(batch: Batch) {
     this.batch = batch;
     this.length = batch.length;
+  }
+
+  /** Sets the values of an expression that cannot be computed from the batch. */
+  give(key: string, values: Vector): void {
+    this.#given.set(key, values);
+    this.#results.set(key, values);
+  }
+
+  isGiven(key: string): boolean {
+    return this.#given.has(key);
   }
 
   evaluate(expression: Expression): Vector {
@@ -44,9 +56,13 @@ export class Scope {
   }
 
   /** A scope with some rows of this one. */
-  select(rows: readonly number[]): Scope {
+  select(rows: ArrayLike<number>): Scope {
     const vectors = this.batch.vectors.map((vector) => vector && takeRows(vector, rows));
-    return new Scope({ length: rows.length, vectors });
+    const selected = new Scope({ length: rows.length, vectors });
+    for (const [key, values] of this.#given) {
+      selected.give(key, takeRows(values, rows));
+    }
+    return selected;
   }
 
   /** Keeps anything else that several users of the batch need. */

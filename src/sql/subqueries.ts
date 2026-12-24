@@ -25,7 +25,7 @@ import {
   type KeyPair,
   mark,
   matchedRows,
-  pairRows,
+  matchRows,
   RowIndex,
   takeNumbers,
 } from './joins.ts';
@@ -35,6 +35,7 @@ import {
   FilterPlan,
   filterRows,
   materialize,
+  partition,
   Plan,
   QueryExpression,
 } from './plan.ts';
@@ -48,7 +49,6 @@ export class OuterReference extends Expression {
   /** The value in the query around the subquery. */
   readonly source: Expression;
   #cell: Cell = null;
-  #vector: Vector | undefined;
 
   constructor(source: Expression, key: string) {
     super();
@@ -61,19 +61,13 @@ export class OuterReference extends Expression {
     return false;
   }
 
-  /** Sets the value for all rows that are evaluated from now on. */
+  /** Sets the value for all rows that are evaluated from now on and have no value of their own. */
   set(cell: Cell): void {
     this.#cell = cell;
-    this.#vector = undefined;
-  }
-
-  /** Sets one value per row of the next batch. */
-  setRows(vector: Vector): void {
-    this.#vector = vector;
   }
 
   compute(scope: Scope): Vector {
-    return this.#vector ?? constantVector(this.type, this.#cell, scope.length);
+    return constantVector(this.type, this.#cell, scope.length);
   }
 }
 
@@ -192,7 +186,8 @@ function correlationKey(condition: Expression): KeyPair | undefined {
     : undefined;
 }
 
-function isFromOutside(expression: Expression): boolean {
+/** Whether an expression reads values from outside and no rows of the subquery. */
+export function isFromOutside(expression: Expression): boolean {
   return (
     readsOuter(expression) && columnsOf([expression]).size === 0 && !holdsQuery(expression)
   );
@@ -218,7 +213,6 @@ class SubqueryExpression extends QueryExpression {
   /** The different values from outside and the answer for each of them. */
   readonly #known: Grouper;
   readonly #answers: Cell[] = [];
-  readonly #results = new WeakMap<Scope, Vector>();
 
   constructor(
     key: string,
@@ -235,14 +229,14 @@ class SubqueryExpression extends QueryExpression {
   }
 
   async prepare(scope: Scope): Promise<void> {
-    if (this.#results.has(scope)) {
+    if (scope.isGiven(this.key)) {
       return;
     }
     if (this.children.length === 0) {
       if (this.#answers.length === 0) {
         this.#answers.push(cellAt(await this.#solve([], 1), 0));
       }
-      this.#results.set(scope, constantVector(this.type, this.#answers[0], scope.length));
+      scope.give(this.key, constantVector(this.type, this.#answers[0], scope.length));
       return;
     }
     const values = this.children.map((child) => scope.evaluate(child));
@@ -252,7 +246,7 @@ class SubqueryExpression extends QueryExpression {
     for (const group of groups) {
       builder.append(this.#answers[group]);
     }
-    this.#results.set(scope, builder.build());
+    scope.give(this.key, builder.build());
   }
 
   /** Finds the answers for values that were not there before. */
@@ -273,12 +267,8 @@ class SubqueryExpression extends QueryExpression {
     }
   }
 
-  compute(scope: Scope): Vector {
-    const result = this.#results.get(scope);
-    if (result === undefined) {
-      throw new SqlError('A subquery is not possible here');
-    }
-    return result;
+  compute(): Vector {
+    throw new SqlError('A subquery is not possible here');
   }
 }
 
@@ -388,11 +378,30 @@ function outerKeys(
   values: readonly Vector[],
   length: number,
 ): Vector[] {
-  for (const [r, reference] of references.entries()) {
-    reference.setRows(values[r]);
-  }
-  const scope = new Scope({ length, vectors: NO_COLUMNS });
+  const scope = outerScope(references, values, length);
   return keys.map((key) => scope.evaluate(key.left));
+}
+
+/** A scope with nothing but values from outside. */
+function outerScope(
+  references: readonly OuterReference[],
+  values: readonly Vector[],
+  length: number,
+): Scope {
+  const scope = new Scope({ length, vectors: NO_COLUMNS });
+  giveRows(scope, references, values);
+  return scope;
+}
+
+/** Gives one value from outside to every row. */
+function giveRows(
+  scope: Scope,
+  references: readonly OuterReference[],
+  values: readonly Vector[],
+): void {
+  for (const [r, { key }] of references.entries()) {
+    scope.give(key, values[r]);
+  }
 }
 
 /** Rows and the conditions they have to meet together with values from outside. */
@@ -405,6 +414,8 @@ export interface RowSource {
 class RowMatcher {
   readonly #references: readonly OuterReference[];
   readonly #keys: readonly KeyPair[];
+  /** Conditions that depend on nothing but values from outside. */
+  readonly #outside: readonly Expression[];
   readonly #conditions: readonly Expression[];
   readonly #evaluation: Evaluation;
   readonly #rows: Batch;
@@ -430,29 +441,35 @@ class RowMatcher {
     this.#rows = rows;
     this.#references = references;
     this.#keys = keys;
-    this.#conditions = conditions;
-    this.#evaluation = new Evaluation(conditions);
+    [this.#outside, this.#conditions] = partition(conditions, isFromOutside);
+    this.#evaluation = new Evaluation(this.#conditions);
     this.#index = index;
   }
 
   async match(values: readonly Vector[], length: number): Promise<Uint8Array> {
+    const possible = filterRows(outerScope(this.#references, values, length), this.#outside);
+    if (possible === undefined) {
+      return this.#find(values, length);
+    }
+    const some = values.map((vector) => takeRows(vector, possible));
+    const found = selectedRows(await this.#find(some, possible.length));
+    const matched = new Uint8Array(length);
+    mark(matched, takeNumbers(possible, found));
+    return matched;
+  }
+
+  async #find(values: readonly Vector[], length: number): Promise<Uint8Array> {
     const keys = outerKeys(this.#keys, this.#references, values, length);
     const first = this.#index?.find(keys, length);
-    if (this.#conditions.length === 0) {
-      return first === undefined
-        ? new Uint8Array(length).fill(this.#rows.length > 0 ? 1 : 0)
-        : matchedRows(first);
+    if (first !== undefined && this.#conditions.length === 0) {
+      return matchedRows(first);
     }
-    const matched = new Uint8Array(length);
-    for (const { left, right } of pairRows(first, this.#index, length, this.#rows.length)) {
-      for (const [r, reference] of this.#references.entries()) {
-        reference.setRows(takeRows(values[r], left));
-      }
-      const batch = takeBatch(this.#rows, right, this.#evaluation.columns);
-      const kept = filterRows(await this.#evaluation.open(batch), this.#conditions);
-      mark(matched, kept === undefined ? left : takeNumbers(left, kept));
-    }
-    return matched;
+    return matchRows(first, this.#index, length, this.#rows.length, async ({ left, right }) => {
+      const scope = new Scope(takeBatch(this.#rows, right, this.#evaluation.columns));
+      giveRows(scope, this.#references, values.map((vector) => takeRows(vector, left)));
+      const kept = filterRows(await this.#evaluation.prepare(scope), this.#conditions);
+      return kept === undefined ? left : takeNumbers(left, kept);
+    });
   }
 }
 

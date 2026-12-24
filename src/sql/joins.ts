@@ -86,35 +86,84 @@ export class RowIndex {
   }
 }
 
-/** Pairs of rows; the arrays may be longer than `length`. */
+/** Pairs of rows, one of each side at the same position. */
 export interface Pairs {
   readonly left: Int32Array;
   readonly right: Int32Array;
 }
 
-/** All pairs with equal keys, or all pairs there are when there is no index, in chunks. */
-export function* pairRows(
+/**
+ * All pairs with equal keys, in chunks. `first` has the first partner of every left row; without
+ * an index all rows of the right side are partners.
+ */
+export function pairRows(
   first: Int32Array | undefined,
   index: RowIndex | undefined,
   leftLength: number,
   rightLength: number,
 ): Generator<Pairs, void, undefined> {
+  const next = first?.slice() ?? firstOfAll(leftLength, rightLength);
+  const rows = selectedRows(matchedRows(next));
+  return takePairs(rows, next, Number.POSITIVE_INFINITY, index, rightLength);
+}
+
+/**
+ * The left rows with a partner that passes a test, as one byte per row. The test gives the left
+ * rows of the pairs that pass. A row that has found a partner is not paired any further.
+ */
+export async function matchRows(
+  first: Int32Array | undefined,
+  index: RowIndex | undefined,
+  leftLength: number,
+  rightLength: number,
+  test: (pairs: Pairs) => Promise<Int32Array>,
+): Promise<Uint8Array> {
+  const next = first?.slice() ?? firstOfAll(leftLength, rightLength);
+  const matched = new Uint8Array(leftLength);
+  let open = selectedRows(matchedRows(next));
+  for (let size = 1; open.length > 0; size *= 4) {
+    for (const pairs of takePairs(open, next, size, index, rightLength)) {
+      mark(matched, await test(pairs));
+    }
+    open = open.filter((row) => matched[row] === 0 && next[row] >= 0);
+  }
+  return matched;
+}
+
+/** The first partner of every left row when all rows of the right side are partners. */
+function firstOfAll(leftLength: number, rightLength: number): Int32Array {
+  return new Int32Array(leftLength).fill(rightLength > 0 ? 0 : -1);
+}
+
+/** Pairs every given row with up to `size` partners from `next` on, which then moves on. */
+function* takePairs(
+  rows: Int32Array,
+  next: Int32Array,
+  size: number,
+  index: RowIndex | undefined,
+  rightLength: number,
+): Generator<Pairs, void, undefined> {
   let left = new Int32Array(CHUNK);
   let right = new Int32Array(CHUNK);
   let count = 0;
-  for (let row = 0; row < leftLength; row++) {
-    let match = first === undefined ? (rightLength > 0 ? 0 : -1) : first[row];
-    while (match >= 0) {
+  for (const row of rows) {
+    let partner = next[row];
+    for (let n = 0; n < size && partner >= 0; n++) {
       left[count] = row;
-      right[count] = match;
+      right[count] = partner;
       if (++count === CHUNK) {
         yield { left, right };
         left = new Int32Array(CHUNK);
         right = new Int32Array(CHUNK);
         count = 0;
       }
-      match = index === undefined ? (match + 1 < rightLength ? match + 1 : -1) : index.next(match);
+      if (index !== undefined) {
+        partner = index.next(partner);
+      } else {
+        partner = partner + 1 < rightLength ? partner + 1 : -1;
+      }
     }
+    next[row] = partner;
   }
   if (count > 0) {
     yield { left: left.subarray(0, count), right: right.subarray(0, count) };
@@ -244,23 +293,21 @@ class Matcher {
   async *join(left: Batch, keys: readonly Vector[]): AsyncGenerator<Batch, void, undefined> {
     const { kind, conditions } = this.#options;
     const first = this.#index?.find(keys, left.length);
-    if (first !== undefined && conditions.length === 0) {
-      if (kind === 'semi' || kind === 'anti') {
-        yield* this.#select(left, matchedRows(first));
-        return;
-      }
-      if (this.#index!.isUnique) {
-        yield* this.#joinUnique(left, first);
-        return;
-      }
+    const sides = [first, this.#index, left.length, this.#right.length] as const;
+    if (kind === 'semi' || kind === 'anti') {
+      const test = async (pairs: Pairs) => (await this.#check(left, pairs)).left;
+      const isSimple = first !== undefined && conditions.length === 0;
+      yield* this.#select(left, isSimple ? matchedRows(first) : await matchRows(...sides, test));
+      return;
+    }
+    if (first !== undefined && conditions.length === 0 && this.#index!.isUnique) {
+      yield* this.#joinUnique(left, first);
+      return;
     }
     const matched = new Uint8Array(left.length);
-    for (const pairs of pairRows(first, this.#index, left.length, this.#right.length)) {
+    for (const pairs of pairRows(...sides)) {
       const { left: leftRows, right: rightRows } = await this.#check(left, pairs);
       mark(matched, leftRows);
-      if (kind === 'semi' || kind === 'anti') {
-        continue;
-      }
       if (this.#rightMatched) {
         mark(this.#rightMatched, rightRows);
       }
@@ -268,9 +315,7 @@ class Matcher {
         yield this.#combine(left, leftRows, rightRows);
       }
     }
-    if (kind === 'semi' || kind === 'anti') {
-      yield* this.#select(left, matched);
-    } else if (kind === 'left' || kind === 'full') {
+    if (kind === 'left' || kind === 'full') {
       yield* this.#withoutPartner(left, matched);
     }
   }

@@ -12,9 +12,9 @@ import {
   VectorExpression,
 } from './expression.ts';
 import { equalSides, type JoinKind, JoinPlan, type KeyPair, type MergedColumn } from './joins.ts';
-import { FilterPlan, PlacePlan, type Plan, ValuesPlan } from './plan.ts';
+import { FilterPlan, partition, PlacePlan, type Plan, ValuesPlan } from './plan.ts';
 import { findColumn, type NamedColumn } from './scopes.ts';
-import { readsOuter } from './subqueries.ts';
+import { holdsQuery, readsOuter } from './subqueries.ts';
 
 /** The tables of a FROM clause, before it is decided in which order they are joined. */
 export type Source =
@@ -228,9 +228,13 @@ export function planSource(source: Source, conditions: readonly Expression[]): P
   return filtered(joinSource(source, own), above);
 }
 
-/** Keeps the rows that meet all conditions. */
+/** Keeps the rows that meet all conditions. Subqueries only see what the others leave over. */
 export function filtered(plan: Plan, conditions: readonly Expression[]): Plan {
-  return conditions.length === 0 ? plan : new FilterPlan(plan, conditions);
+  const [queries, plain] = partition(conditions, holdsQuery);
+  return [plain, queries].reduce(
+    (input, part) => (part.length === 0 ? input : new FilterPlan(input, part)),
+    plan,
+  );
 }
 
 function joinSource(source: Source, conditions: readonly Expression[]): Plan {
@@ -357,12 +361,4 @@ function readsSome(expression: Expression, columns: Needed): boolean {
 /** Whether an expression reads no other columns than the given ones. */
 function reads(expression: Expression, columns: Needed): boolean {
   return [...columnsOf([expression])].every((column) => columns.has(column));
-}
-
-function partition<T>(items: readonly T[], test: (item: T) => boolean): [T[], T[]] {
-  const [yes, no]: [T[], T[]] = [[], []];
-  for (const item of items) {
-    (test(item) ? yes : no).push(item);
-  }
-  return [yes, no];
 }

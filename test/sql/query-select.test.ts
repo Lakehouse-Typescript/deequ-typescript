@@ -155,3 +155,41 @@ describe('WITH', () => {
     [['north', 3], ['south', 2], ['west', 1]],
   );
 });
+
+describe('conditions that guard others', () => {
+  check(
+    `
+      SELECT id FROM sales WHERE amount > 1 AND element_at(array('a', 'b'), amount - 1) = 'a'
+      ORDER BY id
+    `,
+    [[4]],
+  );
+  check(
+    `
+      SELECT id FROM sales WHERE id % 2 = 0 AND split_part('x,y', ',', id % 2 - 1) = 'y'
+      ORDER BY id
+    `,
+    [[2], [4], [6]],
+  );
+  check(
+    `
+      SELECT amount, count(*) FROM sales GROUP BY amount
+      HAVING amount > 1 AND element_at(array(10, 20, 30, 40), amount - 1) > 10 ORDER BY amount
+    `,
+    [[3, 2], [5, 1]],
+  );
+  check(
+    `
+      SELECT s.id, t.city FROM sales AS s JOIN shops AS t ON s.shop = t.shop
+      WHERE t.size > 10 AND element_at(array(1, 3, 5), t.size - 19) = 1 ORDER BY id
+    `,
+    [[3, 'Rome'], [4, 'Rome']],
+  );
+  check(
+    `
+      SELECT id FROM sales WHERE amount > 1
+      AND element_at(array(3, 20), amount - 1) IN (SELECT size FROM shops) ORDER BY id
+    `,
+    [[1], [6]],
+  );
+});

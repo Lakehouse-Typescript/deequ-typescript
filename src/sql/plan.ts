@@ -20,6 +20,7 @@ import {
   selection,
   visit,
 } from './expression.ts';
+import { evaluateFor } from './lazy.ts';
 import { sortRows } from './sorting.ts';
 
 /**
@@ -50,7 +51,7 @@ export abstract class Plan {
 
 /** An expression whose values come from a query that has to run before. */
 export abstract class QueryExpression extends Expression {
-  /** Finds the values for a batch, which `compute` then returns. */
+  /** Finds the values for a batch and gives them to its scope. */
   abstract prepare(scope: Scope): Promise<void>;
 
   override get foldable(): boolean {
@@ -77,9 +78,13 @@ export class Evaluation {
     this.#queries = [...queries];
   }
 
-  /** Runs the queries inside the expressions, so that they can be evaluated for a batch. */
-  async open(batch: Batch): Promise<Scope> {
-    const scope = new Scope(batch);
+  /** Starts the evaluation of a batch. */
+  open(batch: Batch): Promise<Scope> {
+    return this.prepare(new Scope(batch));
+  }
+
+  /** Runs the queries inside the expressions, so that they can be evaluated in a scope. */
+  async prepare(scope: Scope): Promise<Scope> {
     for (const query of this.#queries) {
       await query.prepare(scope);
     }
@@ -162,6 +167,15 @@ export class ValuesPlan extends Plan {
   }
 }
 
+/** Splits a list into the items that pass a test and all others. */
+export function partition<T>(items: readonly T[], test: (item: T) => boolean): [T[], T[]] {
+  const [yes, no]: [T[], T[]] = [[], []];
+  for (const item of items) {
+    (test(item) ? yes : no).push(item);
+  }
+  return [yes, no];
+}
+
 /** Keeps the rows for which all conditions are true. */
 export class FilterPlan extends Plan {
   constructor(input: Plan, conditions: readonly Expression[]) {
@@ -182,14 +196,18 @@ export class FilterPlan extends Plan {
   }
 }
 
-/** The rows for which all conditions are true; undefined for all rows. */
+/**
+ * The rows for which all conditions are true; undefined for all rows. A condition may fail for
+ * rows that do not meet those before it.
+ */
 export function filterRows(
   scope: Scope,
   conditions: readonly Expression[],
 ): Int32Array | undefined {
   let selected: Uint8Array | undefined;
   for (const condition of conditions) {
-    const next = selection(scope.evaluate(condition));
+    const needed = () => selected ?? new Uint8Array(scope.length).fill(1);
+    const next = selection(evaluateFor(scope, condition, needed));
     selected = selected === undefined ? next : intersect(selected, next);
   }
   if (selected === undefined || countSelected(selected) === scope.length) {

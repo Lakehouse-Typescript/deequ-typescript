@@ -134,3 +134,61 @@ describe('subqueries: nested', () => {
     [['known', 5], ['new', 2]],
   );
 });
+
+describe('subqueries: conditions beyond equal keys', () => {
+  check(
+    `
+      SELECT city FROM shops AS t
+      WHERE EXISTS (
+        SELECT 1 FROM sales AS s
+        WHERE if(s.amount = 1, false, element_at(array(10, 20), s.amount - 1) = t.size)
+      ) ORDER BY city
+    `,
+    [['Oslo'], ['Rome']],
+  );
+  check(
+    `
+      SELECT city FROM shops AS t
+      WHERE EXISTS (
+        SELECT 1 FROM sales AS s WHERE t.size > 5 AND s.id = element_at(array(3), t.size - 9)
+      ) ORDER BY city
+    `,
+    [['Oslo']],
+  );
+  check(
+    `
+      SELECT id, if(amount = 1, 0, element_at(array(10, 20, 30, 40), amount - 1)
+      + (SELECT max(size) FROM shops AS t WHERE t.shop = s.shop)) AS size FROM sales AS s
+      ORDER BY id
+    `,
+    [[1, 30], [2, 0], [3, null], [4, 30], [5, null], [6, 30], [7, 0]],
+  );
+  check(
+    `
+      SELECT id FROM sales AS s
+      WHERE EXISTS (SELECT 1 FROM sales AS t WHERE t.item = s.item AND t.id > s.id + 1) ORDER BY id
+    `,
+    [[1], [3], [4]],
+  );
+  check(
+    `
+      SELECT id FROM sales AS s
+      WHERE NOT EXISTS (SELECT 1 FROM sales AS t WHERE t.item = s.item AND t.amount <> s.amount)
+      ORDER BY id
+    `,
+    [[2], [3], [6]],
+  );
+  check(
+    `
+      SELECT id FROM sales AS s LEFT SEMI JOIN sales AS t ON t.item = s.item AND t.id > s.id + 1
+      ORDER BY id
+    `,
+    [[1], [3], [4]],
+  );
+  check(
+    `
+      SELECT id FROM sales AS s LEFT ANTI JOIN shops AS t ON t.size > s.id * 3 ORDER BY id
+    `,
+    [[7]],
+  );
+});
