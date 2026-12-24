@@ -127,8 +127,25 @@ function isLetter(code: number): boolean {
   return (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a);
 }
 
-export function foldCode(code: number): number {
+function foldCode(code: number): number {
   return toLowerCode(toUpperCode(code));
+}
+
+interface CasedLetter {
+  readonly code: number;
+  readonly upper: number;
+  readonly folded: number;
+}
+
+let casedLetters: readonly CasedLetter[] | undefined;
+let lettersByFold: ReadonlyMap<number, readonly CasedLetter[]> | undefined;
+
+/** All letters with another case, listed once on first use. */
+function lettersWithCase(): readonly CasedLetter[] {
+  casedLetters ??= charactersWithCase().map((code) => {
+    return { code, upper: toUpperCode(code), folded: foldCode(code) };
+  });
+  return casedLetters;
 }
 
 /** One character together with those that differ from it only in case. */
@@ -140,8 +157,9 @@ export function singleSet(code: number, folding: CaseFolding): CharSet {
     const lower = code | 0x20;
     return setOf([lower - 32, lower - 32], [lower, lower]);
   }
+  lettersByFold ??= Map.groupBy(lettersWithCase(), (letter) => letter.folded);
   const folded = foldCode(code);
-  const same = charactersWithCase().filter((other) => foldCode(other) === folded);
+  const same = lettersByFold.get(folded)?.map((letter) => letter.code) ?? [];
   return setOf(...[...new Set([folded, ...same])].map((other): SetItem => [other, other]));
 }
 
@@ -156,8 +174,8 @@ export function rangeSet(low: number, high: number, folding: CaseFolding): CharS
       }
     }
   } else if (folding === 'unicode') {
-    for (const code of charactersWithCase()) {
-      if (!isInside(code) && (isInside(toUpperCode(code)) || isInside(foldCode(code)))) {
+    for (const { code, upper, folded } of lettersWithCase()) {
+      if (!isInside(code) && (isInside(upper) || isInside(folded))) {
         items.push([code, code]);
       }
     }
