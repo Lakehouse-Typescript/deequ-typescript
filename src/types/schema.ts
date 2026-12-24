@@ -1,6 +1,9 @@
-import { DeequError } from '../errors.ts';
+import { DeequError, require } from '../errors.ts';
 import { type DataType, type Field, fieldName, sameType, sqlTypeName } from './data-type.ts';
 import { parseFields, parseType } from './parse-type.ts';
+
+/** The types of columns by their names, like `{ id: 'long', name: 'string' }`. */
+export type SchemaColumns = { readonly [column: string]: DataType | string };
 
 /**
  * Ways to describe the columns of a dataset: a list like `'id long, name string'`, an object like
@@ -9,8 +12,48 @@ import { parseFields, parseType } from './parse-type.ts';
 export type SchemaInput =
   | Schema
   | string
-  | readonly Field[]
-  | { readonly [column: string]: DataType | string };
+  | readonly (Omit<Field, 'type' | 'nullable'> & {
+      readonly type: DataType | string;
+      /** Default: true. */
+      readonly nullable?: boolean;
+    })[]
+  | SchemaColumns;
+
+/** The JavaScript types of the values of the simple SQL types. */
+interface SimpleValues {
+  bigint: number | bigint;
+  binary: Uint8Array;
+  bool: boolean;
+  boolean: boolean;
+  byte: number;
+  date: string;
+  double: number;
+  float: number;
+  int: number;
+  integer: number;
+  long: number | bigint;
+  real: number;
+  short: number;
+  smallint: number;
+  string: string;
+  timestamp: Date;
+  timestamp_ltz: Date;
+  timestamp_ntz: string;
+  tinyint: number;
+}
+
+type ValueOf<Type extends string> = Type extends keyof SimpleValues
+  ? SimpleValues[Type]
+  : Type extends `${'char' | 'dec' | 'numeric' | 'varchar'}${string}`
+    ? string
+    : any;
+
+/** The type of the rows with these columns; `{ id: 'int' }` gives `{ id: number | null }`. */
+export type RowOf<Columns extends SchemaColumns> = {
+  -readonly [Name in keyof Columns]: Columns[Name] extends string
+    ? ValueOf<Lowercase<Columns[Name]>> | null
+    : any;
+};
 
 /** The ordered columns of a dataset. Names are looked up regardless of case, as Spark does. */
 export class Schema {
@@ -38,21 +81,13 @@ export class Schema {
     if (input instanceof Schema) {
       return input;
     }
-    if (typeof input === 'string') {
-      return new Schema(parseFields(input));
+    const fields = fieldsOf(input);
+    const names = new Set<string>();
+    for (const { name } of fields) {
+      require(!names.has(name), `The schema has two columns named ${name}`);
+      names.add(name);
     }
-    if (Array.isArray(input)) {
-      return new Schema(input as readonly Field[]);
-    }
-    return new Schema(
-      Object.entries(input as { readonly [column: string]: DataType | string }).map(
-        ([name, type]) => ({
-          name,
-          type: typeof type === 'string' ? parseType(type) : type,
-          nullable: true,
-        }),
-      ),
-    );
+    return new Schema(fields);
   }
 
   get names(): string[] {
@@ -83,6 +118,11 @@ export class Schema {
     return this.#exact.get(name) ?? -1;
   }
 
+  /** Like {@link indexOf}, but a column with exactly this name goes before the others. */
+  find(name: string): number {
+    return this.#exact.get(name) ?? this.indexOf(name);
+  }
+
   has(name: string): boolean {
     return this.#folded.has(name.toLowerCase());
   }
@@ -107,4 +147,21 @@ export class Schema {
       .map((f) => `${fieldName(f.name)} ${sqlTypeName(f.type)}${f.nullable ? '' : ' NOT NULL'}`)
       .join(', ');
   }
+}
+
+function fieldsOf(input: Exclude<SchemaInput, Schema>): Field[] {
+  if (typeof input === 'string') {
+    return parseFields(input);
+  }
+  const typeOf = (type: DataType | string) => (typeof type === 'string' ? parseType(type) : type);
+  if (Array.isArray(input)) {
+    return (input as Extract<SchemaInput, readonly unknown[]>).map(
+      ({ name, type, nullable = true }) => ({ name, type: typeOf(type), nullable }),
+    );
+  }
+  return Object.entries(input as SchemaColumns).map(([name, type]) => ({
+    name,
+    type: typeOf(type),
+    nullable: true,
+  }));
 }

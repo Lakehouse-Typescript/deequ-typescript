@@ -90,20 +90,27 @@ class TypeParser {
 
   #word(): string {
     this.#skip();
-    if (this.#text[this.#at] === '`') {
-      const end = this.#text.indexOf('`', this.#at + 1);
-      if (end > 0) {
-        const word = this.#text.slice(this.#at + 1, end);
-        this.#at = end + 1;
-        return word;
-      }
+    const quoted = this.#match(/`((?:[^`]|``)+)`/y);
+    return quoted === undefined
+      ? this.#require(/[\p{L}\p{N}_$-]+/uy, 'a name')
+      : quoted.slice(1, -1).replaceAll('``', '`');
+  }
+
+  /** The text that a sticky pattern finds here. */
+  #match(pattern: RegExp): string | undefined {
+    pattern.lastIndex = this.#at;
+    const found = pattern.exec(this.#text)?.[0];
+    this.#at += found?.length ?? 0;
+    return found;
+  }
+
+  #require(pattern: RegExp, what: string): string {
+    this.#skip();
+    const found = this.#match(pattern);
+    if (found === undefined) {
+      throw new SqlError(`Expected ${what} at position ${this.#at} of type '${this.#text}'`);
     }
-    const match = /^[\p{L}\p{N}_$-]+/u.exec(this.#text.slice(this.#at));
-    if (!match) {
-      throw new SqlError(`Expected a name at position ${this.#at} of type '${this.#text}'`);
-    }
-    this.#at += match[0].length;
-    return match[0];
+    return found;
   }
 
   type(): DataType {
@@ -131,7 +138,7 @@ class TypeParser {
     const args: number[] = [];
     if (this.#take('(')) {
       do {
-        args.push(Number(this.#word()));
+        args.push(Number(this.#require(/\d+/y, 'a whole number')));
       } while (this.#take(','));
       this.#expect(')');
     }
@@ -152,13 +159,8 @@ class TypeParser {
       const name = this.#word();
       this.#take(':');
       const type = this.type();
-      let nullable = true;
       this.#skip();
-      const rest = /^not\s+null\b/i.exec(this.#text.slice(this.#at));
-      if (rest) {
-        this.#at += rest[0].length;
-        nullable = false;
-      }
+      const nullable = this.#match(/not\s+null\b/iy) === undefined;
       fields.push({ name, type, nullable });
     } while (this.#take(','));
     if (end !== '') {
