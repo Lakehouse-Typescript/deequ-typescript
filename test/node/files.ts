@@ -15,7 +15,7 @@ export function temporaryFolders(): () => Promise<string> {
   };
 }
 
-/** The path of a file that the Scala version of Deequ or Spark has written. */
+/** The path of a file that the Scala version of Deequ, Spark or pyarrow has written. */
 export function fixture(name: string): string {
   return fileURLToPath(new URL(`../fixtures/${name}`, import.meta.url));
 }

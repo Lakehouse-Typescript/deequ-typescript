@@ -94,6 +94,62 @@ describe('readCsvFile', () => {
     ]);
   });
 
+  test('puts files together by the names in their headers', async () => {
+    const folder = await newFolder();
+    await writeFile(join(folder, 'part-0.csv'), 'id,name\n1,a\n');
+    await writeFile(join(folder, 'part-1.csv'), '');
+    await writeFile(join(folder, 'part-2.csv'), 'name,more,ID\nb,x,2.5\n');
+    const data = await readCsvFile(folder);
+    assert.equal(String(data.schema), 'id DOUBLE, name STRING');
+    const rows = [
+      { id: 1, name: 'a' },
+      { id: 2.5, name: 'b' },
+    ];
+    assert.deepEqual(await data.toRows(), rows);
+    const typed = await readCsvFile(folder, { schema: { name: 'string', id: 'double' } });
+    const { id }: { id: number | null } = (await typed.toRows())[1];
+    assert.equal(id, 2.5);
+    await writeFile(join(folder, 'part-3.csv'), 'id\n3\n');
+    const path = join(folder, 'part-3.csv');
+    await assert.rejects(readCsvFile(folder), {
+      code: 'NO_SUCH_COLUMN',
+      message: `The header of ${path} has no column name, only id`,
+    });
+  });
+
+  test('names file and line of a value that does not fit', async () => {
+    const path = join(await newFolder(), 'orders.csv');
+    await writeFile(path, 'id,price\n1,2\n2,abc\n3\n');
+    const schema = { id: 'int', price: 'double' } as const;
+    const data = await readCsvFile(path, { schema });
+    await assert.rejects(data.toRows(), {
+      code: 'INVALID_DATA',
+      message: `Line 3 of ${path}, column price: 'abc' is no value of type DOUBLE`,
+    });
+    await assert.rejects(data.count(), {
+      code: 'INVALID_DATA',
+      message: `Line 4 of ${path} has 1 value instead of 2`,
+    });
+    const permissive = await readCsvFile(path, { schema, mode: 'permissive' });
+    assert.deepEqual(await permissive.toRows(), [
+      { id: 1, price: 2 },
+      { id: 2, price: null },
+      { id: 3, price: null },
+    ]);
+    await assert.rejects(readCsvFile(path, { schema: 'id int, tags array<int>' }), {
+      code: 'UNSUPPORTED',
+    });
+  });
+
+  test('names a file that cannot be unpacked', async () => {
+    const path = join(await newFolder(), 'data.csv.gz');
+    await writeFile(path, 'id\n1\n');
+    await assert.rejects(readCsvFile(path), {
+      code: 'INVALID_DATA',
+      message: `Cannot unpack ${path}: incorrect header check`,
+    });
+  });
+
   test('gives no rows for an empty file', async () => {
     const path = join(await newFolder(), 'data.csv');
     await writeFile(path, '');
@@ -171,6 +227,21 @@ describe('readParquetFile', () => {
         },
       ],
     );
+  });
+
+  test('reads a column of which pyarrow knows no type', async () => {
+    const data = await readParquetFile(fixture('null-column.parquet'));
+    assert.equal(String(data.schema), 'id BIGINT, empty INT');
+    assert.deepEqual(await data.where('empty IS NOT NULL').toRows(), []);
+  });
+
+  test('names the file in errors', async () => {
+    const path = join(await newFolder(), 'data.parquet');
+    await writeFile(path, 'id,name\n1,a\n2,b\n');
+    await assert.rejects(readParquetFile(path), {
+      code: 'INVALID_DATA',
+      message: `${path}: This is no Parquet file`,
+    });
   });
 
   test('can be used for several passes', async () => {

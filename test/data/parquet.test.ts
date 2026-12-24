@@ -57,7 +57,7 @@ describe('fromParquet', () => {
     assert.equal(await (await fromParquet(file(0, 2), { columns: [] })).count(), 2);
     await assert.rejects(fromParquet(file(0, 2), { columns: ['other'] }), {
       code: 'NO_SUCH_COLUMN',
-      message: 'The Parquet file has no column other',
+      message: 'The Parquet file has no column other, only id, with.dot',
     });
   });
 

@@ -137,6 +137,7 @@ export async function dataFiles(path: string): Promise<string[]> {
 export async function openRange(path: string): Promise<RangeSource> {
   const { size } = await stat(path);
   return {
+    name: path,
     size,
     async read(offset, length, signal) {
       signal?.throwIfAborted();

@@ -1,9 +1,10 @@
 import { DeequError, require } from '../errors.ts';
 import { type DataType, NULL, sameType, sqlTypeName } from '../types/data-type.ts';
 import { Schema } from '../types/schema.ts';
+import { withSimilarName } from '../types/similar.ts';
 import type { Needed } from '../vector/batch.ts';
 import { type Batch, constantVector, type Vector, VectorBuilder } from '../vector/vector.ts';
-import { BATCH_SIZE, Dataset } from './dataset.ts';
+import { type AnyRow, Dataset } from './dataset.ts';
 import { loadParquet } from './parquet-peer.ts';
 import {
   type ParquetColumn,
@@ -11,12 +12,14 @@ import {
   type RangeSource,
   readParquetFooter,
 } from './parquet-schema.ts';
+import { batchSizeOf } from './rows.ts';
 
 export type { RangeSource } from './parquet-schema.ts';
 
 /** The content of a Parquet file, or a file of which ranges can be read. */
 export type ParquetSource = Uint8Array | ArrayBuffer | Blob | RangeSource;
 
+/** How to read Parquet files. */
 export interface ParquetOptions {
   /** The columns to read; leaving out the ones that are not needed saves time. Default: all. */
   readonly columns?: readonly string[];
@@ -35,26 +38,50 @@ interface ParquetFile {
  * Creates a dataset from Parquet files, which are read again for every pass over the data. Several
  * files make up one table with the columns of the first. Needs the package `parquet-typescript`.
  */
-export async function fromParquet(
+export async function fromParquet<Row extends object = AnyRow>(
   source: ParquetSource | readonly ParquetSource[],
   options: ParquetOptions = {},
-): Promise<Dataset> {
+): Promise<Dataset<Row>> {
   await loadParquet();
   const sources = Array.isArray(source) ? (source as readonly ParquetSource[]) : [source];
   require(sources.length > 0, 'There is no Parquet file to read');
-  const { batchSize = BATCH_SIZE, timeZone } = options;
-  require(Number.isInteger(batchSize) && batchSize > 0, 'batchSize must be a positive integer');
+  const batchSize = batchSizeOf(options.batchSize);
   const files = (sources as readonly ParquetSource[]).map(openFile);
-  const schema = selectColumns(await files[0].footer(), options.columns);
+  const schema = await readSchema(files[0], options.columns);
   return Dataset.fromBatches(
     schema,
     async function* (needed) {
       for (const file of files) {
-        yield* readBatches(file, schema, needed, batchSize);
+        try {
+          yield* readBatches(file, schema, needed, batchSize);
+        } catch (error) {
+          throw inFile(file, error);
+        }
       }
     },
-    { timeZone },
+    { timeZone: options.timeZone },
   );
+}
+
+async function readSchema(file: ParquetFile, names?: readonly string[]): Promise<Schema> {
+  try {
+    return selectColumns(await file.footer(), names);
+  } catch (error) {
+    throw inFile(file, error);
+  }
+}
+
+/** Adds the name of the file to an error about its content. */
+function inFile({ source: { name } }: ParquetFile, error: unknown): unknown {
+  // The errors of the package have an `icebergCode`; all others come from reading the bytes.
+  const isAboutContent =
+    error instanceof DeequError || (error instanceof Error && 'icebergCode' in error);
+  if (!isAboutContent) {
+    return error;
+  }
+  const code = error instanceof DeequError ? error.code : 'INVALID_DATA';
+  const message = name === undefined ? error.message : `${name}: ${error.message}`;
+  return new DeequError(code, message, { cause: error });
 }
 
 function openFile(input: ParquetSource): ParquetFile {
@@ -75,6 +102,7 @@ function rangeSource(source: ParquetSource): RangeSource {
   }
   if (source instanceof Blob) {
     return {
+      name: source instanceof File ? source.name : undefined,
       size: source.size,
       read: async (offset, length) =>
         new Uint8Array(await source.slice(offset, offset + length).arrayBuffer()),
@@ -89,7 +117,8 @@ function selectColumns(footer: ParquetFooter, names = footer.names): Schema {
     names.map((name) => {
       const column = lookup(name);
       if (column === undefined) {
-        throw new DeequError('NO_SUCH_COLUMN', `The Parquet file has no column ${name}`);
+        const message = `The Parquet file has no column ${name}, only ${footer.names.join(', ')}`;
+        throw new DeequError('NO_SUCH_COLUMN', withSimilarName(message, name, footer.names));
       }
       return { name: column.name, type: column.type, nullable: true };
     }),
@@ -100,8 +129,7 @@ function selectColumns(footer: ParquetFooter, names = footer.names): Schema {
 function lookupOf({ names, column }: ParquetFooter): (name: string) => ParquetColumn | undefined {
   const all = new Schema(names.map((name) => ({ name, type: NULL, nullable: true })));
   return (name) => {
-    const exact = all.exactIndexOf(name);
-    const index = exact < 0 ? all.indexOf(name) : exact;
+    const index = all.find(name);
     return index < 0 ? undefined : column(index);
   };
 }

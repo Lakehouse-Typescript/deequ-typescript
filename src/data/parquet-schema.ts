@@ -23,6 +23,9 @@ import { ThriftReader, type ThriftStruct, type ThriftValue } from './thrift.ts';
 
 /** A file of which parts can be read. */
 export interface RangeSource {
+  /** What messages call the file. */
+  readonly name?: string;
+  /** The number of bytes. */
   readonly size: number;
   /** Reads exactly `length` bytes. */
   read(offset: number, length: number, signal?: AbortSignal): Promise<Uint8Array>;
@@ -160,6 +163,9 @@ function logicalType(id: number, value: ThriftValue): Annotation | undefined {
         bits: field(value, 1) as number,
         isSigned: field(value, 2) as boolean,
       };
+    case 11:
+      // The type is not known, as there are only NULLs.
+      return undefined;
     case 13:
       return { kind: 'binary' };
     case 14:
