@@ -43,22 +43,20 @@ import {
 } from './expression.ts';
 import { findFunction, functionNames } from './functions/index.ts';
 import { type FunctionContext, implicitCast, type Lambda } from './functions/library.ts';
+import { textTest } from './functions/regex.ts';
 import { dayTimeMicros, negateInterval } from './interval.ts';
+import { choice, logical } from './lazy.ts';
 import {
-  and,
-  caseWhen,
   compare,
   type ComparisonOperator,
   inConstants,
   isNull,
-  likeMatcher,
   not,
   nullSafeEqual,
-  or,
-  regexMatcher,
-  testTexts,
 } from './predicates.ts';
 import { addDayTime, addToDate, addToTimestamp, dayTime } from './temporal.ts';
+
+export { logical };
 
 const MIRROR = {
   '=': '=',
@@ -84,6 +82,10 @@ export interface Names {
   readonly width: number;
   /** Handles aggregate and window functions; undefined for any other call. */
   call?(call: CallExpr, binder: Binder): Expression | undefined;
+  /** Stands in for a column that was computed before, such as one of a GROUP BY. */
+  replace?(expression: Expression): Expression | undefined;
+  /** The same for an expression as a whole, before its parts are resolved. */
+  computed?(expr: Expr): Expression | undefined;
   /** Handles `EXISTS`, `IN (SELECT ...)` and scalar subqueries. */
   subquery?(
     expr: Extract<Expr, { kind: 'subquery' | 'exists' | 'in-query' }>,
@@ -130,7 +132,13 @@ export class Binder implements FunctionContext {
   }
 
   bind(expr: Expr): Expression {
-    return fold(this.#bind(expr));
+    // The names of lambda parameters can hide those of columns.
+    const computed = this.#parameters.size === 0 ? this.names.computed?.(expr) : undefined;
+    if (computed) {
+      return computed;
+    }
+    const expression = fold(this.#bind(expr));
+    return this.names.replace?.(expression) ?? expression;
   }
 
   bindLambda(expr: Expr, types: readonly DataType[]): Lambda {
@@ -168,8 +176,10 @@ export class Binder implements FunctionContext {
         return this.#column(expr.parts);
       case 'alias':
         return this.bind(expr.expr);
-      case 'unary':
-        return this.#unary(expr.op, this.bind(expr.operand));
+      case 'unary': {
+        const pushed = expr.op === 'not' ? negateQueries(expr.operand) : undefined;
+        return pushed ? this.bind(pushed) : this.#unary(expr.op, this.bind(expr.operand));
+      }
       case 'binary':
         return this.binary(expr.op, this.bind(expr.left), this.bind(expr.right));
       case 'between': {
@@ -246,7 +256,12 @@ export class Binder implements FunctionContext {
       const hint = names.length === 0 ? '' : `. Did you mean one of: ${names.join(', ')}?`;
       throw new SqlError(`Cannot resolve the column ${parts.map(quote).join('.')}${hint}`);
     }
-    return found.rest.reduce((base, name) => this.#field(base, name), found.column);
+    const fieldOf = (base: Expression) =>
+      found.rest.reduce((outer, name) => this.#field(outer, name), base);
+    const field = fieldOf(found.column);
+    // Either the field or the whole column can be the one that was computed before.
+    const isKnown = (this.names.replace?.(field) ?? field) !== field;
+    return isKnown ? field : fieldOf(this.names.replace?.(found.column) ?? found.column);
   }
 
   #field(base: Expression, name: string): Expression {
@@ -685,18 +700,8 @@ export class Binder implements FunctionContext {
       );
     }
     const branches = values.map((value) => castTo(value, type, this.zone));
-    return new VectorExpression(
-      conditions.length === branches.length ? 'case' : 'case-else',
-      [...conditions, ...branches],
-      type,
-      (vectors, length) =>
-        caseWhen(
-          vectors.slice(0, conditions.length),
-          vectors.slice(conditions.length),
-          length,
-          type,
-        ),
-    );
+    const hasElse = branches.length > conditions.length;
+    return choice(hasElse ? 'case-else' : 'case', conditions, branches, type);
   }
 
   #call(call: CallExpr): Expression {
@@ -746,44 +751,6 @@ function checkArity(name: string, count: number, [least, most]: readonly [number
   }
 }
 
-function textTest(
-  op: 'like' | 'ilike' | 'rlike',
-  value: Expression,
-  pattern: Expression,
-  escape: string | undefined,
-): Expression {
-  const matcher = (text: string) =>
-    op === 'rlike' ? regexMatcher(text) : likeMatcher(text, escape, op === 'ilike');
-  if (pattern instanceof Literal) {
-    if (pattern.value === null) {
-      return new Literal(BOOLEAN, null);
-    }
-    const test = matcher(pattern.value as string);
-    return new VectorExpression(`${op}[${escape ?? ''}${pattern.key}]`, [value], BOOLEAN, ([v]) =>
-      testTexts(v, test),
-    );
-  }
-  const seen = new Map<string, (text: string) => boolean>();
-  return new RowExpression(
-    `${op}${escape ?? ''}`,
-    [value, pattern],
-    BOOLEAN,
-    (text: string, source: string) => {
-      let test = seen.get(source);
-      if (!test) {
-        test = matcher(source);
-        seen.set(source, test);
-      }
-      return test(text);
-    },
-  );
-}
-
-export function logical(op: 'and' | 'or', left: Expression, right: Expression): Expression {
-  const kernel = op === 'and' ? and : or;
-  return new VectorExpression(op, [left, right], BOOLEAN, ([a, b]) => kernel(a, b));
-}
-
 export function negation(value: Expression): Expression {
   return new VectorExpression('not', [value], BOOLEAN, ([vector]) => not(vector));
 }
@@ -792,6 +759,44 @@ export function nullTest(value: Expression, negated: boolean): Expression {
   return new VectorExpression(negated ? 'isnotnull' : 'isnull', [value], BOOLEAN, ([vector]) =>
     isNull(vector, negated),
   );
+}
+
+/**
+ * Moves a NOT inwards to `IN (SELECT ...)`, which gives false instead of NULL with and without
+ * NOT; undefined when there is no such part.
+ */
+function negateQueries(expr: Expr): Expr | undefined {
+  if (expr.kind === 'in-query') {
+    return { ...expr, negated: !expr.negated };
+  }
+  if (expr.kind === 'unary' && expr.op === 'not') {
+    return negateQueries(expr.operand) && expr.operand;
+  }
+  if (expr.kind !== 'binary' || (expr.op !== 'and' && expr.op !== 'or')) {
+    return undefined;
+  }
+  const [left, right] = [negateQueries(expr.left), negateQueries(expr.right)];
+  if (!left && !right) {
+    return undefined;
+  }
+  return {
+    kind: 'binary',
+    op: expr.op === 'and' ? 'or' : 'and',
+    left: left ?? { kind: 'unary', op: 'not', operand: expr.left },
+    right: right ?? { kind: 'unary', op: 'not', operand: expr.right },
+  };
+}
+
+/** A condition for two values of the same type to be equal. */
+export function equality(sides: {
+  readonly left: Expression;
+  readonly right: Expression;
+  readonly nullSafe: boolean;
+}): Expression {
+  const { left, right } = sides;
+  return sides.nullSafe
+    ? nullSafe(left, right)
+    : new VectorExpression('=', [left, right], BOOLEAN, ([a, b]) => compare('=', a, b));
 }
 
 function nullSafe(left: Expression, right: Expression): Expression {

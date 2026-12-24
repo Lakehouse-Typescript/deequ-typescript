@@ -41,7 +41,7 @@ export interface DatasetOptions {
   readonly batchSize?: number;
 }
 
-const BATCH_SIZE = 8192;
+export const BATCH_SIZE = 8192;
 
 type Source = () => Iterable<Batch> | AsyncIterable<Batch>;
 

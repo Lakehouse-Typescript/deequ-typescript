@@ -47,6 +47,7 @@ import {
   unitInterval,
 } from './interval.ts';
 import { syntaxError, type Token, tokenize } from './lexer.ts';
+import { shapeOf } from './walk.ts';
 
 /** Words that end a list of items, so they cannot be an alias without AS. */
 const CLAUSE_WORDS = new Set([
@@ -112,6 +113,7 @@ const DATE_ARITHMETIC: Readonly<Record<string, string>> = {
 };
 
 const NO_WINDOWS: ReadonlyMap<string, WindowSpec> = new Map();
+const NO_GROUPING = { groupBy: [], groupByAll: false } as const;
 
 class Parser {
   readonly #sql: string;
@@ -650,12 +652,17 @@ class Parser {
     return this.#nameOrCall();
   }
 
-  #dateArithmetic(word: string): Expr {
+  /** `DATEADD(MONTH, 1, day)`; undefined for `dateadd(month, 1)`, where `month` is a column. */
+  #dateArithmetic(word: string): Expr | undefined {
+    const start = this.#at;
     this.#at += 2;
     const unit: Expr = { kind: 'literal', type: STRING, value: this.#name().toUpperCase() };
     this.#expectSymbol(',');
     const second = this.#binary(0);
-    this.#expectSymbol(',');
+    if (!this.#takeSymbol(',')) {
+      this.#at = start;
+      return undefined;
+    }
     const third = this.#binary(0);
     this.#expectSymbol(')');
     return call(DATE_ARITHMETIC[word], [unit, second, third]);
@@ -1085,7 +1092,7 @@ class Parser {
     const items = this.#list(() => this.item());
     const from = this.#takeWord('FROM') ? this.#from() : undefined;
     const where = this.#takeWord('WHERE') ? this.expression() : undefined;
-    const grouping = this.#takeWord('GROUP', 'BY') ? this.#grouping() : undefined;
+    const grouping = this.#takeWord('GROUP', 'BY') ? this.#grouping() : NO_GROUPING;
     const having = this.#takeWord('HAVING') ? this.expression() : undefined;
     const windows = this.#takeWord('WINDOW') ? this.#namedWindows() : NO_WINDOWS;
     return {
@@ -1094,9 +1101,7 @@ class Parser {
       items,
       from,
       where,
-      groupBy: grouping?.expressions ?? [],
-      groupByAll: grouping?.all ?? false,
-      groupingSets: grouping?.sets,
+      ...grouping,
       having,
       windows,
     };
@@ -1112,70 +1117,77 @@ class Parser {
     );
   }
 
-  #grouping(): { expressions: Expr[]; all: boolean; sets?: number[][] } {
+  #grouping(): Pick<SelectBody, 'groupBy' | 'groupByAll' | 'groupingSets'> {
     if (this.#isWord('ALL') && !this.#isSymbol(',', 1) && !this.#isSymbol('.', 1)) {
       this.#at++;
-      return { expressions: [], all: true };
+      return { groupBy: [], groupByAll: true };
     }
+    const parts = this.#list(() => this.#groupingAnalytics() ?? this.expression());
+    const exprs = parts.filter((part) => !Array.isArray(part)) as Expr[];
     for (const kind of ['ROLLUP', 'CUBE'] as const) {
-      if (this.#isWord(kind) && this.#isSymbol('(', 1)) {
-        this.#at += 2;
-        const expressions = this.#list(() => this.expression());
-        this.#expectSymbol(')');
-        return { expressions, all: false, sets: groupingSets(kind, expressions.length) };
+      if (exprs.length === parts.length && this.#takeWord('WITH', kind)) {
+        return numberSets(combinations(kind, exprs.map((expr) => [expr])));
       }
     }
     if (this.#takeWord('GROUPING', 'SETS')) {
-      return this.#groupingSets([]);
+      return numberSets(this.#groupingSets(), exprs);
     }
-    const expressions = this.#list(() => this.expression());
-    for (const kind of ['ROLLUP', 'CUBE'] as const) {
-      if (this.#takeWord('WITH', kind)) {
-        return { expressions, all: false, sets: groupingSets(kind, expressions.length) };
-      }
+    if (exprs.length === parts.length) {
+      return { groupBy: exprs, groupByAll: false };
     }
-    return this.#takeWord('GROUPING', 'SETS')
-      ? this.#groupingSets(expressions)
-      : { expressions, all: false };
+    // Every set of one part goes together with every set of the others.
+    const sets = parts.reduce<Expr[][]>(
+      (all, part) =>
+        all.flatMap((set) =>
+          (Array.isArray(part) ? part : [[part]]).map((more) => [...set, ...more]),
+        ),
+      [[]],
+    );
+    return numberSets(sets, parts.flat(2));
   }
 
-  #groupingSets(known: Expr[]): { expressions: Expr[]; all: boolean; sets: number[][] } {
-    const expressions = [...known];
-    const texts = expressions.map((expr) => JSON.stringify(expr, bigintText));
-    const positionOf = (expr: Expr): number => {
-      const text = JSON.stringify(expr, bigintText);
-      const index = texts.indexOf(text);
-      if (index >= 0) {
-        return index;
+  /** The sets of ROLLUP, CUBE or GROUPING SETS; undefined for anything else. */
+  #groupingAnalytics(): Expr[][] | undefined {
+    for (const kind of ['ROLLUP', 'CUBE'] as const) {
+      if (this.#isWord(kind) && this.#isSymbol('(', 1)) {
+        this.#at += 2;
+        const parts = this.#list(() => fieldsOf(this.expression()));
+        this.#expectSymbol(')');
+        return combinations(kind, parts);
       }
-      texts.push(text);
-      return expressions.push(expr) - 1;
-    };
+    }
+    return this.#takeWord('GROUPING', 'SETS') ? this.#groupingSets() : undefined;
+  }
+
+  #groupingSets(): Expr[][] {
     this.#expectSymbol('(');
-    const sets = this.#list(() => {
-      if (!this.#takeSymbol('(')) {
-        return [positionOf(this.expression())];
+    const sets = this.#list((): Expr[][] => {
+      const nested = this.#groupingAnalytics();
+      if (nested) {
+        return nested;
       }
-      const set = this.#isSymbol(')')
-        ? []
-        : this.#list(() => positionOf(this.expression()));
-      this.#expectSymbol(')');
-      return set;
+      if (this.#isSymbol('(') && this.#isSymbol(')', 1)) {
+        this.#at += 2;
+        return [[]];
+      }
+      return [fieldsOf(this.expression())];
     });
     this.#expectSymbol(')');
-    return { expressions, all: false, sets };
+    return sets.flat();
   }
 
   #from(): TableRef {
-    let left = this.#joined();
+    let left = this.#joined(this.#tableTerm());
     while (this.#takeSymbol(',')) {
-      left = { kind: 'join', type: 'cross', natural: false, left, right: this.#joined() };
+      // As in Spark, a JOIN after the comma takes in everything before it.
+      const right = this.#tableTerm();
+      left = this.#joined({ kind: 'join', type: 'cross', natural: false, left, right });
     }
     return left;
   }
 
-  #joined(): TableRef {
-    let left = this.#tableTerm();
+  #joined(first: TableRef): TableRef {
+    let left = first;
     for (;;) {
       const natural = this.#takeWord('NATURAL');
       const type = this.#joinType();
@@ -1234,7 +1246,10 @@ class Parser {
       }
       const inner = this.#from();
       this.#expectSymbol(')');
-      return inner;
+      const alias = this.#tableAlias();
+      return alias
+        ? { kind: 'subquery', query: { with: [], body: selectAll(inner), orderBy: [] }, alias }
+        : inner;
     }
     if (this.#isWord('VALUES') && this.#isSymbol('(', 1)) {
       this.#at++;
@@ -1294,30 +1309,52 @@ function call(name: string, args: readonly Expr[]): CallExpr {
   return { kind: 'call', name, args, distinct: false };
 }
 
-function bigintText(_: string, value: unknown): unknown {
-  return typeof value === 'bigint' ? `${value}n` : value;
-}
-
 function selectAll(from: TableRef): SelectBody {
   return {
     kind: 'select',
     distinct: false,
     items: [{ kind: 'star', qualifier: [] }],
     from,
-    groupBy: [],
-    groupByAll: false,
+    ...NO_GROUPING,
     windows: NO_WINDOWS,
   };
 }
 
-function groupingSets(kind: 'ROLLUP' | 'CUBE', length: number): number[][] {
-  const all = Array.from({ length }, (_, i) => i);
+function fieldsOf(expr: Expr): Expr[] {
+  return expr.kind === 'row' ? [...expr.fields] : [expr];
+}
+
+/** The sets that ROLLUP or CUBE stands for. */
+function combinations(kind: 'ROLLUP' | 'CUBE', parts: readonly Expr[][]): Expr[][] {
   if (kind === 'ROLLUP') {
-    return Array.from({ length: length + 1 }, (_, i) => all.slice(0, length - i));
+    return Array.from({ length: parts.length + 1 }, (_, i) =>
+      parts.slice(0, parts.length - i).flat(),
+    );
   }
-  return Array.from({ length: 2 ** length }, (_, mask) =>
-    all.filter((i) => (mask & (1 << (length - 1 - i))) === 0),
+  return parts.reduceRight<Expr[][]>(
+    (sets, part) => [...sets.map((set) => [...part, ...set]), ...sets],
+    [[]],
   );
+}
+
+/** Lists every expression once and describes the sets by positions in this list. */
+function numberSets(
+  sets: readonly (readonly Expr[])[],
+  known: readonly Expr[] = [],
+): Pick<SelectBody, 'groupBy' | 'groupByAll' | 'groupingSets'> {
+  const groupBy: Expr[] = [];
+  const shapes: string[] = [];
+  const positionOf = (expr: Expr): number => {
+    const shape = shapeOf(expr);
+    const index = shapes.indexOf(shape);
+    if (index >= 0) {
+      return index;
+    }
+    shapes.push(shape);
+    return groupBy.push(expr) - 1;
+  };
+  known.forEach(positionOf);
+  return { groupBy, groupByAll: false, groupingSets: sets.map((set) => set.map(positionOf)) };
 }
 
 function integerLiteral(digits: string): Expr {

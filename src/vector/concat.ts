@@ -46,7 +46,11 @@ export function concatVectors(type: DataType, vectors: readonly Vector[]): Vecto
       return new BooleanVector(type, values, nulls);
     }
     case 'string':
-      return new StringVector(type, concatArrays(vectors as readonly StringVector[], length), nulls);
+      return new StringVector(
+        type,
+        concatArrays(vectors as readonly StringVector[], length),
+        nulls,
+      );
     default:
       return new ObjectVector(
         type,

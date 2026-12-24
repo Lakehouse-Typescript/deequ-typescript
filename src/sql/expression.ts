@@ -6,6 +6,7 @@ import {
   cellAt,
   constantVector,
   type Nulls,
+  takeRows,
   type Vector,
   VectorBuilder,
 } from '../vector/vector.ts';
@@ -35,6 +36,12 @@ export class Scope {
       this.#results.set(expression.key, result);
     }
     return result;
+  }
+
+  /** A scope with some rows of this one. */
+  select(rows: readonly number[]): Scope {
+    const vectors = this.batch.vectors.map((vector) => vector && takeRows(vector, rows));
+    return new Scope({ length: rows.length, vectors });
   }
 
   /** Keeps anything else that several users of the batch need. */
