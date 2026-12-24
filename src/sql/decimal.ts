@@ -83,7 +83,11 @@ const NUMBER = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d{1,9}))?$/;
 /** Reads what `new BigDecimal(text)` reads, or gives undefined. */
 export function parseDecimal(text: string): ParsedDecimal | undefined {
   const match = NUMBER.exec(text);
-  if (!match || ((match[2] ?? '') === '' && (match[3] ?? '') === '')) {
+  if (!match) {
+    const ascii = asciiDigits(text);
+    return ascii === text ? undefined : parseDecimal(ascii);
+  }
+  if ((match[2] ?? '') === '' && (match[3] ?? '') === '') {
     return undefined;
   }
   const digits = match[2] + (match[3] ?? '');

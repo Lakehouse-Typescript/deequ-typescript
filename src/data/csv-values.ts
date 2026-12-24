@@ -50,7 +50,7 @@ export function csvParser({ name, type }: Field, zone: TimeZone): CsvParser {
       return parseCsvDouble;
     case 'decimal':
       return (text) => {
-        const parsed = parseDecimal(asciiDigits(text));
+        const parsed = parseDecimal(text);
         return parsed === undefined ? null : toDecimal(parsed, type);
       };
     case 'boolean':
@@ -149,7 +149,7 @@ function wholeType(text: string): DataType | undefined {
 
 /** The type of a number that may be beyond 64 bits: a decimal only without digits after a point. */
 function largeType(text: string): DataType | undefined {
-  const parsed = parseDecimal(asciiDigits(text));
+  const parsed = parseDecimal(text);
   if (parsed?.scale === 0 && digitCount(parsed.unscaled) <= MAX_PRECISION) {
     return decimal(digitCount(parsed.unscaled), 0);
   }

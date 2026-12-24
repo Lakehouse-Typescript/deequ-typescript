@@ -43,7 +43,7 @@ import {
   trimAll,
   trimJava,
 } from './datetime.ts';
-import { asciiDigits, digitCount, parseDecimal, rescale, toDecimal } from './decimal.ts';
+import { digitCount, parseDecimal, rescale, toDecimal } from './decimal.ts';
 import { formatDecimal, formatDouble, formatFloat } from './format.ts';
 import { dayTimeMicros, parseIntervalText } from './interval.ts';
 
@@ -384,7 +384,7 @@ function toDecimalCell(cell: Cell, from: DataType, to: DecimalType): number | bi
     case 'date':
       return null;
     case 'string': {
-      const parsed = parseDecimal(asciiDigits(trimJava(cell as string)));
+      const parsed = parseDecimal(trimJava(cell as string));
       return parsed ? toDecimal(parsed, to) : null;
     }
     case 'float':
