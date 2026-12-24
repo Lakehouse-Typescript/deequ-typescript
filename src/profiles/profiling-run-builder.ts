@@ -1,4 +1,4 @@
-import { type KLLParameters, KLLSketch } from '../analyzers/kll-sketch.ts';
+import type { KLLParameters } from '../analyzers/kll-sketch.ts';
 import type { ColumnName, Dataset } from '../data/dataset.ts';
 import { require } from '../errors.ts';
 import type { MetricsRepository, ResultKey } from '../repository/repository.ts';
@@ -35,20 +35,6 @@ export abstract class ProfilingRunBuilder<Row extends object = any> {
 
   /** Also sketches the distribution of numeric columns, which gives buckets and percentiles. */
   withKLLProfiling(parameters?: KLLParameters): this {
-    // The analyzer knows the defaults.
-    const { sketchSize, shrinkingFactor, numberOfBuckets } = new KLLSketch('', parameters);
-    require(
-      Number.isInteger(sketchSize) && sketchSize > 0,
-      `The sketch size has to be a positive integer, but is ${sketchSize}`,
-    );
-    require(
-      shrinkingFactor > 0 && shrinkingFactor <= 1,
-      `The shrinking factor has to be above 0 and at most 1, but is ${shrinkingFactor}`,
-    );
-    require(
-      Number.isInteger(numberOfBuckets) && numberOfBuckets >= 1 && numberOfBuckets <= 100,
-      `The number of buckets has to be an integer from 1 to 100, but is ${numberOfBuckets}`,
-    );
     return this.#set({ kllProfiling: true, kllParameters: parameters });
   }
 

@@ -3,12 +3,15 @@ import type { Anomaly, AnomalyDetectionStrategy, SearchInterval } from './strate
 
 /** A value measured at some time, usually in milliseconds; no value means it is missing. */
 export interface DataPoint {
+  /** Any number that grows with time. */
   readonly time: number;
+  /** What was measured. */
   readonly value?: number;
 }
 
 /** The anomalies of a series, each with its time. */
 export interface DetectionResult {
+  /** Pairs of a time and the anomaly at that time. */
   readonly anomalies: (readonly [number, Anomaly])[];
 }
 

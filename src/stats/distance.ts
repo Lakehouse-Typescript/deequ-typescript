@@ -22,11 +22,13 @@ export interface SampleSizeOptions {
 
 /** Compares categories by the largest difference between their shares. */
 export interface LInfinityOptions extends SampleSizeOptions {
+  /** Takes the largest difference, which is the default. */
   readonly method?: 'l-infinity';
 }
 
 /** Compares categories with Pearson's chi-square test. Small categories are joined first. */
 export interface ChiSquareOptions {
+  /** Takes the test. */
   readonly method: 'chi-square';
   /**
    * What to return: how likely such differences are if nothing has changed, or the statistic of

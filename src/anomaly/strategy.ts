@@ -1,5 +1,6 @@
 /** A data point that a strategy considers unusual. */
 export interface Anomaly {
+  /** The value that stands out. */
   readonly value?: number;
   /** How sure the strategy is, from 0 to 1. */
   readonly confidence: number;
@@ -27,6 +28,7 @@ export interface AnomalyDetectionStrategy {
 export const LOWEST = -Number.MAX_VALUE;
 export const HIGHEST = Number.MAX_VALUE;
 
+/** The interval that covers a series of any length. */
 export const WHOLE_SERIES: SearchInterval = [0, 2 ** 31 - 1];
 
 /** Collects the anomalies at the positions of the interval that exist in the series. */

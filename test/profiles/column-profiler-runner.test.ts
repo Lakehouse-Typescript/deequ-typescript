@@ -47,22 +47,16 @@ describe('ColumnProfilerRunner', () => {
     }
   });
 
-  test('checks the parameters of sketches', () => {
+  test('checks the parameters of sketches', async () => {
     const run = new ColumnProfilerRunner().onData(getDfWithNumericValues());
-    for (const [parameters, message] of [
-      [{ sketchSize: 0 }, 'The sketch size has to be a positive integer, but is 0'],
-      [{ sketchSize: 1.5 }, 'The sketch size has to be a positive integer, but is 1.5'],
-      [
-        { shrinkingFactor: 1.1 },
-        'The shrinking factor has to be above 0 and at most 1, but is 1.1',
-      ],
-      [
-        { numberOfBuckets: 101 },
-        'The number of buckets has to be an integer from 1 to 100, but is 101',
-      ],
-    ] as const) {
-      const error = { code: 'INVALID_ARGUMENT', message };
-      assert.throws(() => run.withKLLProfiling(parameters), error);
+    for (const parameters of [
+      { sketchSize: 0 },
+      { sketchSize: 1.5 },
+      { shrinkingFactor: 1.1 },
+      { numberOfBuckets: 101 },
+    ]) {
+      const code = 'ILLEGAL_ANALYZER_PARAMETER';
+      await assert.rejects(run.withKLLProfiling(parameters).run(), { code });
     }
   });
 

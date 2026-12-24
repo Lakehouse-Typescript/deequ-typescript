@@ -37,8 +37,8 @@ export interface DatasetMatchOptions<Column extends string = string> {
 }
 
 /**
- * The share of rows with an equal partner in another dataset, found by key columns. The metric
- * fails when the datasets cannot be compared, for example because keys are not unique.
+ * The share of rows with an equal partner in another dataset, found by key columns. The metric is a
+ * failure that says why when the datasets cannot be compared, for example because of repeated keys.
  */
 export class DatasetMatchAnalyzer<
   Key extends string = string,
@@ -81,11 +81,11 @@ export class DatasetMatchAnalyzer<
       this.assertion,
       { compCols: this.matchColumnMappings },
     );
-    const { passedCount = 0, totalCount = 0 } = result;
-    if (result.status === 'failed' && result.passedCount === undefined) {
+    const { passedCount = 0, totalCount } = result;
+    if (result.status === 'failed' && totalCount === undefined) {
       throw new DeequError('METRIC_CALCULATION', result.errorMessage);
     }
-    return new DatasetMatchState(passedCount, totalCount);
+    return new DatasetMatchState(passedCount, totalCount ?? 0);
   }
 
   computeMetricFrom(state: DatasetMatchState | undefined): DoubleMetric {

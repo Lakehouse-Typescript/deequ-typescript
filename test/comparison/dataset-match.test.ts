@@ -57,6 +57,8 @@ test('dataset match: datasets that cannot be compared', async () => {
     assert.equal(metric.error?.code, 'METRIC_CALCULATION');
     assert.equal(metric.error?.message, message);
   }
+  const none = new DatasetMatchAnalyzer(data.limit(0), { id: 'id' }, always);
+  assert.equal((await none.calculate(data.limit(0))).value, NaN);
 });
 
 test('dataset match: states', async () => {

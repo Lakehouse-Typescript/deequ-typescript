@@ -194,6 +194,22 @@ describe('anomaly checks', () => {
     );
   });
 
+  test('put the hint before what stands out', async () => {
+    const { failures } = await run(createRepository())
+      .addAnomalyCheck(change(2), size, { hint: 'Too many rows.' })
+      .run();
+    assert.deepEqual(
+      failures.map(({ message, check }) => [check.level, message]),
+      [
+        [
+          'warning',
+          'Value: 11.0 does not meet the constraint requirement! Too many rows. ' +
+            '[AbsoluteChangeStrategy]: Change of 7.0 is not in bounds [-2.0, 2.0]. Order=1',
+        ],
+      ],
+    );
+  });
+
   test('share the analyzer of another check', async () => {
     const repository = createRepository();
     const failing = await run(repository)

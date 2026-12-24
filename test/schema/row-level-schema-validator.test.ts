@@ -186,12 +186,13 @@ test('names of columns', async () => {
   assert.deepEqual(await (await validate<any, any>(data, upperCase)).validRows.toRows(), [
     { 'a.b': '1', 'c d': '2', s: { x: '3' }, id: 4 },
   ]);
-  const noColumn = (name: string) => ({
+  const noColumn = (name: string, advice = '') => ({
     code: 'NO_SUCH_COLUMN',
-    message: `Input data does not include column ${name}!`,
+    message: `Input data does not include column ${name}!${advice}`,
   });
+  const wrong = new RowLevelSchema().withIntColumn('ids');
   // @ts-expect-error there is no column `ids`
-  await assert.rejects(validate(data, new RowLevelSchema().withIntColumn('ids')), noColumn('ids'));
+  await assert.rejects(validate(data, wrong), noColumn('ids', ' Did you mean id?'));
   // @ts-expect-error only whole columns can be declared
   await assert.rejects(validate(data, new RowLevelSchema().withIntColumn('s.x')), noColumn('s.x'));
 });

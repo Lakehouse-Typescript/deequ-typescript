@@ -12,6 +12,8 @@ export interface ConfidenceInterval {
 /** Estimates between which bounds a share lies in all of the data, going by a sample. */
 export interface ConfidenceIntervalStrategy {
   /**
+   * Returns the bounds between which the share of all of the data lies.
+   *
    * @param ratio the share in the sample, between 0 and 1
    * @param numRecords the size of the sample, at least 1
    * @param confidence how sure to be, between 0 and 1. Default: 0.95.

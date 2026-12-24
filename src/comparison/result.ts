@@ -11,6 +11,7 @@ export interface ComparisonSucceeded {
 /** The ratio is not what the assertion wants, or the datasets cannot be compared. */
 export interface ComparisonFailed {
   readonly status: 'failed';
+  /** The ratio that was not accepted, or why the datasets cannot be compared. */
   readonly errorMessage: string;
   /** The number that was given to the assertion; 0 when the comparison was not possible. */
   readonly ratio: number;
@@ -31,6 +32,7 @@ export interface DatasetMatchSucceeded {
 /** Too few rows have a partner, or the datasets cannot be compared. */
 export interface DatasetMatchFailed {
   readonly status: 'failed';
+  /** The ratio that was not accepted, or why the datasets cannot be compared. */
   readonly errorMessage: string;
   /** Missing when the datasets could not be compared at all, like `totalCount`. */
   readonly passedCount?: number;
@@ -43,6 +45,7 @@ export type DatasetMatchResult = DatasetMatchSucceeded | DatasetMatchFailed;
 /** The compared rows with a column of booleans that says which of them have a partner. */
 export interface RowLevelSucceeded<Row extends object, Outcome extends string> {
   readonly status: 'succeeded';
+  /** The rows of the first dataset with one more column. */
   readonly data: Dataset<Omit<Row, Outcome> & Record<Outcome, boolean>>;
 }
 
@@ -52,6 +55,7 @@ export interface OutcomeOptions<Outcome extends string> {
   readonly outcomeColumnName?: Outcome;
 }
 
+/** The column that a comparison by rows adds unless it is told another name. */
 export const DEFAULT_OUTCOME_COLUMN = 'outcome';
 
 /** Turns a ratio into the result of a comparison. */

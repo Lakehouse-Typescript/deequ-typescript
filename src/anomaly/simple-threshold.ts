@@ -5,8 +5,9 @@ import { collect, LOWEST, WHOLE_SERIES } from './strategy.ts';
 
 /** The range of accepted values; both bounds belong to it. */
 export interface SimpleThresholdOptions {
-  /** Default: no limit. */
+  /** The smallest accepted value. Default: no limit. */
   readonly lowerBound?: number;
+  /** The largest accepted value. */
   readonly upperBound: number;
 }
 

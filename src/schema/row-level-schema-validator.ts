@@ -193,7 +193,7 @@ export const RowLevelSchemaValidator = {
     const columns = schema.columnDefinitions.map((column) => {
       const field = data.schema.field(unquoted(column.name));
       if (field === undefined) {
-        throw noSuchColumn(column.name);
+        throw noSuchColumn(column.name, data.schema);
       }
       return { ...column, name: field.name };
     });

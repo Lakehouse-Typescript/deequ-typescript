@@ -16,6 +16,7 @@ import { Mean, Sum, ZerosCount } from '../analyzers/sums.ts';
 import type { ColumnName, Dataset } from '../data/dataset.ts';
 import { DeequError, require } from '../errors.ts';
 import { type Distribution, histogramMetric } from '../metrics/distribution.ts';
+import type { BucketDistribution, KLLMetric } from '../metrics/kll.ts';
 import { succeeded } from '../metrics/metric.ts';
 import {
   type AnalysisRunOptions,
@@ -74,6 +75,7 @@ export interface ColumnProfilerOptions<Column extends string = string>
   readonly kllProfiling?: boolean;
   /** The size and precision of the sketches. */
   readonly kllParameters?: KLLParameters;
+  /** Types to take for granted instead of looking at the values. */
   readonly predefinedTypes?: PredefinedTypes<Column>;
 }
 
@@ -300,7 +302,7 @@ async function numericStatistics(
   );
   return new Map(
     analyzers.map(({ column, statistics, sketch }) => {
-      const kll = sketch && metrics.metric(sketch)?.value;
+      const kll = sketch && distributionIn(metrics.metric(sketch));
       const percentiles = kll && Float64Array.from(kll.computePercentiles()).sort();
       const values = Object.fromEntries(
         statistics.map(([name, analyzer]) => [name, metrics.metric(analyzer)?.value]),
@@ -311,6 +313,14 @@ async function numericStatistics(
       ];
     }),
   );
+}
+
+/** The value of a sketch, if the column has numbers; throws when the parameters are wrong. */
+function distributionIn(metric: KLLMetric | undefined): BucketDistribution | undefined {
+  if (metric?.error?.code === 'ILLEGAL_ANALYZER_PARAMETER') {
+    throw metric.error;
+  }
+  return metric?.value;
 }
 
 function isNumeric(type: ProfiledDataType): boolean {
