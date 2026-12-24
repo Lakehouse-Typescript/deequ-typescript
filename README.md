@@ -133,12 +133,12 @@ runs, without the start of Spark.
 
 | Work                                 | From memory | From Parquet | Deequ on Spark |
 | ------------------------------------ | ----------: | -----------: | -------------: |
-| 12 metrics in one pass               |         0.9 |          3.2 |            0.9 |
-| E-mail pattern                       |         0.3 |          1.7 |            1.0 |
-| Median and KLL sketch                |         0.9 |          1.6 |            4.3 |
-| Uniqueness, entropy, distinct counts |         4.5 |          6.8 |            2.9 |
-| Profile of all columns               |         3.7 |          9.0 |           83.6 |
-| 7 DQDL rules                         |         1.0 |          2.9 |            0.8 |
+| 12 metrics in one pass               |         0.9 |          3.0 |            1.1 |
+| E-mail pattern                       |         0.7 |          2.0 |            1.1 |
+| Median and KLL sketch                |         0.8 |          1.8 |            5.0 |
+| Uniqueness, entropy, distinct counts |         5.5 |          7.2 |            3.3 |
+| Profile of all columns               |         3.5 |         10.1 |           93.1 |
+| 7 DQDL rules                         |         1.0 |          3.2 |            0.8 |
 
 ## Development
 
