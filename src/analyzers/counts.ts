@@ -3,7 +3,7 @@ import type { DoubleMetric } from '../metrics/metric.ts';
 import type { RowOutcome } from '../metrics/row-level.ts';
 import { nullTest } from '../sql/bind.ts';
 import { type Expression, type Scope, VectorExpression } from '../sql/expression.ts';
-import { compileJavaRegex } from '../sql/java-regex.ts';
+import { JavaRegex } from '../sql/java-regex.ts';
 import { BOOLEAN } from '../types/data-type.ts';
 import { BooleanVector, type Vector } from '../vector/vector.ts';
 import { type Scan, StandardScanShareableAnalyzer, type WhereOptions } from './analyzer.ts';
@@ -294,10 +294,14 @@ export function flagsOf(pattern: RegExp): string {
 
 /** Whether the first match in a text exists and is not empty. */
 export function patternTest(pattern: string | RegExp): (text: string) => boolean {
-  const regex =
-    typeof pattern === 'string'
-      ? compileJavaRegex(pattern)
-      : new RegExp(pattern.source, flagsOf(pattern));
+  if (typeof pattern === 'string') {
+    const regex = new JavaRegex(pattern);
+    return (text) => {
+      const match = regex.find(text, 0, false);
+      return match !== undefined && match.end > match.start;
+    };
+  }
+  const regex = new RegExp(pattern.source, flagsOf(pattern));
   return (text) => {
     const match = regex.exec(text);
     return match !== null && match[0] !== '';

@@ -255,6 +255,11 @@ describe('PatternMatch', () => {
     assert.equal(await matching(['b', 'aab', null, 'ba'], 'a'), 0.5);
   });
 
+  test('finds matches of patterns that JavaScript does not have', async () => {
+    assert.equal(await matching(['aa', 'aba', 'b', ''], '^(?:(a)|b)+\\1$'), 0.5);
+    assert.equal(await matching(['aab', 'b', 'ab', null], '(a?)*'), 0.5);
+  });
+
   test('reads strings as Java patterns and keeps the flags of regular expressions', async () => {
     assert.equal(await matching(['x1', '1', 'Y', 'é'], '^\\p{Alpha}'), 0.5);
     assert.equal(await matching(['x1', '1', 'Y', 'é'], '(?i)^[XY]++$'), 0.25);
