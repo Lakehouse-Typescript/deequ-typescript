@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
+import { Dataset } from '../../src/data/dataset.ts';
 import type { NumericColumnProfile } from '../../src/profiles/column-profile.ts';
 import {
   type ColumnProfilerRunBuilder,
@@ -65,5 +66,13 @@ describe('ColumnProfilerRunner', () => {
       .onData(getDfWithNumericValues())
       .reuseExistingResultsForKey(KEY);
     await assert.rejects(run.run(), { code: 'INVALID_ARGUMENT' });
+  });
+});
+
+test('data without rows has no profile', async () => {
+  const none = Dataset.fromRows([], { schema: 'id int, name string' });
+  await assert.rejects(new ColumnProfilerRunner().onData(none).run(), {
+    code: 'EMPTY_STATE',
+    message: 'There are no rows to profile.',
   });
 });

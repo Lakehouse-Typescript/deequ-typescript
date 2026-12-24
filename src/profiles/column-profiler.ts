@@ -173,8 +173,12 @@ async function generalStatistics(
     ],
     runOptions(options),
   );
+  const numRecords = metrics.metric(size)!.get();
+  if (numRecords === 0) {
+    throw new DeequError('EMPTY_STATE', 'There are no rows to profile.');
+  }
   return {
-    numRecords: metrics.metric(size)!.get(),
+    numRecords,
     columns: columns.map(({ name, type, column, completeness, predefined, isInferred }) => {
       const kinds = isInferred ? metrics.metric(new DataType(column))!.get() : undefined;
       const inferred = kinds && lowerCase(DataTypeHistogram.determineType(kinds));
