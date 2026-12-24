@@ -167,6 +167,20 @@ export class CastExpression extends Expression {
 /** Computes a result from whole vectors, given in the order of the arguments. */
 export type VectorKernel = (args: readonly Vector[], length: number, type: DataType) => Vector;
 
+/** Operators that give the same result when their sides change places. */
+const COMMUTATIVE = new Set(['+', '*', '=', '!=', '<=>', 'and', 'or', '&', '|', '^']);
+const MIRRORED: Readonly<Record<string, string>> = { '>': '<', '>=': '<=' };
+
+/** The same for `a + b` and `b + a` as well as for `a < b` and `b > a`. */
+function keyOf(name: string, children: readonly Expression[]): string {
+  const keys = children.map((child) => child.key);
+  if (COMMUTATIVE.has(name)) {
+    keys.sort();
+  }
+  const mirrored = Object.hasOwn(MIRRORED, name) ? MIRRORED[name] : undefined;
+  return `${mirrored ?? name}(${(mirrored ? keys.reverse() : keys).join(',')})`;
+}
+
 /** An expression backed by a function over vectors. */
 export class VectorExpression extends Expression {
   readonly name: string;
@@ -180,7 +194,7 @@ export class VectorExpression extends Expression {
     this.name = name;
     this.type = type;
     this.children = children;
-    this.key = `${name}(${children.map((child) => child.key).join(',')})`;
+    this.key = keyOf(name, children);
     this.#kernel = kernel;
   }
 
@@ -225,7 +239,7 @@ export class RowExpression extends Expression {
     this.type = type;
     this.children = children;
     const suffix = options.volatile ? `@${++volatileCount}` : '';
-    this.key = `${name}${suffix}(${children.map((child) => child.key).join(',')})`;
+    this.key = keyOf(`${name}${suffix}`, children);
     this.#kernel = kernel;
     this.#options = options;
   }

@@ -210,3 +210,20 @@ describe('long conditions keep their order', () => {
     [[1], [2], [3], [4], [6], [7]],
   );
 });
+
+describe('GROUP BY with sides in another order', () => {
+  check(
+    `
+      SELECT amount + id AS a, id * amount AS b, count(*) FROM sales
+      GROUP BY id + amount, amount * id ORDER BY b
+    `,
+    [[null, null, 1], [3, 2, 1], [4, 3, 1], [8, 7, 1], [6, 8, 1], [9, 18, 1], [10, 25, 1]],
+  );
+  check(
+    `
+      SELECT shop = 'north' OR id > 3 AS a, count(*) FROM sales
+      GROUP BY 3 < id OR 'north' = shop ORDER BY 2
+    `,
+    [[false, 1], [true, 6]],
+  );
+});
