@@ -1,0 +1,52 @@
+/** Every code a {@link DeequError} can carry. */
+export type DeequErrorCode =
+  | 'EMPTY_STATE'
+  | 'ILLEGAL_ANALYZER_PARAMETER'
+  | 'INVALID_ARGUMENT'
+  | 'INVALID_DATA'
+  | 'INVALID_RULESET'
+  | 'INVALID_SQL'
+  | 'IO'
+  | 'METRIC_CALCULATION'
+  | 'NO_COLUMNS_SPECIFIED'
+  | 'NO_SUCH_COLUMN'
+  | 'NUMBER_OF_SPECIFIED_COLUMNS'
+  | 'REUSING_NOT_POSSIBLE_RESULTS_MISSING'
+  | 'UNSUPPORTED'
+  | 'WRONG_COLUMN_TYPE';
+
+/** Base class of every error this package throws or stores on a failed metric. */
+export class DeequError extends Error {
+  /** A stable identifier to branch on; the message is meant for people. */
+  readonly code: DeequErrorCode;
+
+  constructor(code: DeequErrorCode, message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = new.target.name;
+    this.code = code;
+  }
+}
+
+/** A SQL expression or query that cannot be parsed or resolved. */
+export class SqlError extends DeequError {
+  constructor(message: string, options?: ErrorOptions) {
+    super('INVALID_SQL', message, options);
+  }
+}
+
+/** Throws an `INVALID_ARGUMENT` error unless the condition holds. */
+export function require(condition: boolean, message: string): asserts condition {
+  if (!condition) {
+    throw new DeequError('INVALID_ARGUMENT', message);
+  }
+}
+
+/** The message of anything that was thrown. */
+export function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** Wraps anything that was thrown in an Error. */
+export function toError(error: unknown): Error {
+  return error instanceof Error ? error : new Error(String(error));
+}

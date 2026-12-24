@@ -1,0 +1,850 @@
+import { SqlError } from '../errors.ts';
+import {
+  arrayOf,
+  BOOLEAN,
+  type DataType,
+  DATE,
+  DOUBLE,
+  type IntervalType,
+  intervalOf,
+  isFloating,
+  isIntegral,
+  isNumeric,
+  LONG,
+  sameType,
+  sqlTypeName,
+  STRING,
+  type StructType,
+  TIMESTAMP,
+  decimalFor,
+} from '../types/data-type.ts';
+import type { Schema } from '../types/schema.ts';
+import { type Cell, IntervalCell, type MapCell, wideCell } from '../vector/vector.ts';
+import { type ArithmeticOperator, arithmetic, arithmeticType, negate } from './arithmetic.ts';
+import type { BinaryOperator, CallExpr, Expr } from './ast.ts';
+import { canCast } from './cast.ts';
+import {
+  comparisonType,
+  tightestCommonType,
+  widerCommonType,
+  widerTypeForTwo,
+} from './coercion.ts';
+import { compareCells } from './compare.ts';
+import { type TimeZone, toLocalMicros, UTC } from './datetime.ts';
+import { widerDecimal } from './decimal.ts';
+import {
+  castTo,
+  ColumnReference,
+  type Expression,
+  fold,
+  Literal,
+  RowExpression,
+  VectorExpression,
+} from './expression.ts';
+import { findFunction, functionNames } from './functions/index.ts';
+import { type FunctionContext, implicitCast, type Lambda } from './functions/library.ts';
+import { dayTimeMicros, negateInterval } from './interval.ts';
+import {
+  and,
+  caseWhen,
+  compare,
+  type ComparisonOperator,
+  inConstants,
+  isNull,
+  likeMatcher,
+  not,
+  nullSafeEqual,
+  or,
+  regexMatcher,
+  testTexts,
+} from './predicates.ts';
+import { addDayTime, addToDate, addToTimestamp, dayTime } from './temporal.ts';
+
+const MIRROR = {
+  '=': '=',
+  '!=': '!=',
+  '<=>': '<=>',
+  '<': '>',
+  '<=': '>=',
+  '>': '<',
+  '>=': '<=',
+} as const;
+
+/** A timestamp that is not read from a string. */
+const INSTANT = { exactly: 'any-timestamp' } as const;
+const EXACT_DATE = { exactly: DATE } as const;
+
+/** How names are looked up and how the parts of a query that need rows are resolved. */
+export interface Names {
+  /** The column with a name and the parts of the name that select a field in it. */
+  column(parts: readonly string[]): { column: Expression; rest: readonly string[] } | undefined;
+  /** The names to suggest when a column does not exist. */
+  suggestions(): readonly string[];
+  /** The number of columns, behind which lambda parameters are placed. */
+  readonly width: number;
+  /** Handles aggregate and window functions; undefined for any other call. */
+  call?(call: CallExpr, binder: Binder): Expression | undefined;
+  /** Handles `EXISTS`, `IN (SELECT ...)` and scalar subqueries. */
+  subquery?(
+    expr: Extract<Expr, { kind: 'subquery' | 'exists' | 'in-query' }>,
+    binder: Binder,
+  ): Expression;
+}
+
+/** Looks names up among the columns of one dataset. */
+export function schemaNames(schema: Schema): Names {
+  return {
+    width: schema.length,
+    column: (parts) => {
+      const index = schema.indexOf(parts[0]);
+      if (index < 0) {
+        return undefined;
+      }
+      const { name, type } = schema.fields[index];
+      return { column: new ColumnReference(index, name, type), rest: parts.slice(1) };
+    },
+    suggestions: () => schema.names,
+  };
+}
+
+/** Finds the types of an expression and prepares it to run. */
+export class Binder implements FunctionContext {
+  readonly names: Names;
+  readonly zone: TimeZone;
+  readonly now: number;
+  readonly #parameters: ReadonlyMap<string, ColumnReference>;
+  readonly #width: number;
+
+  constructor(
+    names: Names,
+    zone: TimeZone = UTC,
+    now = Date.now() * 1000,
+    parameters: ReadonlyMap<string, ColumnReference> = new Map(),
+    width = names.width,
+  ) {
+    this.names = names;
+    this.zone = zone;
+    this.now = now;
+    this.#parameters = parameters;
+    this.#width = width;
+  }
+
+  bind(expr: Expr): Expression {
+    return fold(this.#bind(expr));
+  }
+
+  bindLambda(expr: Expr, types: readonly DataType[]): Lambda {
+    if (expr.kind !== 'lambda') {
+      throw new SqlError('Expected a lambda such as x -> x + 1');
+    }
+    if (expr.params.length > types.length) {
+      throw new SqlError(
+        `The lambda has ${expr.params.length} parameters where ${types.length} are given`,
+      );
+    }
+    const parameters = new Map(this.#parameters);
+    for (const [i, name] of expr.params.entries()) {
+      parameters.set(name.toLowerCase(), new ColumnReference(this.#width + i, name, types[i]));
+    }
+    const width = this.#width + types.length;
+    const binder = new Binder(this.names, this.zone, this.now, parameters, width);
+    return { body: binder.bind(expr.body), arity: expr.params.length, offset: this.#width };
+  }
+
+  /** Resolves an expression that has to be a condition. */
+  bindCondition(expr: Expr, where: string): Expression {
+    const condition = this.bind(expr);
+    if (condition.type.name !== 'boolean') {
+      throw new SqlError(`${where} must be a condition, not ${sqlTypeName(condition.type)}`);
+    }
+    return condition;
+  }
+
+  #bind(expr: Expr): Expression {
+    switch (expr.kind) {
+      case 'literal':
+        return new Literal(expr.type, expr.value, true);
+      case 'column':
+        return this.#column(expr.parts);
+      case 'alias':
+        return this.bind(expr.expr);
+      case 'unary':
+        return this.#unary(expr.op, this.bind(expr.operand));
+      case 'binary':
+        return this.binary(expr.op, this.bind(expr.left), this.bind(expr.right));
+      case 'between': {
+        const value = this.bind(expr.value);
+        const inside = logical(
+          'and',
+          this.binary('>=', value, this.bind(expr.low)),
+          this.binary('<=', value, this.bind(expr.high)),
+        );
+        return expr.negated ? negation(inside) : inside;
+      }
+      case 'in': {
+        const found = this.in(
+          this.bind(expr.value),
+          expr.list.map((item) => this.bind(item)),
+        );
+        return expr.negated ? negation(found) : found;
+      }
+      case 'like':
+        return this.#like(expr);
+      case 'is': {
+        const value = this.bind(expr.value);
+        if (expr.test === 'null' || expr.test === 'unknown') {
+          return nullTest(value, expr.negated);
+        }
+        const same = this.compare('<=>', value, new Literal(BOOLEAN, expr.test === 'true'));
+        return expr.negated ? negation(same) : same;
+      }
+      case 'distinct-from': {
+        const same = this.binary('<=>', this.bind(expr.left), this.bind(expr.right));
+        return expr.negated ? same : negation(same);
+      }
+      case 'case':
+        return this.#case(expr);
+      case 'cast': {
+        const value = this.bind(expr.value);
+        if (!canCast(value.type, expr.type)) {
+          throw new SqlError(
+            `Cannot cast ${sqlTypeName(value.type)} to ${sqlTypeName(expr.type)}`,
+          );
+        }
+        const result = castTo(value, expr.type, this.zone);
+        return result instanceof Literal ? new Literal(result.type, result.value) : result;
+      }
+      case 'call':
+        return this.#call(expr);
+      case 'subscript':
+        return this.#subscript(this.bind(expr.base), this.bind(expr.index));
+      case 'field':
+        return this.#field(this.bind(expr.base), expr.name);
+      case 'row':
+        return this.#call({ kind: 'call', name: 'struct', args: expr.fields, distinct: false });
+      case 'subquery':
+      case 'exists':
+      case 'in-query':
+        if (!this.names.subquery) {
+          throw new SqlError('A subquery is not possible here');
+        }
+        return this.names.subquery(expr, this);
+      case 'star':
+        throw new SqlError("'*' is only possible in a SELECT list and in count(*)");
+      case 'lambda':
+        throw new SqlError('A lambda is only possible as an argument of a function that takes one');
+    }
+  }
+
+  #column(parts: readonly string[]): Expression {
+    const parameter = this.#parameters.get(parts[0].toLowerCase());
+    const found = parameter
+      ? { column: parameter as Expression, rest: parts.slice(1) }
+      : this.names.column(parts);
+    if (!found) {
+      const names = closest(parts.join('.'), this.names.suggestions());
+      const hint = names.length === 0 ? '' : `. Did you mean one of: ${names.join(', ')}?`;
+      throw new SqlError(`Cannot resolve the column ${parts.map(quote).join('.')}${hint}`);
+    }
+    return found.rest.reduce((base, name) => this.#field(base, name), found.column);
+  }
+
+  #field(base: Expression, name: string): Expression {
+    const { type } = base;
+    switch (type.name) {
+      case 'struct': {
+        const index = fieldIndex(type, name);
+        return new RowExpression(
+          `field:${index}`,
+          [base],
+          type.fields[index].type,
+          (cells: readonly Cell[]) => cells[index],
+        );
+      }
+      case 'array': {
+        if (type.element.name !== 'struct') {
+          break;
+        }
+        const index = fieldIndex(type.element, name);
+        return new RowExpression(
+          `fields:${index}`,
+          [base],
+          arrayOf(type.element.fields[index].type),
+          (items: readonly (readonly Cell[] | null)[]) =>
+            items.map((item) => (item === null ? null : item[index])),
+        );
+      }
+      case 'map':
+        return this.#subscript(base, new Literal(STRING, name));
+    }
+    throw new SqlError(`Cannot take the field '${name}' of ${sqlTypeName(type)}`);
+  }
+
+  #subscript(base: Expression, index: Expression): Expression {
+    const { type } = base;
+    switch (type.name) {
+      case 'array': {
+        if (!isIntegral(index.type) && index.type.name !== 'null') {
+          throw new SqlError(`An array index cannot be ${sqlTypeName(index.type)}`);
+        }
+        return new RowExpression(
+          'item',
+          [base, index],
+          type.element,
+          (items: readonly Cell[], at: number | bigint) => items[Number(at)] ?? null,
+        );
+      }
+      case 'map': {
+        const key = implicitCast('a map lookup', index, type.key, 0, this.zone);
+        return new RowExpression('value', [base, key], type.value, (map: MapCell, wanted: Cell) => {
+          const at = map.keys.findIndex((k) => compareCells(k, wanted, type.key) === 0);
+          return at < 0 ? null : map.values[at];
+        });
+      }
+      case 'struct':
+        if (index instanceof Literal && typeof index.value === 'string') {
+          return this.#field(base, index.value);
+        }
+    }
+    throw new SqlError(`Cannot take an item of ${sqlTypeName(type)}`);
+  }
+
+  #unary(op: '-' | '+' | '~' | 'not', operand: Expression): Expression {
+    if (op === 'not') {
+      return negation(implicitCast('NOT', operand, BOOLEAN, 0, this.zone));
+    }
+    if (op === '~') {
+      const value = implicitCast('~', operand, 'integral', 0, this.zone);
+      return new RowExpression('~', [value], value.type, (cell: number | bigint) =>
+        wideCell(~BigInt(cell)),
+      );
+    }
+    const value = operand.type.name === 'string' ? castTo(operand, DOUBLE, this.zone) : operand;
+    if (value.type.name === 'null') {
+      return new Literal(DOUBLE, null);
+    }
+    if (value.type.name === 'interval') {
+      return op === '+'
+        ? value
+        : new RowExpression('negative', [value], value.type, negateInterval);
+    }
+    if (!isNumeric(value.type)) {
+      throw new SqlError(`Cannot apply ${op} to ${sqlTypeName(value.type)}`);
+    }
+    return op === '+'
+      ? value
+      : new VectorExpression('negative', [value], value.type, ([vector]) => negate(vector));
+  }
+
+  binary(op: BinaryOperator, left: Expression, right: Expression): Expression {
+    switch (op) {
+      case 'and':
+      case 'or':
+        return logical(
+          op,
+          implicitCast(op.toUpperCase(), left, BOOLEAN, 0, this.zone),
+          implicitCast(op.toUpperCase(), right, BOOLEAN, 1, this.zone),
+        );
+      case '=':
+      case '!=':
+      case '<':
+      case '<=':
+      case '>':
+      case '>=':
+      case '<=>':
+        return this.compare(op, left, right);
+      case '||':
+        return this.call('concat', [left, right]);
+      case '&':
+      case '|':
+      case '^':
+        return this.#bitwise(op, left, right);
+      default:
+        return this.arithmetic(op, left, right);
+    }
+  }
+
+  #bitwise(op: '&' | '|' | '^', left: Expression, right: Expression): Expression {
+    const type = tightestCommonType(left.type, right.type);
+    if (!type || (!isIntegral(type) && type.name !== 'null')) {
+      throw mismatch(op, left, right);
+    }
+    const args = [castTo(left, type, this.zone), castTo(right, type, this.zone)];
+    const apply = {
+      '&': (a: bigint, b: bigint) => a & b,
+      '|': (a: bigint, b: bigint) => a | b,
+      '^': (a: bigint, b: bigint) => a ^ b,
+    }[op];
+    return new RowExpression(op, args, type, (a: number | bigint, b: number | bigint) =>
+      wideCell(apply(BigInt(a), BigInt(b))),
+    );
+  }
+
+  /** Applies `+`, `-`, `*`, `/`, `%`, `div` or `pmod` with Spark's rules for mixed types. */
+  arithmetic(op: ArithmeticOperator, a: Expression, b: Expression): Expression {
+    const temporal = this.#temporal(op, a, b);
+    if (temporal) {
+      return temporal;
+    }
+    let left = a.type.name === 'string' ? castTo(a, DOUBLE, this.zone) : a;
+    let right = b.type.name === 'string' ? castTo(b, DOUBLE, this.zone) : b;
+    if ((left.type.name === 'decimal') !== (right.type.name === 'decimal')) {
+      [left, right] = this.#mixDecimal(left, right);
+    }
+    if (op === '/' && left.type.name === 'decimal' && right.type.name === 'null') {
+      right = castTo(right, left.type, this.zone);
+    }
+    if (op === '/' && (left.type.name !== 'decimal' || right.type.name !== 'decimal')) {
+      if (!isNumberOrNull(left.type) || !isNumberOrNull(right.type)) {
+        throw mismatch(op, a, b);
+      }
+      left = castTo(left, DOUBLE, this.zone);
+      right = castTo(right, DOUBLE, this.zone);
+    }
+    if (op === 'div') {
+      left = isIntegral(left.type) ? castTo(left, LONG, this.zone) : left;
+      right = isIntegral(right.type) ? castTo(right, LONG, this.zone) : right;
+    }
+    if (left.type.name !== 'decimal' || right.type.name !== 'decimal') {
+      let type = tightestCommonType(left.type, right.type);
+      if (type?.name === 'null') {
+        type = op === 'div' ? LONG : DOUBLE;
+      }
+      if (!type || !isNumeric(type) || (op === 'div' && isFloating(type))) {
+        throw mismatch(op, a, b);
+      }
+      left = castTo(left, type, this.zone);
+      right = castTo(right, type, this.zone);
+    }
+    const type = arithmeticType(op, left.type, right.type);
+    return new VectorExpression(op, [left, right], type, ([x, y]) => arithmetic(op, x, y, type));
+  }
+
+  /** One decimal and one other operand: integers become decimals, doubles win over decimals. */
+  #mixDecimal(left: Expression, right: Expression): [Expression, Expression] {
+    const convert = (value: Expression): Expression => {
+      if (!isIntegral(value.type)) {
+        return value;
+      }
+      const type =
+        value instanceof Literal && value.isWritten && value.type.name !== 'byte'
+          ? { ...decimalFor(value.type), precision: digitsOf(value.value as number | bigint) }
+          : decimalFor(value.type);
+      return castTo(value, type, this.zone);
+    };
+    if (isFloating(left.type)) {
+      return [left, castTo(right, DOUBLE, this.zone)];
+    }
+    if (isFloating(right.type)) {
+      return [castTo(left, DOUBLE, this.zone), right];
+    }
+    return [convert(left), convert(right)];
+  }
+
+  /** Arithmetic with dates, timestamps and intervals. */
+  #temporal(op: ArithmeticOperator, a: Expression, b: Expression): Expression | undefined {
+    const [x, y] = [a.type.name, b.type.name];
+    const isTimestamp = (name: string) => name === 'timestamp' || name === 'timestamp_ntz';
+    if (op === '+' && (y === 'date' || isTimestamp(y)) && x === 'interval') {
+      return this.#temporal('+', b, a);
+    }
+    if (x !== 'interval' && y === 'interval' && (op === '+' || op === '-')) {
+      return this.#shift(op, a, b);
+    }
+    if (op === '+' && x === 'interval' && y !== 'interval') {
+      return y === 'null' ? undefined : this.#shift('+', b, a);
+    }
+    if (op === '-' && (isTimestamp(x) || isTimestamp(y))) {
+      const [end, start] = [a, b].map((side, i) =>
+        implicitCast('-', side, side.type.name === 'date' ? TIMESTAMP : INSTANT, i, this.zone),
+      );
+      return new RowExpression(
+        'timestamp-difference',
+        [end, start],
+        intervalOf('day-time'),
+        (p: number | bigint, q: number | bigint) =>
+          dayTime(BigInt(toLocalMicros(p, this.zone)) - BigInt(toLocalMicros(q, this.zone))),
+      );
+    }
+    if (op === '-' && y === 'date') {
+      const [end, start] = [a, b].map((side, i) =>
+        implicitCast('-', side, side.type.name === 'string' ? DATE : EXACT_DATE, i, this.zone),
+      );
+      return new RowExpression(
+        'date-difference',
+        [end, start],
+        intervalOf('day'),
+        (p: number, q: number) => dayTime(BigInt(p - q) * 86_400_000_000n),
+      );
+    }
+    if ((op === '+' || op === '-') && (x === 'date' || (op === '+' && y === 'date'))) {
+      const [date, days] = x === 'date' ? [a, b] : [b, a];
+      if (days.type.name === 'string') {
+        return undefined;
+      }
+      return this.call(op === '+' ? 'date_add' : 'date_sub', [date, days]);
+    }
+    return x === 'interval' ? this.#intervals(op, a, b) : undefined;
+  }
+
+  #shift(op: '+' | '-', start: Expression, interval: Expression): Expression {
+    const { unit } = interval.type as IntervalType;
+    const sign = (value: IntervalCell) => (op === '-' ? negateInterval(value) : value);
+    const { zone } = this;
+    if (start.type.name === 'date' && unit !== 'day-time') {
+      return new RowExpression(
+        `date${op}`,
+        [start, interval],
+        DATE,
+        (days: number, value: IntervalCell) =>
+          unit === 'day'
+            ? days + Number(dayTimeMicros(sign(value)) / 86_400_000_000n)
+            : addToDate(days, sign(value), zone),
+      );
+    }
+    const isNtz = start.type.name === 'timestamp_ntz';
+    const at = isNtz ? start : implicitCast(op, start, TIMESTAMP, 0, zone);
+    const shifted = new RowExpression(
+      `time${op}`,
+      [at, interval],
+      at.type,
+      (micros: number | bigint, value: IntervalCell) =>
+        unit === 'day' || unit === 'day-time'
+          ? addDayTime(micros, sign(value), isNtz ? UTC : zone)
+          : addToTimestamp(micros, sign(value), isNtz ? UTC : zone),
+    );
+    return start.type.name === 'string' ? castTo(shifted, STRING, zone) : shifted;
+  }
+
+  #intervals(op: ArithmeticOperator, a: Expression, b: Expression): Expression | undefined {
+    if (b.type.name !== 'interval' || (op !== '+' && op !== '-')) {
+      throw mismatch(op, a, b);
+    }
+    const [x, y] = [a.type as IntervalType, b.type as IntervalType];
+    const isDayTime = (type: IntervalType) => type.unit === 'day' || type.unit === 'day-time';
+    if (x.unit !== y.unit && !(isDayTime(x) && isDayTime(y))) {
+      throw mismatch(op, a, b);
+    }
+    const sign = op === '-' ? -1 : 1;
+    return new RowExpression(
+      `interval${op}`,
+      [a, b],
+      x.unit === y.unit ? x : intervalOf('day-time'),
+      (p: IntervalCell, q: IntervalCell) =>
+        new IntervalCell(
+          p.months + sign * q.months,
+          p.days + sign * q.days,
+          p.microseconds + BigInt(sign) * q.microseconds,
+        ),
+    );
+  }
+
+  /** Compares two values after bringing them to a common type. */
+  compare(op: ComparisonOperator | '<=>', a: Expression, b: Expression): Expression {
+    const constant = this.#compareBeyondLong(op, a, b) ?? this.#compareBeyondLong(MIRROR[op], b, a);
+    if (constant) {
+      return constant;
+    }
+    let type = comparisonType(a.type, b.type);
+    let [left, right] = [a, b];
+    if (!type && a.type.name === 'boolean' && isNumeric(b.type)) {
+      return this.#compareBoolean(op, a, b);
+    }
+    if (!type && b.type.name === 'boolean' && isNumeric(a.type)) {
+      return this.#compareBoolean(op, b, a);
+    }
+    if (!type && (a.type.name === 'decimal' || b.type.name === 'decimal')) {
+      [left, right] = this.#mixDecimal(a, b);
+      if (left.type.name === 'decimal' && right.type.name === 'decimal') {
+        // A constant may have more digits than any decimal both sides share.
+        type = widerDecimal(left.type, right.type);
+      } else {
+        type = tightestCommonType(left.type, right.type);
+      }
+    }
+    type ??= sameType(a.type, b.type) ? a.type : tightestCommonType(a.type, b.type);
+    if (!type || type.name === 'map') {
+      throw mismatch(op, a, b);
+    }
+    left = castTo(left, type, this.zone);
+    right = castTo(right, type, this.zone);
+    if (type.name === 'null') {
+      return new Literal(BOOLEAN, op === '<=>' ? true : null);
+    }
+    return op === '<=>'
+      ? nullSafe(left, right)
+      : new VectorExpression(op, [left, right], BOOLEAN, ([x, y]) => compare(op, x, y));
+  }
+
+  /** An integer against a decimal constant no long can hold; true or false even for NULL. */
+  #compareBeyondLong(op: string, value: Expression, limit: Expression): Expression | undefined {
+    if (
+      !isIntegral(value.type) ||
+      !(limit instanceof Literal && limit.isWritten) ||
+      limit.type.name !== 'decimal' ||
+      limit.value === null ||
+      !['<', '<=', '>', '>='].includes(op)
+    ) {
+      return undefined;
+    }
+    const whole = BigInt(limit.value as bigint) / 10n ** BigInt(limit.type.scale);
+    if (BigInt.asIntN(64, whole) === whole) {
+      return undefined;
+    }
+    return new Literal(BOOLEAN, whole > 0n === op.startsWith('<'));
+  }
+
+  /** `flag = 1` means `flag` and `flag = 0` means `NOT flag`; other numbers equal neither. */
+  #compareBoolean(
+    op: ComparisonOperator | '<=>',
+    flag: Expression,
+    number: Expression,
+  ): Expression {
+    if (op !== '=' && op !== '<=>') {
+      if (op === '!=') {
+        return negation(this.#compareBoolean('=', flag, number));
+      }
+      throw mismatch(op, flag, number);
+    }
+    const asNumber = castTo(flag, number.type, this.zone);
+    return this.compare(op, asNumber, number);
+  }
+
+  /** `value IN (options)`. */
+  in(value: Expression, options: readonly Expression[]): Expression {
+    const types = [value, ...options].map((option) => option.type);
+    const type = types.every((t) => sameType(t, types[0])) ? types[0] : widerCommonType(types);
+    if (!type) {
+      throw new SqlError(
+        `The values of IN have different types: ${[...new Set(types.map(sqlTypeName))].join(', ')}`,
+      );
+    }
+    const subject = castTo(value, type, this.zone);
+    const items = options.map((option) => castTo(option, type, this.zone));
+    if (type.name === 'null') {
+      return new Literal(BOOLEAN, null);
+    }
+    if (items.every((item) => item instanceof Literal)) {
+      const cells = items.map((item) => (item as Literal).value);
+      return new VectorExpression(
+        `in[${items.map((item) => item.key).join(',')}]`,
+        [subject],
+        BOOLEAN,
+        ([vector]) => inConstants(vector, cells),
+      );
+    }
+    return items
+      .map(
+        (item): Expression =>
+          new VectorExpression('=', [subject, item], BOOLEAN, ([x, y]) => compare('=', x, y)),
+      )
+      .reduce((a, b) => logical('or', a, b));
+  }
+
+  #like(expr: Extract<Expr, { kind: 'like' }>): Expression {
+    const value = implicitCast(expr.op.toUpperCase(), this.bind(expr.value), STRING, 0, this.zone);
+    const tests = expr.patterns.map((given) => {
+      const name = expr.op.toUpperCase();
+      const pattern = implicitCast(name, this.bind(given), STRING, 1, this.zone);
+      return textTest(expr.op, value, pattern, expr.escape);
+    });
+    const each = expr.negated && expr.quantifier ? tests.map(negation) : tests;
+    const result = each.reduce((a, b) => logical(expr.quantifier === 'all' ? 'and' : 'or', a, b));
+    return expr.negated && !expr.quantifier ? negation(result) : result;
+  }
+
+  #case(expr: Extract<Expr, { kind: 'case' }>): Expression {
+    const operand = expr.operand && this.bind(expr.operand);
+    const conditions = expr.branches.map(({ when }) =>
+      operand
+        ? this.binary('=', operand, this.bind(when))
+        : this.bindCondition(when, 'The WHEN of a CASE'),
+    );
+    const values = expr.branches.map(({ then }) => this.bind(then));
+    if (expr.otherwise) {
+      values.push(this.bind(expr.otherwise));
+    }
+    return this.conditional('CASE', conditions, values);
+  }
+
+  /** The value that belongs to the first true condition; one more value stands for ELSE. */
+  conditional(
+    name: string,
+    conditions: readonly Expression[],
+    values: readonly Expression[],
+  ): Expression {
+    const types = values.map((value) => value.type);
+    const type = types.every((t) => sameType(t, types[0]))
+      ? types[0]
+      : types.length === 2 && name === 'IF'
+        ? widerTypeForTwo(types[0], types[1])
+        : widerCommonType(types);
+    if (!type) {
+      throw new SqlError(
+        `The values of ${name} have different types: ${types.map(sqlTypeName).join(', ')}`,
+      );
+    }
+    const branches = values.map((value) => castTo(value, type, this.zone));
+    return new VectorExpression(
+      conditions.length === branches.length ? 'case' : 'case-else',
+      [...conditions, ...branches],
+      type,
+      (vectors, length) =>
+        caseWhen(
+          vectors.slice(0, conditions.length),
+          vectors.slice(conditions.length),
+          length,
+          type,
+        ),
+    );
+  }
+
+  #call(call: CallExpr): Expression {
+    const special = this.names.call?.(call, this);
+    if (special) {
+      return special;
+    }
+    const definition = findFunction(call.name);
+    if (!definition) {
+      const names = closest(call.name, [...functionNames()]).slice(0, 3);
+      const hint = names.length === 0 ? '' : `. Did you mean one of: ${names.join(', ')}?`;
+      throw new SqlError(`Cannot resolve the function ${quote(call.name)}${hint}`);
+    }
+    if (call.distinct || call.filter || call.over || call.withinGroup) {
+      throw new SqlError(`${call.name} is not an aggregate or window function`);
+    }
+    checkArity(call.name, call.args.length, definition.arity);
+    if (definition.special) {
+      return definition.special(call, this);
+    }
+    return this.call(
+      call.name,
+      call.args.map((arg) => this.bind(arg)),
+    );
+  }
+
+  /** Calls a function with resolved arguments. */
+  call(name: string, args: readonly Expression[]): Expression {
+    const definition = findFunction(name);
+    if (!definition?.build) {
+      throw new SqlError(`Cannot resolve the function ${quote(name)}`);
+    }
+    checkArity(name, args.length, definition.arity);
+    return fold(definition.build(args, this));
+  }
+}
+
+function checkArity(name: string, count: number, [least, most]: readonly [number, number]): void {
+  if (count < least || count > most) {
+    const expected =
+      least === most
+        ? String(least)
+        : most === Number.POSITIVE_INFINITY
+          ? `at least ${least}`
+          : `${least} to ${most}`;
+    throw new SqlError(`${name} takes ${expected} arguments, not ${count}`);
+  }
+}
+
+function textTest(
+  op: 'like' | 'ilike' | 'rlike',
+  value: Expression,
+  pattern: Expression,
+  escape: string | undefined,
+): Expression {
+  const matcher = (text: string) =>
+    op === 'rlike' ? regexMatcher(text) : likeMatcher(text, escape, op === 'ilike');
+  if (pattern instanceof Literal) {
+    if (pattern.value === null) {
+      return new Literal(BOOLEAN, null);
+    }
+    const test = matcher(pattern.value as string);
+    return new VectorExpression(`${op}[${escape ?? ''}${pattern.key}]`, [value], BOOLEAN, ([v]) =>
+      testTexts(v, test),
+    );
+  }
+  const seen = new Map<string, (text: string) => boolean>();
+  return new RowExpression(
+    `${op}${escape ?? ''}`,
+    [value, pattern],
+    BOOLEAN,
+    (text: string, source: string) => {
+      let test = seen.get(source);
+      if (!test) {
+        test = matcher(source);
+        seen.set(source, test);
+      }
+      return test(text);
+    },
+  );
+}
+
+export function logical(op: 'and' | 'or', left: Expression, right: Expression): Expression {
+  const kernel = op === 'and' ? and : or;
+  return new VectorExpression(op, [left, right], BOOLEAN, ([a, b]) => kernel(a, b));
+}
+
+export function negation(value: Expression): Expression {
+  return new VectorExpression('not', [value], BOOLEAN, ([vector]) => not(vector));
+}
+
+export function nullTest(value: Expression, negated: boolean): Expression {
+  return new VectorExpression(negated ? 'isnotnull' : 'isnull', [value], BOOLEAN, ([vector]) =>
+    isNull(vector, negated),
+  );
+}
+
+function nullSafe(left: Expression, right: Expression): Expression {
+  return new VectorExpression('<=>', [left, right], BOOLEAN, ([a, b]) => nullSafeEqual(a, b));
+}
+
+function mismatch(op: string, left: Expression, right: Expression): SqlError {
+  return new SqlError(
+    `Cannot apply ${op} to ${sqlTypeName(left.type)} and ${sqlTypeName(right.type)}`,
+  );
+}
+
+function isNumberOrNull(type: DataType): boolean {
+  return isNumeric(type) || type.name === 'null';
+}
+
+function digitsOf(value: number | bigint): number {
+  return String(value).replace('-', '').length;
+}
+
+function fieldIndex(type: StructType, name: string): number {
+  const wanted = name.toLowerCase();
+  const index = type.fields.findIndex((field) => field.name.toLowerCase() === wanted);
+  if (index < 0) {
+    const names = type.fields.map((field) => field.name).join(', ');
+    throw new SqlError(`There is no field '${name}' among ${names}`);
+  }
+  return index;
+}
+
+function quote(name: string): string {
+  return `\`${name}\``;
+}
+
+/** Up to five names, those most like the wanted one first. */
+export function closest(wanted: string, names: readonly string[]): string[] {
+  const target = wanted.toLowerCase();
+  return names
+    .map((name) => ({ name, distance: editDistance(target, name.toLowerCase()) }))
+    .sort((a, b) => a.distance - b.distance)
+    .slice(0, 5)
+    .map(({ name }) => name);
+}
+
+export function editDistance(a: string, b: string): number {
+  let previous = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const current = [i];
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      current.push(Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost));
+    }
+    previous = current;
+  }
+  return previous[b.length];
+}

@@ -1,0 +1,282 @@
+import { SqlError } from '../errors.ts';
+
+/** The name of a type without parameters. */
+export type SimpleTypeName =
+  | 'null'
+  | 'boolean'
+  | 'byte'
+  | 'short'
+  | 'integer'
+  | 'long'
+  | 'float'
+  | 'double'
+  | 'string'
+  | 'binary'
+  | 'date'
+  | 'timestamp'
+  | 'timestamp_ntz';
+
+export interface SimpleType<N extends SimpleTypeName = SimpleTypeName> {
+  readonly name: N;
+}
+
+/** A fixed-point number with `precision` digits, `scale` of them after the point. */
+export interface DecimalType {
+  readonly name: 'decimal';
+  readonly precision: number;
+  readonly scale: number;
+}
+
+export interface ArrayType {
+  readonly name: 'array';
+  readonly element: DataType;
+}
+
+export interface MapType {
+  readonly name: 'map';
+  readonly key: DataType;
+  readonly value: DataType;
+}
+
+/** One column of a schema, or one field of a struct. */
+export interface Field {
+  readonly name: string;
+  readonly type: DataType;
+  readonly nullable: boolean;
+}
+
+export interface StructType {
+  readonly name: 'struct';
+  readonly fields: readonly Field[];
+}
+
+/** An SQL interval: `unit` tells whether `value` counts months or microseconds. */
+export interface IntervalType {
+  readonly name: 'interval';
+  readonly unit: 'year-month' | 'day' | 'day-time' | 'calendar';
+}
+
+/** The type of a column. The names follow Spark SQL. */
+export type DataType =
+  | SimpleType
+  | DecimalType
+  | ArrayType
+  | MapType
+  | StructType
+  | IntervalType;
+
+function simple<N extends SimpleTypeName>(name: N): SimpleType<N> {
+  return Object.freeze({ name });
+}
+
+export const NULL = simple('null');
+export const BOOLEAN = simple('boolean');
+export const BYTE = simple('byte');
+export const SHORT = simple('short');
+export const INTEGER = simple('integer');
+export const LONG = simple('long');
+export const FLOAT = simple('float');
+export const DOUBLE = simple('double');
+export const STRING = simple('string');
+export const BINARY = simple('binary');
+export const DATE = simple('date');
+export const TIMESTAMP = simple('timestamp');
+export const TIMESTAMP_NTZ = simple('timestamp_ntz');
+
+export const MAX_PRECISION = 38;
+
+export function decimal(precision = 10, scale = 0): DecimalType {
+  if (
+    !Number.isInteger(precision) ||
+    !Number.isInteger(scale) ||
+    precision < 1 ||
+    precision > MAX_PRECISION ||
+    scale < 0 ||
+    scale > precision
+  ) {
+    throw new SqlError(
+      `decimal(${precision},${scale}) needs a precision from 1 to 38 and a scale from 0 to it`,
+    );
+  }
+  return Object.freeze({ name: 'decimal', precision, scale });
+}
+
+export function arrayOf(element: DataType): ArrayType {
+  return Object.freeze({ name: 'array', element });
+}
+
+export function mapOf(key: DataType, value: DataType): MapType {
+  return Object.freeze({ name: 'map', key, value });
+}
+
+export function structOf(fields: readonly Field[]): StructType {
+  return Object.freeze({ name: 'struct', fields: Object.freeze([...fields]) });
+}
+
+export function intervalOf(unit: IntervalType['unit']): IntervalType {
+  return Object.freeze({ name: 'interval', unit });
+}
+
+export type IntegralTypeName = 'byte' | 'short' | 'integer' | 'long';
+
+export function isIntegral(type: DataType): type is SimpleType<IntegralTypeName> {
+  switch (type.name) {
+    case 'byte':
+    case 'short':
+    case 'integer':
+    case 'long':
+      return true;
+    default:
+      return false;
+  }
+}
+
+export function isFloating(type: DataType): type is SimpleType<'float' | 'double'> {
+  return type.name === 'float' || type.name === 'double';
+}
+
+export function isNumeric(
+  type: DataType,
+): type is SimpleType<IntegralTypeName | 'float' | 'double'> | DecimalType {
+  return isIntegral(type) || isFloating(type) || type.name === 'decimal';
+}
+
+export function isDatetime(
+  type: DataType,
+): type is SimpleType<'date' | 'timestamp' | 'timestamp_ntz'> {
+  return type.name === 'date' || type.name === 'timestamp' || type.name === 'timestamp_ntz';
+}
+
+/** Whether the type holds a single value, as opposed to arrays, maps and structs. */
+export function isAtomic(type: DataType): boolean {
+  switch (type.name) {
+    case 'null':
+    case 'array':
+    case 'map':
+    case 'struct':
+      return false;
+    default:
+      return true;
+  }
+}
+
+/** Whether two types are equal, field names included, nullability aside. */
+export function sameType(a: DataType, b: DataType): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (a.name !== b.name) {
+    return false;
+  }
+  switch (a.name) {
+    case 'decimal':
+      return (
+        a.precision === (b as DecimalType).precision && a.scale === (b as DecimalType).scale
+      );
+    case 'array':
+      return sameType(a.element, (b as ArrayType).element);
+    case 'map':
+      return sameType(a.key, (b as MapType).key) && sameType(a.value, (b as MapType).value);
+    case 'struct': {
+      const other = (b as StructType).fields;
+      return (
+        a.fields.length === other.length &&
+        a.fields.every((f, i) => f.name === other[i].name && sameType(f.type, other[i].type))
+      );
+    }
+    case 'interval':
+      return a.unit === (b as IntervalType).unit;
+    default:
+      return true;
+  }
+}
+
+/** The SQL name of a type: `BIGINT`, `DECIMAL(10,2)`, `ARRAY<STRING>`. */
+export function sqlTypeName(type: DataType): string {
+  switch (type.name) {
+    case 'null':
+      return 'VOID';
+    case 'byte':
+      return 'TINYINT';
+    case 'short':
+      return 'SMALLINT';
+    case 'integer':
+      return 'INT';
+    case 'long':
+      return 'BIGINT';
+    case 'decimal':
+      return `DECIMAL(${type.precision},${type.scale})`;
+    case 'array':
+      return `ARRAY<${sqlTypeName(type.element)}>`;
+    case 'map':
+      return `MAP<${sqlTypeName(type.key)}, ${sqlTypeName(type.value)}>`;
+    case 'struct':
+      return `STRUCT<${type.fields.map((f) => `${f.name}: ${sqlTypeName(f.type)}`).join(', ')}>`;
+    case 'interval':
+      return type.unit === 'year-month'
+        ? 'INTERVAL YEAR TO MONTH'
+        : type.unit === 'day'
+          ? 'INTERVAL DAY'
+          : type.unit === 'day-time'
+          ? 'INTERVAL DAY TO SECOND'
+          : 'INTERVAL';
+    default:
+      return type.name.toUpperCase();
+  }
+}
+
+/** The name Spark reports as `typeName`: `long`, `decimal(10,2)`, `timestamp`. */
+export function typeName(type: DataType): string {
+  switch (type.name) {
+    case 'null':
+      return 'void';
+    case 'decimal':
+      return `decimal(${type.precision},${type.scale})`;
+    default:
+      return type.name;
+  }
+}
+
+/** The name of Spark's Scala class for the type, which Deequ prints in its messages. */
+export function sparkClassName(type: DataType): string {
+  switch (type.name) {
+    case 'decimal':
+      return `DecimalType(${type.precision},${type.scale})`;
+    case 'array':
+      return `ArrayType(${sparkClassName(type.element)},true)`;
+    case 'map':
+      return `MapType(${sparkClassName(type.key)},${sparkClassName(type.value)},true)`;
+    case 'struct':
+      return `StructType(${type.fields
+        .map((f) => `StructField(${f.name},${sparkClassName(f.type)},${f.nullable})`)
+        .join(',')})`;
+    case 'timestamp_ntz':
+      return 'TimestampNTZType';
+    case 'interval':
+      return 'CalendarIntervalType';
+    default:
+      return `${type.name[0].toUpperCase()}${type.name.slice(1)}Type`;
+  }
+}
+
+/** The decimal that holds every value of a numeric type. */
+export function decimalFor(type: DataType): DecimalType {
+  switch (type.name) {
+    case 'byte':
+      return decimal(3, 0);
+    case 'short':
+      return decimal(5, 0);
+    case 'integer':
+      return decimal(10, 0);
+    case 'long':
+      return decimal(20, 0);
+    case 'float':
+      return decimal(14, 7);
+    case 'double':
+      return decimal(30, 15);
+    case 'decimal':
+      return type;
+    default:
+      throw new SqlError(`${sqlTypeName(type)} has no decimal form`);
+  }
+}
