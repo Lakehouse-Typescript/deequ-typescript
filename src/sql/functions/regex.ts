@@ -4,6 +4,7 @@ import { type Expression, Literal, RowExpression, VectorExpression } from '../ex
 import { type JavaMatch, JavaRegex, JavaReplacement } from '../java-regex.ts';
 import { likeMatcher, regexMatcher, testTexts } from '../predicates.ts';
 import { FunctionLibrary, implicitCasts } from './library.ts';
+import { remember } from './remember.ts';
 import { mapTexts } from './text.ts';
 
 /** Functions with regular expressions and LIKE patterns. */
@@ -49,24 +50,6 @@ for (const [op, names] of [
       return textTest(op, value, pattern);
     },
   });
-}
-
-const MOST_REMEMBERED = 1000;
-
-/** Keeps the results for the texts seen before. */
-export function remember<T>(compute: (text: string) => T): (text: string) => T {
-  const seen = new Map<string, T>();
-  return (text) => {
-    let result = seen.get(text);
-    if (result === undefined) {
-      result = compute(text);
-      if (seen.size >= MOST_REMEMBERED) {
-        seen.clear();
-      }
-      seen.set(text, result);
-    }
-    return result;
-  };
 }
 
 function groupOf(match: JavaMatch, regex: JavaRegex, index: number): string {

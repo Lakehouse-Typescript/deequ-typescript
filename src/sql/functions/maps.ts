@@ -20,7 +20,8 @@ import { nameOf } from './collection.ts';
 import { unify } from './conditional.ts';
 import { checkOrderable, equality, mapMaker } from './elements.ts';
 import { FunctionLibrary, implicitCasts } from './library.ts';
-import { remember, splitText } from './regex.ts';
+import { splitText } from './regex.ts';
+import { remember } from './remember.ts';
 
 /** Functions for maps and structs. */
 const library = new FunctionLibrary();

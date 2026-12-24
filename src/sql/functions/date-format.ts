@@ -12,6 +12,7 @@ import {
   toLocalMicros,
   UTC,
 } from '../datetime.ts';
+import { remember } from './remember.ts';
 import { readZone, zoneName } from './zone-names.ts';
 
 type FieldName =
@@ -909,39 +910,12 @@ function resolveTime(fields: Fields): number | undefined {
   return seconds * 1_000_000 + Math.floor(nano / 1000);
 }
 
-const patterns = new Map<string, DateTimePattern>();
+const PATTERNS = {
+  reading: remember((pattern) => new DateTimePattern(pattern, 'reading')),
+  writing: remember((pattern) => new DateTimePattern(pattern, 'writing')),
+};
 
-/** The compiled form of a pattern; the last ones are kept. */
+/** The compiled form of a pattern. */
 export function dateTimePattern(pattern: string, use: 'reading' | 'writing'): DateTimePattern {
-  const key = `${use} ${pattern}`;
-  let compiled = patterns.get(key);
-  if (!compiled) {
-    compiled = new DateTimePattern(pattern, use);
-    if (patterns.size >= 1000) {
-      patterns.clear();
-    }
-    patterns.set(key, compiled);
-  }
-  return compiled;
-}
-
-/**
- * Reads a text as an instant in microseconds since the epoch, as `to_timestamp(text, pattern)`
- * does. Gives undefined if the text does not fit the pattern.
- */
-export function parseWithPattern(
-  text: string,
-  pattern: string,
-  zone: TimeZone = UTC,
-): number | bigint | undefined {
-  return dateTimePattern(pattern, 'reading').parse(text, zone);
-}
-
-/** Writes an instant in microseconds since the epoch, as `date_format` does. */
-export function formatWithPattern(
-  micros: number | bigint,
-  pattern: string,
-  zone: TimeZone = UTC,
-): string {
-  return dateTimePattern(pattern, 'writing').format(micros, zone);
+  return PATTERNS[use](pattern);
 }

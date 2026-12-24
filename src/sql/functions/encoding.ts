@@ -16,6 +16,7 @@ import { JavaFormat } from './java-format.ts';
 import { type FunctionContext, FunctionLibrary, implicitCast, implicitCasts } from './library.ts';
 import { unhex } from './math.ts';
 import { NumberPattern } from './number-pattern.ts';
+import { remember } from './remember.ts';
 
 /** Functions that write values as texts or bytes in some format and read them back. */
 const library = new FunctionLibrary();
@@ -260,21 +261,13 @@ library.define('parse_url', {
   build: (given, { zone }) => {
     const exactly = { exactly: STRING };
     const args = implicitCasts('parse_url', given, [exactly, exactly, exactly], zone);
-    const patterns = new Map<string, JavaRegex>();
+    const patternFor = remember((key) => new JavaRegex(`(&|^)${key}=([^&]*)`));
     const compute = (url: string, part: string, key?: string) => {
       const found = urlPart(url, part);
       if (key === undefined || found === null) {
         return found;
       }
-      if (part !== 'QUERY') {
-        return null;
-      }
-      let pattern = patterns.get(key);
-      if (!pattern) {
-        pattern = new JavaRegex(`(&|^)${key}=([^&]*)`);
-        patterns.set(key, pattern);
-      }
-      return pattern.find(found)?.group(2) ?? null;
+      return part === 'QUERY' ? (patternFor(key).find(found)?.group(2) ?? null) : null;
     };
     return new RowExpression('parse_url', args, STRING, compute);
   },
@@ -312,7 +305,7 @@ library.define(['format_string', 'printf'], {
   build: ([format, ...values], { zone }) => {
     const pattern = implicitCast('format_string', format, STRING, 0, zone);
     const types = values.map((value) => value.type);
-    const compile = lastOnly((text: string) => new JavaFormat(text, types));
+    const compile = remember((text: string) => new JavaFormat(text, types));
     if (pattern instanceof Literal && String(pattern.value).includes('%0$')) {
       throw new SqlError('The arguments of a format are counted from 1');
     }
@@ -326,19 +319,6 @@ library.define(['format_string', 'printf'], {
   },
 });
 
-/** Keeps the last result, for formats that are the same in every row. */
-function lastOnly<T>(compute: (key: string) => T): (key: string) => T {
-  let lastKey: string | undefined;
-  let last: T | undefined;
-  return (key) => {
-    if (key !== lastKey) {
-      last = compute(key);
-      lastKey = key;
-    }
-    return last as T;
-  };
-}
-
 library.define('format_number', {
   arity: [2, 2],
   build: (given, { zone }) => {
@@ -349,7 +329,7 @@ library.define('format_number', {
       zone,
     );
     const { type } = args[0];
-    const compile = lastOnly((pattern: string) => new DecimalFormat(pattern));
+    const compile = remember((pattern: string) => new DecimalFormat(pattern));
     return new RowExpression('format_number', args, STRING, (value, digits: number | string) => {
       if (typeof digits === 'number') {
         return digits < 0

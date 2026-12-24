@@ -18,7 +18,7 @@ import { isBlankJson, JsonObject, type JsonRules, readJson } from './json-reader
 import { inferJsonType, schemaArgument, schemaText } from './json-schema.ts';
 import { escapeUnit, floatingJson, quoteJson, writePrettyJson } from './json-writer.ts';
 import { FunctionLibrary, implicitCasts } from './library.ts';
-import { remember } from './regex.ts';
+import { remember } from './remember.ts';
 import { datetimeWriter, TextOptions } from './text-options.ts';
 
 /** Functions that read and write JSON texts. */
