@@ -51,9 +51,9 @@ export interface FunctionDefinition {
   readonly special?: (call: CallExpr, context: FunctionContext) => Expression;
 }
 
-export type ResultType = DataType | ((types: readonly DataType[]) => DataType);
+type ResultType = DataType | ((types: readonly DataType[]) => DataType);
 
-export interface ScalarOptions extends RowOptions {
+interface ScalarOptions extends RowOptions {
   /** How many of the parameters may be left out, counted from the end. */
   readonly optional?: number;
 }

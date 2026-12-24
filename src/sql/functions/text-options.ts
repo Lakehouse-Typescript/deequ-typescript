@@ -69,7 +69,7 @@ export class TextOptions {
 }
 
 /** Reads a text as a date, a timestamp or a wall clock; NULL or undefined if it is none. */
-export type DatetimeReader = (text: string) => number | bigint | null | undefined;
+type DatetimeReader = (text: string) => number | bigint | null | undefined;
 
 /** The reader for the type `date`, `timestamp` or `timestamp_ntz` that the options ask for. */
 export function datetimeReader(type: DataType, options: TextOptions): DatetimeReader {

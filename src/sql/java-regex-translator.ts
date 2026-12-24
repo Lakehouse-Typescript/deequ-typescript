@@ -3,7 +3,7 @@ import { type CharSet, setSource } from './java-regex-set.ts';
 import { extentOf, isGroup, partsOf } from './java-regex-study.ts';
 
 /** How much of what a RegExp finds is the same as in Java. */
-export type Fidelity =
+type Fidelity =
   /** Matches and groups. */
   | 'groups'
   /** Where matches start and end. */

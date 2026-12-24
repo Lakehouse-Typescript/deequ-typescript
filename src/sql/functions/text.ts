@@ -6,7 +6,7 @@ import { NumberVector, StringVector, type Vector } from '../../vector/vector.ts'
 const SURROGATE = /[\ud800-\udfff]/;
 
 /** Whether some characters of a text take two UTF-16 units. */
-export function hasPairs(text: string): boolean {
+function hasPairs(text: string): boolean {
   return SURROGATE.test(text);
 }
 

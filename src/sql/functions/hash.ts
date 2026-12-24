@@ -501,7 +501,7 @@ function hashNumbers(hasher: Hasher, vector: NumberVector): void {
 }
 
 /** The 64-bit hashes of a run of rows, split into halves. */
-export interface Hashes64 {
+interface Hashes64 {
   readonly highs: Int32Array;
   readonly lows: Int32Array;
 }
@@ -520,7 +520,7 @@ export function xxHash64Vector(
 }
 
 /** Spark's `hash` (Murmur3) of the rows formed by some columns. NULLs do not change the hash. */
-export function murmur3Vector(
+function murmur3Vector(
   vectors: readonly Vector[],
   seed = 42,
   length = vectors[0]?.length ?? 0,

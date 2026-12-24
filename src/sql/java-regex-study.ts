@@ -1,7 +1,7 @@
 import { NO_LIMIT, type RegexNode } from './java-regex-nodes.ts';
 
 /** How long the text is that a part of a pattern matches, counted the way Java counts it. */
-export interface Extent {
+interface Extent {
   readonly min: number;
   readonly max: number;
   /** False when Java finds no limit, which it does not allow in a lookbehind. */

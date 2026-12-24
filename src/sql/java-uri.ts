@@ -1,5 +1,5 @@
 /** The parts of a URL as `java.net.URI` finds them, without decoding them. */
-export interface JavaUri {
+interface JavaUri {
   readonly scheme?: string;
   readonly authority?: string;
   readonly userInfo?: string;

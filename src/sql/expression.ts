@@ -64,7 +64,11 @@ export class Scope {
   /** A scope with some rows of this one. */
   select(rows: ArrayLike<number>): Scope {
     const vectors = this.batch.vectors.map((vector) => vector && takeRows(vector, rows));
-    return new Scope({ length: rows.length, vectors }, this.pass);
+    const selected = new Scope({ length: rows.length, vectors }, this.pass);
+    for (const [key, values] of this.#given) {
+      selected.give(key, takeRows(values, rows));
+    }
+    return selected;
   }
 
   /** Keeps anything else that several users of the batch need. */
@@ -236,7 +240,7 @@ export class RowExpression extends Expression {
     super();
     this.type = type;
     this.children = children;
-    this.key = `${name}(${children.map((child) => child.key).join(',')})`;
+    this.key = keyOf(name, children);
     this.#kernel = kernel;
     this.#options = options;
   }

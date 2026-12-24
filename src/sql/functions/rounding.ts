@@ -104,7 +104,7 @@ function roundDoubles(vector: NumberVector, scale: number, mode: RoundingMode): 
 }
 
 /** Rounds the shortest decimal number that stands for a double. */
-export function roundDouble(value: number, scale: number, mode: RoundingMode): number {
+function roundDouble(value: number, scale: number, mode: RoundingMode): number {
   const parsed = parseDecimal(String(value));
   if (!parsed || parsed.scale <= scale) {
     return value + 0;
@@ -180,7 +180,7 @@ function roundSmallDecimals(vector: NumberVector, digits: number, type: DecimalT
 }
 
 /** Applies a function to the unscaled values; results with too many digits become NULL. */
-export function mapDecimals(
+function mapDecimals(
   vector: Vector,
   type: DecimalType,
   compute: (unscaled: bigint) => bigint,

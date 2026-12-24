@@ -14,7 +14,7 @@ const CONTROL: SetItem[] = [
 const IGNORABLE: SetItem[] = [[0, 8], [0x0e, 0x1b], [0x7f, 0x9f], '\\p{Cf}'];
 
 /** The character classes `\d`, `\h`, `\s`, `\v` and `\w`, which cover little more than ASCII. */
-export const ESCAPE_CLASSES: Readonly<Record<string, readonly SetItem[]>> = {
+const ESCAPE_CLASSES: Readonly<Record<string, readonly SetItem[]>> = {
   d: DIGITS,
   h: [
     ...ranges('\t\t  \u00a0\u00a0\u1680\u1680\u180e\u180e\u2000\u200a\u202f\u202f'),
@@ -157,7 +157,7 @@ function category(name: string, ignoreCase: boolean): CharSet | undefined {
 }
 
 /** A property of Unicode by its name in upper case. */
-export function unicodeProperty(name: string, ignoreCase = false): CharSet | undefined {
+function unicodeProperty(name: string, ignoreCase = false): CharSet | undefined {
   const known = own(UNICODE_ALIASES, name) ?? name;
   if (ignoreCase && ['LOWERCASE', 'UPPERCASE', 'TITLECASE'].includes(known)) {
     return setOf('\\p{Lowercase}', '\\p{Uppercase}', '\\p{Lt}');

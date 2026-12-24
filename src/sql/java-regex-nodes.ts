@@ -1,6 +1,6 @@
 import type { CaseFolding, CharSet } from './java-regex-set.ts';
 
-export type RepeatMode = 'greedy' | 'lazy' | 'possessive';
+type RepeatMode = 'greedy' | 'lazy' | 'possessive';
 
 /** A place in the text rather than a character. */
 export type Anchor =
