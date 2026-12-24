@@ -117,10 +117,10 @@ export function doubleToLong(value: number): number | bigint {
   if (Number.isSafeInteger(whole)) {
     return whole + 0;
   }
-  if (whole >= 9.223372036854775807e18) {
+  if (whole >= 2 ** 63) {
     return LONG_MAX;
   }
-  return whole <= -9.223372036854775808e18 ? LONG_MIN : BigInt(whole);
+  return whole <= -(2 ** 63) ? LONG_MIN : BigInt(whole);
 }
 
 /** Converts a double to an int the way Java does. */

@@ -114,6 +114,9 @@ class FixedZone implements TimeZone {
 
 /** Zones change their offset on quarter hours, so one lookup serves 15 minutes. */
 const BUCKET_SECONDS = 900;
+const DAY_SECONDS = 86_400;
+/** The last time that Intl knows, in milliseconds. */
+const MAX_TIME = 8.64e15;
 
 class RegionZone implements TimeZone {
   readonly id: string;
@@ -125,17 +128,26 @@ class RegionZone implements TimeZone {
     this.#format = new Intl.DateTimeFormat('en-US', { timeZone: id, timeZoneName: 'longOffset' });
   }
 
+  /** Looks closer than at a whole day only on days with a change. */
   offsetAt(epochSeconds: number): number {
-    const bucket = Math.floor(epochSeconds / BUCKET_SECONDS);
-    let offset = this.#offsets.get(bucket);
+    const day = Math.floor(epochSeconds / DAY_SECONDS) * DAY_SECONDS;
+    const offset = this.#lookUp(day);
+    return offset === this.#lookUp(day + DAY_SECONDS)
+      ? offset
+      : this.#lookUp(Math.floor(epochSeconds / BUCKET_SECONDS) * BUCKET_SECONDS);
+  }
+
+  #lookUp(epochSeconds: number): number {
+    let offset = this.#offsets.get(epochSeconds);
     if (offset === undefined) {
-      const parts = this.#format.formatToParts(new Date(bucket * BUCKET_SECONDS * 1000));
+      const time = Math.max(-MAX_TIME, Math.min(epochSeconds * 1000, MAX_TIME));
+      const parts = this.#format.formatToParts(time);
       const name = parts.find((part) => part.type === 'timeZoneName')?.value ?? '';
       offset = parseOffset(name.replace(/^(GMT|UTC)/, '')) ?? 0;
       if (this.#offsets.size > 100_000) {
         this.#offsets.clear();
       }
-      this.#offsets.set(bucket, offset);
+      this.#offsets.set(epochSeconds, offset);
     }
     return offset;
   }
@@ -238,10 +250,15 @@ export function toLocalMicros(value: number | bigint, zone: TimeZone): number | 
 }
 
 /**
- * The instant at which a wall clock shows the given microseconds. A time that occurs twice gives
- * the earlier instant, a time that is skipped moves forward, as java.time does.
+ * The instant at which a wall clock shows the given microseconds. A time that is skipped moves
+ * forward, as java.time does. A time that occurs twice gives the earlier instant, unless
+ * `preferred` is the offset of the later one.
  */
-export function fromLocalMicros(value: number | bigint, zone: TimeZone): number | bigint {
+export function fromLocalMicros(
+  value: number | bigint,
+  zone: TimeZone,
+  preferred?: number,
+): number | bigint {
   if (zone === UTC) {
     return value;
   }
@@ -252,8 +269,8 @@ export function fromLocalMicros(value: number | bigint, zone: TimeZone): number 
   let offset = before;
   if (
     before !== after &&
-    zone.offsetAt(local - before) !== before &&
-    zone.offsetAt(local - after) === after
+    zone.offsetAt(local - after) === after &&
+    (preferred === after || zone.offsetAt(local - before) !== before)
   ) {
     offset = after;
   }

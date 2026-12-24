@@ -24,19 +24,40 @@ export function formatFloat(value: number): string {
   if (!Number.isFinite(value) || value === 0) {
     return formatDouble(value);
   }
-  let digits = '';
-  for (let precision = 2; precision <= 9; precision++) {
-    digits = value.toExponential(precision - 1);
-    if (Math.fround(Number(digits)) === value) {
-      break;
-    }
-  }
+  const digits = fewestDigits(value);
   const size = Math.abs(value);
   if (size >= 1e-3 && size < 1e7) {
     const text = String(Number(digits));
     return text.includes('.') ? text : `${text}.0`;
   }
   return scientific(digits);
+}
+
+/** The shortest decimal that rounds to the 32-bit number; an even one of two that are as close. */
+function fewestDigits(value: number): string {
+  for (let precision = 2; precision < 9; precision++) {
+    const digits = value.toExponential(precision - 1);
+    if (Math.fround(Number(digits)) === value) {
+      const more = value.toExponential(precision);
+      const isHalfway = /5e/.test(more) && Number(more) === value;
+      return isHalfway && /[13579]e/.test(digits) ? changeLastDigit(digits, -1) : digits;
+    }
+    // The numbers above a power of two are twice as far apart as those below it.
+    if (Number.isInteger(Math.log2(Math.abs(value)))) {
+      const above = changeLastDigit(digits, 1);
+      if (Math.fround(Number(above)) === value) {
+        return above;
+      }
+    }
+  }
+  return value.toExponential(8);
+}
+
+function changeLastDigit(text: string, change: number): string {
+  const [mantissa, exponent] = text.split('e');
+  const digits = mantissa.replace(/[-.]/g, '');
+  const changed = `${Number(digits) + change}e${Number(exponent) - digits.length + 1}`;
+  return Number(text[0] === '-' ? `-${changed}` : changed).toExponential();
 }
 
 function scientific(text: string): string {

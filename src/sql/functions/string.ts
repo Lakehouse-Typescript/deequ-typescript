@@ -1,0 +1,624 @@
+import { SqlError } from '../../errors.ts';
+import {
+  arrayOf,
+  BINARY,
+  BOOLEAN,
+  INTEGER,
+  LONG,
+  STRING,
+} from '../../types/data-type.ts';
+import {
+  type Cell,
+  cellAt,
+  NumberVector,
+  type ObjectVector,
+  type Vector,
+  vectorOf,
+} from '../../vector/vector.ts';
+import { compareBytes } from '../compare.ts';
+import {
+  castTo,
+  constantValue,
+  type Expression,
+  Literal,
+  RowExpression,
+  VectorExpression,
+} from '../expression.ts';
+import { toTitleCode } from '../java-char.ts';
+import { testTexts } from '../predicates.ts';
+import { type FunctionContext, FunctionLibrary, implicitCast, implicitCasts } from './library.ts';
+import {
+  countBytes,
+  countCharacters,
+  mapTexts,
+  measureTexts,
+  skipCharacters,
+  sliceCharacters,
+  substring,
+} from './text.ts';
+
+const library = new FunctionLibrary();
+export { library as stringFunctions };
+
+const TEXT_OR_BYTES = [STRING, BINARY] as const;
+const MANY = Number.POSITIVE_INFINITY;
+
+function defineTextFunction(
+  names: string | readonly string[],
+  compute: (text: string) => string,
+): void {
+  const name = typeof names === 'string' ? names : names[0];
+  library.define(names, {
+    arity: [1, 1],
+    build: ([value], { zone }) =>
+      new VectorExpression(name, [implicitCast(name, value, STRING, 0, zone)], STRING, ([v]) =>
+        mapTexts(v, STRING, compute),
+      ),
+  });
+}
+
+defineTextFunction(['upper', 'ucase'], (text) => text.toUpperCase());
+defineTextFunction(['lower', 'lcase'], (text) => text.toLowerCase());
+defineTextFunction('initcap', capitalize);
+
+/** Only a blank starts a new word. */
+function capitalize(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/(?:^|(?<= ))[^ ]/g, (char) => String.fromCharCode(toTitleCode(char.charCodeAt(0))));
+}
+
+function defineSize(
+  names: string | readonly string[],
+  ofText: (text: string) => number,
+  ofByte: number,
+): void {
+  const name = typeof names === 'string' ? names : names[0];
+  library.define(names, {
+    arity: [1, 1],
+    build: ([value], { zone }) => {
+      const arg = implicitCast(name, value, TEXT_OR_BYTES, 0, zone);
+      return new VectorExpression(name, [arg], INTEGER, ([vector]) =>
+        arg.type.name === 'string'
+          ? measureTexts(vector, INTEGER, ofText)
+          : byteCounts(vector as ObjectVector, ofByte),
+      );
+    },
+  });
+}
+
+function byteCounts({ values, nulls }: ObjectVector, factor: number): Vector {
+  const sizes = Float64Array.from(values, (value) =>
+    value === null ? 0 : (value as Uint8Array).length * factor,
+  );
+  return new NumberVector(INTEGER, sizes, nulls);
+}
+
+defineSize(['length', 'len', 'char_length', 'character_length'], countCharacters, 1);
+defineSize('octet_length', countBytes, 1);
+defineSize('bit_length', (text) => countBytes(text) * 8, 8);
+
+type Side = 'both' | 'start' | 'end';
+
+function trimBlanks(text: string, side: Side): string {
+  let start = 0;
+  let end = text.length;
+  while (side !== 'end' && start < end && text.charCodeAt(start) === 0x20) {
+    start++;
+  }
+  while (side !== 'start' && end > start && text.charCodeAt(end - 1) === 0x20) {
+    end--;
+  }
+  return text.slice(start, end);
+}
+
+/** Cuts off all characters that occur in a set. */
+function trimCharacters(text: string, set: string, side: Side): string {
+  const characters = new Set(set);
+  const list = Array.from(text);
+  let start = 0;
+  let end = list.length;
+  while (side !== 'end' && start < end && characters.has(list[start])) {
+    start++;
+  }
+  while (side !== 'start' && end > start && characters.has(list[end - 1])) {
+    end--;
+  }
+  return list.slice(start, end).join('');
+}
+
+for (const [name, side, takesTextFirst] of [
+  ['trim', 'both', false],
+  ['ltrim', 'start', false],
+  ['rtrim', 'end', false],
+  ['btrim', 'both', true],
+] as const) {
+  library.define(name, {
+    arity: [1, 2],
+    build: (given, { zone }) => {
+      const args = implicitCasts(name, given, [STRING, STRING], zone);
+      if (args.length === 1) {
+        return new VectorExpression(name, args, STRING, ([vector]) =>
+          mapTexts(vector, STRING, (text) => trimBlanks(text, side)),
+        );
+      }
+      const [text, set] = takesTextFirst ? args : [args[1], args[0]];
+      return new RowExpression(name, [text, set], STRING, (value: string, characters: string) =>
+        trimCharacters(value, characters, side),
+      );
+    },
+  });
+}
+
+library.define(['substring', 'substr'], {
+  arity: [2, 3],
+  build: ([value, position, length = new Literal(INTEGER, 2_147_483_647)], { zone }) => {
+    const text = implicitCast('substring', value, TEXT_OR_BYTES, 0, zone);
+    const from = implicitCast('substring', position, INTEGER, 1, zone);
+    const count = implicitCast('substring', length, INTEGER, 2, zone);
+    if (text.type.name === 'string' && isKnown(from) && isKnown(count)) {
+      const [start, size] = [constantValue(from) as number, constantValue(count) as number];
+      return new VectorExpression(`substring[${start},${size}]`, [text], STRING, ([vector]) =>
+        mapTexts(vector, STRING, (cell) => substring(cell, start, size)),
+      );
+    }
+    return new RowExpression(
+      'substring',
+      [text, from, count],
+      text.type,
+      text.type.name === 'string' ? substring : sliceBytes,
+    );
+  },
+});
+
+function isKnown(value: Expression): boolean {
+  return value instanceof Literal && value.value !== null;
+}
+
+function sliceBytes(bytes: Uint8Array, position: number, length: number): Uint8Array {
+  const start =
+    position > 0 ? position - 1 : position < 0 ? bytes.length + position : 0;
+  const end = Math.min(start + length, bytes.length);
+  return bytes.slice(Math.max(start, 0), Math.max(end, start, 0));
+}
+
+library.define('left', {
+  arity: [2, 2],
+  build: ([value, length], context) =>
+    context.call('substring', [value, new Literal(INTEGER, 1), length]),
+});
+
+library.scalar('right', [STRING, INTEGER], STRING, (text, length) =>
+  length <= 0 ? '' : substring(text, -length, length),
+);
+
+library.scalar('substring_index', [STRING, STRING, INTEGER], STRING, substringIndex);
+
+/** Everything before the n-th delimiter, or behind it when counted from the end. */
+function substringIndex(text: string, delimiter: string, count: number): string {
+  if (delimiter === '' || count === 0) {
+    return '';
+  }
+  if (count > 0) {
+    let at = -1;
+    for (let i = 0; i < count; i++) {
+      at = text.indexOf(delimiter, at + 1);
+      if (at < 0) {
+        return text;
+      }
+    }
+    return text.slice(0, at);
+  }
+  let at = text.length - delimiter.length + 1;
+  for (let i = 0; i > count; i--) {
+    at = at <= 0 ? -1 : text.lastIndexOf(delimiter, at - 1);
+    if (at < 0) {
+      return text;
+    }
+  }
+  return text.slice(at + delimiter.length);
+}
+
+/** The position of a text in another one, counted from 1; 0 if it does not occur. */
+function locate(part: string, text: string, start: number): number {
+  if (start < 1) {
+    return 0;
+  }
+  if (part === '') {
+    return 1;
+  }
+  const at = text.indexOf(part, skipCharacters(text, start - 1));
+  return at < 0 ? 0 : countCharacters(text.slice(0, at)) + 1;
+}
+
+library.scalar('instr', [STRING, STRING], INTEGER, (text, part) => locate(part, text, 1));
+library.scalar(
+  ['locate', 'position'],
+  [STRING, STRING, INTEGER],
+  INTEGER,
+  (part, text, start = 1) =>
+    start === null ? 0 : part === null || text === null ? null : locate(part, text, start),
+  { optional: 1, acceptsNull: true },
+);
+
+for (const [name, isLeft] of [
+  ['lpad', true],
+  ['rpad', false],
+] as const) {
+  library.define(name, {
+    arity: [2, 3],
+    build: ([value, length, pad], { zone }) => {
+      const isBinary = value.type.name === 'binary' && (!pad || pad.type.name === 'binary');
+      const type = isBinary ? BINARY : STRING;
+      const filler = pad ?? new Literal(type, isBinary ? new Uint8Array(1) : ' ');
+      const args = implicitCasts(name, [value, length, filler], [type, INTEGER, type], zone);
+      return isBinary
+        ? new RowExpression(name, args, type, (bytes, size, fill) =>
+            padBytes(bytes, size, fill, isLeft),
+          )
+        : new RowExpression(name, args, type, (text, size, fill) =>
+            padText(text, size, fill, isLeft),
+          );
+    },
+  });
+}
+
+function padText(text: string, length: number, pad: string, isLeft: boolean): string {
+  const missing = length - countCharacters(text);
+  if (missing <= 0 || pad === '') {
+    return sliceCharacters(text, 0, length);
+  }
+  const size = countCharacters(pad);
+  const filler =
+    pad.repeat(Math.floor(missing / size)) + sliceCharacters(pad, 0, missing % size);
+  return isLeft ? filler + text : text + filler;
+}
+
+function padBytes(bytes: Uint8Array, length: number, pad: Uint8Array, isLeft: boolean): Uint8Array {
+  if (length < 0) {
+    throw new SqlError(`Cannot pad to a length of ${length}`);
+  }
+  if (pad.length === 0 || bytes.length >= length) {
+    return bytes.slice(0, length);
+  }
+  const result = new Uint8Array(length);
+  const missing = length - bytes.length;
+  const offset = isLeft ? 0 : bytes.length;
+  for (let i = 0; i < missing; i++) {
+    result[offset + i] = pad[i % pad.length];
+  }
+  result.set(bytes, isLeft ? missing : 0);
+  return result;
+}
+
+const MAX_LENGTH = 2 ** 29 - 24;
+
+library.scalar('repeat', [STRING, INTEGER], STRING, (text, times) => {
+  if (times <= 0) {
+    return '';
+  }
+  if (text.length * times > MAX_LENGTH) {
+    throw new SqlError(`The result of repeat is too long`);
+  }
+  return text.repeat(times);
+});
+library.scalar('space', [INTEGER], STRING, (count) => ' '.repeat(Math.max(count, 0)));
+
+library.define('replace', {
+  arity: [2, 3],
+  build: ([value, search, replacement = new Literal(STRING, '')], { zone }) => {
+    const args = implicitCasts(
+      'replace',
+      [value, search, replacement],
+      [STRING, STRING, STRING],
+      zone,
+    );
+    return new RowExpression('replace', args, STRING, (text, from, to) =>
+      from === '' ? text : text.replaceAll(from, () => to),
+    );
+  },
+});
+
+library.scalarFor('translate', [STRING, STRING, STRING], STRING, () => {
+  let last = '';
+  let lastTarget = '';
+  let mapping = new Map<string, string>();
+  return (text: string, from: string, to: string) => {
+    if (from !== last || to !== lastTarget) {
+      [last, lastTarget] = [from, to];
+      mapping = translation(from, to);
+    }
+    let result = '';
+    for (const char of text) {
+      result += mapping.get(char) ?? char;
+    }
+    return result;
+  };
+});
+
+function translation(from: string, to: string): Map<string, string> {
+  const targets = Array.from(to);
+  const mapping = new Map<string, string>();
+  for (const [i, char] of Array.from(from).entries()) {
+    if (!mapping.has(char)) {
+      // Spark uses the character 0 for "remove".
+      mapping.set(char, targets[i] === '\0' ? '' : (targets[i] ?? ''));
+    }
+  }
+  return mapping;
+}
+
+library.define('overlay', {
+  arity: [3, 4],
+  build: ([value, replacement, position, length = new Literal(INTEGER, -1)], { zone }) => {
+    const args = implicitCasts(
+      'overlay',
+      [value, replacement, position, length],
+      [TEXT_OR_BYTES, TEXT_OR_BYTES, INTEGER, INTEGER],
+      zone,
+    );
+    const { type } = args[0];
+    if (type.name !== args[1].type.name) {
+      throw new SqlError('The first two arguments of overlay need the same type');
+    }
+    return type.name === 'string'
+      ? new RowExpression('overlay', args, type, overlayText)
+      : new RowExpression('overlay', args, type, overlayBytes);
+  },
+});
+
+const MAX_INT = 2_147_483_647;
+
+function overlayText(text: string, part: string, position: number, length: number): string {
+  const skipped = length >= 0 ? length : countCharacters(part);
+  return (
+    substring(text, 1, (position - 1) | 0) +
+    part +
+    substring(text, (position + skipped) | 0, MAX_INT)
+  );
+}
+
+function overlayBytes(
+  bytes: Uint8Array,
+  part: Uint8Array,
+  position: number,
+  length: number,
+): Uint8Array {
+  const skipped = length >= 0 ? length : part.length;
+  const head = sliceBytes(bytes, 1, (position - 1) | 0);
+  const tail = sliceBytes(bytes, (position + skipped) | 0, MAX_INT);
+  return Uint8Array.of(...head, ...part, ...tail);
+}
+
+library.scalar('find_in_set', [STRING, STRING], INTEGER, (word: string, list: string) =>
+  word.includes(',') ? 0 : list.split(',').indexOf(word) + 1,
+);
+
+library.scalar('ascii', [STRING], INTEGER, (text) => text.codePointAt(0) ?? 0);
+library.scalar(['chr', 'char'], [LONG], STRING, (code) =>
+  code < 0 ? '' : String.fromCharCode(Number(BigInt(code) & 0xffn)),
+);
+
+for (const [name, testText, testBytes] of [
+  [
+    'startswith',
+    (text: string, part: string) => text.startsWith(part),
+    (bytes: Uint8Array, part: Uint8Array) => hasBytesAt(bytes, part, 0),
+  ],
+  [
+    'endswith',
+    (text: string, part: string) => text.endsWith(part),
+    (bytes: Uint8Array, part: Uint8Array) => hasBytesAt(bytes, part, bytes.length - part.length),
+  ],
+  [
+    'contains',
+    (text: string, part: string) => text.includes(part),
+    (bytes: Uint8Array, part: Uint8Array) =>
+      bytes.some((_, at) => hasBytesAt(bytes, part, at)) || part.length === 0,
+  ],
+] as const) {
+  library.define(name, {
+    arity: [2, 2],
+    build: (given, { zone }) => {
+      if (given.every((arg) => arg.type.name === 'binary')) {
+        return new RowExpression(name, given, BOOLEAN, testBytes);
+      }
+      const args = implicitCasts(name, given, [STRING, STRING], zone);
+      const [text, part] = args;
+      if (isKnown(part)) {
+        const wanted = constantValue(part) as string;
+        return new VectorExpression(`${name}[${part.key}]`, [text], BOOLEAN, ([vector]) =>
+          testTexts(vector, (value) => testText(value, wanted)),
+        );
+      }
+      return new RowExpression(name, args, BOOLEAN, testText);
+    },
+  });
+}
+
+function hasBytesAt(bytes: Uint8Array, part: Uint8Array, at: number): boolean {
+  return (
+    at >= 0 &&
+    at + part.length <= bytes.length &&
+    compareBytes(bytes.subarray(at, at + part.length), part) === 0
+  );
+}
+
+library.define('concat_ws', {
+  arity: [1, MANY],
+  build: (given, { zone }) => {
+    const expected = given.map((_, i) => (i === 0 ? STRING : [arrayOf(STRING), STRING]));
+    const args = implicitCasts('concat_ws', given, expected, zone);
+    return new VectorExpression('concat_ws', args, STRING, (vectors, length) =>
+      vectorOf(
+        STRING,
+        Array.from({ length }, (_, row) => {
+          const separator = cellAt(vectors[0], row) as string | null;
+          return separator === null ? null : joinRow(vectors, row, separator);
+        }),
+      ),
+    );
+  },
+});
+
+function joinRow(vectors: readonly Vector[], row: number, separator: string): string {
+  const parts: Cell[] = [];
+  for (let i = 1; i < vectors.length; i++) {
+    const cell = cellAt(vectors[i], row);
+    if (Array.isArray(cell)) {
+      parts.push(...(cell as Cell[]).filter((part) => part !== null));
+    } else if (cell !== null) {
+      parts.push(cell);
+    }
+  }
+  return parts.join(separator);
+}
+
+library.define('elt', {
+  arity: [2, MANY],
+  build: ([position, ...values], { zone }: FunctionContext) => {
+    const index = implicitCast('elt', position, INTEGER, 0, zone);
+    const type = values.every((value) => value.type.name === 'binary') ? BINARY : STRING;
+    const options = values.map((value, i) => implicitCast('elt', value, type, i + 1, zone));
+    return new VectorExpression('elt', [index, ...options], type, ([at, ...vectors], length) =>
+      vectorOf(
+        type,
+        Array.from({ length }, (_, row) => {
+          const vector = vectors[((cellAt(at, row) as number | null) ?? 0) - 1];
+          return vector === undefined ? null : cellAt(vector, row);
+        }),
+      ),
+    );
+  },
+});
+
+library.define('levenshtein', {
+  arity: [2, 3],
+  build: (given, { zone }) => {
+    const args = implicitCasts('levenshtein', given, [STRING, STRING, INTEGER], zone);
+    return new RowExpression(
+      'levenshtein',
+      args,
+      INTEGER,
+      (a: string, b: string, limit?: number) => {
+        const distance = editDistance(Array.from(a), Array.from(b));
+        return limit === undefined || distance <= limit ? distance : -1;
+      },
+    );
+  },
+});
+
+/** The number of characters to insert, delete or replace to get from one text to the other. */
+function editDistance(a: readonly string[], b: readonly string[]): number {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) {
+      const replaced = row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1);
+      next.push(Math.min(row[j] + 1, next[j - 1] + 1, replaced));
+    }
+    row = next;
+  }
+  return row[b.length];
+}
+
+library.scalar('soundex', [{ exactly: STRING }], STRING, soundex);
+
+/** The sound classes of the letters A to Z; 7 stands for letters that are skipped. */
+const SOUNDS = '01230127022455012623017202';
+
+function soundex(text: string): string {
+  if (!/^[A-Za-z]/.test(text)) {
+    return text;
+  }
+  const upper = text.replace(/[a-z]/g, (char) => char.toUpperCase());
+  let result = upper[0];
+  let last = SOUNDS[upper.charCodeAt(0) - 65];
+  for (let i = 1; i < upper.length && result.length < 4; i++) {
+    const code = upper.charCodeAt(i) - 65;
+    if (code < 0 || code > 25) {
+      last = '0';
+      continue;
+    }
+    const sound = SOUNDS[code];
+    if (sound !== '7') {
+      if (sound !== '0' && sound !== last) {
+        result += sound;
+      }
+      last = sound;
+    }
+  }
+  return result.padEnd(4, '0');
+}
+
+library.define('reverse', {
+  arity: [1, 1],
+  build: ([value], { zone }) => {
+    if (value.type.name === 'array') {
+      return new RowExpression('reverse', [value], value.type, (cells: readonly Cell[]) =>
+        cells.toReversed(),
+      );
+    }
+    const arg = implicitCast('reverse', value, STRING, 0, zone);
+    return new VectorExpression('reverse', [arg], STRING, ([vector]) =>
+      mapTexts(vector, STRING, (text) => Array.from(text).reverse().join('')),
+    );
+  },
+});
+
+library.scalar('split_part', [STRING, STRING, INTEGER], STRING, (text, delimiter, position) => {
+  if (position === 0) {
+    throw new SqlError('The position in split_part starts at 1, or at -1 from the end');
+  }
+  const parts: string[] = delimiter === '' ? [text] : text.split(delimiter);
+  return parts.at(position > 0 ? position - 1 : position) ?? '';
+});
+
+library.scalar('empty2null', [STRING], STRING, (text) => (text === '' ? null : text));
+
+library.scalar('luhn_check', [STRING], BOOLEAN, passesLuhn);
+
+/** Whether the last digit is the check digit that the others call for. */
+function passesLuhn(text: string): boolean {
+  if (!/^\d+$/.test(text)) {
+    return false;
+  }
+  let sum = 0;
+  for (let i = 0; i < text.length; i++) {
+    const digit = text.charCodeAt(text.length - 1 - i) - 48;
+    const doubled = digit * 2 > 9 ? digit * 2 - 9 : digit * 2;
+    sum += i % 2 === 0 ? digit : doubled;
+  }
+  return sum % 10 === 0;
+}
+
+library.define('sentences', {
+  arity: [1, 3],
+  build: (given, { zone }) => {
+    const args = implicitCasts('sentences', given, [STRING, STRING, STRING], zone);
+    return new RowExpression(
+      'sentences',
+      args.map((arg) => castTo(arg, STRING, zone)),
+      arrayOf(arrayOf(STRING)),
+      (text: string | null, language?: string | null, country?: string | null) =>
+        text === null ? null : sentencesOf(text, language, country),
+      { acceptsNull: true },
+    );
+  },
+});
+
+function sentencesOf(text: string, language?: string | null, country?: string | null): Cell {
+  let locale: string | undefined = language ? [language, country ?? ''].join('-') : 'en-US';
+  try {
+    locale = Intl.getCanonicalLocales(locale.replace(/-$/, ''))[0];
+  } catch {
+    locale = undefined;
+  }
+  const sentences = new Intl.Segmenter(locale, { granularity: 'sentence' });
+  const words = new Intl.Segmenter(locale, { granularity: 'word' });
+  return Array.from(sentences.segment(text), ({ segment }) =>
+    Array.from(words.segment(segment), (word) => word.segment).filter((word) =>
+      /^[\p{L}\p{Nd}]/u.test(word),
+    ),
+  );
+}

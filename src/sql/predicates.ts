@@ -14,7 +14,7 @@ import {
 } from '../vector/vector.ts';
 import { cellKey, compareCells, compareStrings } from './compare.ts';
 import { booleanVector } from './expression.ts';
-import { compileJavaRegex } from './java-regex.ts';
+import { JavaRegex } from './java-regex.ts';
 
 export type ComparisonOperator = '=' | '!=' | '<' | '<=' | '>' | '>=';
 
@@ -372,6 +372,10 @@ export function likeMatcher(
   escape = '\\',
   ignoreCase = false,
 ): (text: string) => boolean {
+  if (ignoreCase) {
+    const test = likeMatcher(pattern.toLowerCase(), escape);
+    return (text) => test(text.toLowerCase());
+  }
   let source = '';
   let literal = '';
   let isPlain = true;
@@ -401,10 +405,10 @@ export function likeMatcher(
     literal += char;
     source += char.replace(REGEX_CHARS, '\\$&');
   }
-  if (!ignoreCase && isPlain) {
+  if (isPlain) {
     return (text) => text === literal;
   }
-  if (!ignoreCase && escape === '\\' && !pattern.includes('\\') && !pattern.includes('_')) {
+  if (escape === '\\' && !pattern.includes('\\') && !pattern.includes('_')) {
     const inner = pattern.slice(1, -1);
     if (literal === pattern.slice(0, -1)) {
       return (text) => text.startsWith(literal);
@@ -416,7 +420,7 @@ export function likeMatcher(
       return (text) => text.includes(literal);
     }
   }
-  const regex = new RegExp(`^(?:${source})$`, ignoreCase ? 'iu' : 'u');
+  const regex = new RegExp(`^(?:${source})$`, 'u');
   return (text) => regex.test(text);
 }
 
@@ -444,7 +448,7 @@ export function testTexts(vector: Vector, test: (text: string) => boolean): Vect
 
 /** Whether a regular expression finds anything in a text. */
 export function regexMatcher(pattern: string): (text: string) => boolean {
-  const regex = compileJavaRegex(pattern);
+  const regex = new JavaRegex(pattern);
   return (text) => regex.test(text);
 }
 

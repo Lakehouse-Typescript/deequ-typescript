@@ -1,5 +1,6 @@
 import { SqlError } from '../../errors.ts';
 import { type DataType, sameType, sqlTypeName } from '../../types/data-type.ts';
+import type { ArithmeticOperator } from '../arithmetic.ts';
 import type { CallExpr, Expr } from '../ast.ts';
 import { type Expected, implicitType } from '../coercion.ts';
 import type { TimeZone } from '../datetime.ts';
@@ -18,6 +19,8 @@ export interface FunctionContext {
   readonly now: number;
   /** Compares two values after bringing them to a common type. */
   compare(op: '=' | '<=>', left: Expression, right: Expression): Expression;
+  /** Applies an operator with the same type rules as in an expression. */
+  arithmetic(op: ArithmeticOperator, left: Expression, right: Expression): Expression;
   /** Calls another function with resolved arguments. */
   call(name: string, args: readonly Expression[]): Expression;
   /** Resolves an argument that was passed on unresolved. */

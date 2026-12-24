@@ -1,10 +1,12 @@
 import { IntervalCell, wideCell } from '../vector/vector.ts';
 import {
   civilFromDays,
+  type DayAndMicros,
   daysFromCivil,
   daysInMonth,
   fromLocalMicros,
   joinMicros,
+  MICROS_PER_SECOND,
   splitMicros,
   type TimeZone,
   toLocalMicros,
@@ -36,12 +38,29 @@ export function addToTimestamp(
   zone: TimeZone,
 ): number | bigint {
   let instant = micros;
-  if (interval.months !== 0 || interval.days !== 0) {
-    const local = splitMicros(toLocalMicros(micros, zone));
-    const days = addMonths(local.days, interval.months) + interval.days;
-    instant = fromLocalMicros(joinMicros(days, local.micros), zone);
+  if (interval.months !== 0) {
+    instant = moveWallClock(instant, zone, (local) =>
+      joinMicros(addMonths(local.days, interval.months), local.micros),
+    );
+  }
+  if (interval.days !== 0) {
+    instant = moveWallClock(instant, zone, (local) =>
+      joinMicros(local.days + interval.days, local.micros),
+    );
   }
   return interval.microseconds === 0n ? instant : wideCell(BigInt(instant) + interval.microseconds);
+}
+
+/** Changes what a wall clock shows. The offset to UTC stays the same where that is possible. */
+export function moveWallClock(
+  micros: number | bigint,
+  zone: TimeZone,
+  move: (local: DayAndMicros) => number | bigint,
+): number | bigint {
+  const local = splitMicros(toLocalMicros(micros, zone));
+  const { days, micros: rest } = splitMicros(micros);
+  const offset = zone.offsetAt(days * 86_400 + Math.floor(rest / MICROS_PER_SECOND));
+  return fromLocalMicros(move(local), zone, offset);
 }
 
 /** Adds a day-time interval, which counts days as 24 hours on the wall clock. */

@@ -1,6 +1,5 @@
 import { SqlError } from '../../errors.ts';
 import {
-  BINARY,
   BOOLEAN,
   type DataType,
   DOUBLE,
@@ -13,7 +12,8 @@ import { type Cell, cellAt, constantVector, vectorOf } from '../../vector/vector
 import { implicitType, widerCommonType, widerCommonTypeWithoutString } from '../coercion.ts';
 import { compareCells } from '../compare.ts';
 import { castTo, type Expression, Literal, VectorExpression } from '../expression.ts';
-import { caseWhen, coalesce, isNull } from '../predicates.ts';
+import { choice, firstValue } from '../lazy.ts';
+import { caseWhen, isNull } from '../predicates.ts';
 import { type FunctionContext, FunctionLibrary, implicitCast } from './library.ts';
 
 const library = new FunctionLibrary();
@@ -34,18 +34,15 @@ export function unify(
   }
   const type = find(types);
   if (!type) {
-    throw new SqlError(`The arguments of ${name} have different types: ${types.map(sqlTypeName).join(', ')}`);
+    const found = types.map(sqlTypeName).join(', ');
+    throw new SqlError(`The arguments of ${name} have different types: ${found}`);
   }
   return args.map((arg) => castTo(arg, type, context.zone));
 }
 
 library.define(['coalesce', 'nvl', 'ifnull'], {
   arity: [1, MANY],
-  build: (given, context) => {
-    const args = unify('coalesce', given, context);
-    const { type } = args[0];
-    return new VectorExpression('coalesce', args, type, (v, length) => coalesce(v, length, type));
-  },
+  build: (given, context) => firstValue(unify('coalesce', given, context)),
 });
 
 library.define('if', {
@@ -53,9 +50,7 @@ library.define('if', {
   build: ([condition, yes, no], context) => {
     const [a, b] = unify('if', [yes, no], context);
     const test = implicitCast('if', condition, BOOLEAN, 0, context.zone);
-    return new VectorExpression('if', [test, a, b], a.type, ([t, x, y], length) =>
-      caseWhen([t], [x, y], length, a.type),
-    );
+    return choice('if', [test], [a, b], a.type);
   },
 });
 
@@ -63,9 +58,8 @@ library.define('nvl2', {
   arity: [3, 3],
   build: ([value, yes, no], context) => {
     const [a, b] = unify('nvl2', [yes, no], context);
-    return new VectorExpression('nvl2', [value, a, b], a.type, ([v, x, y], length) =>
-      caseWhen([isNull(v, true)], [x, y], length, a.type),
-    );
+    const isGiven = new VectorExpression('isnotnull', [value], BOOLEAN, ([v]) => isNull(v, true));
+    return choice('if', [isGiven], [a, b], a.type);
   },
 });
 
@@ -145,8 +139,22 @@ for (const [name, sign] of [
 
 library.define('typeof', {
   arity: [1, 1],
-  build: ([value]) => new Literal(STRING, sqlTypeName(value.type).toLowerCase()),
+  build: ([value]) => new Literal(STRING, shownType(value.type)),
 });
+
+/** A type in lower case and without blanks, such as `map<string,int>`. */
+function shownType(type: DataType): string {
+  switch (type.name) {
+    case 'array':
+      return `array<${shownType(type.element)}>`;
+    case 'map':
+      return `map<${shownType(type.key)},${shownType(type.value)}>`;
+    case 'struct':
+      return `struct<${type.fields.map((f) => `${f.name}:${shownType(f.type)}`).join(',')}>`;
+    default:
+      return sqlTypeName(type).toLowerCase();
+  }
+}
 
 library.define('concat', {
   arity: [0, MANY],
@@ -207,8 +215,3 @@ function joinBytes(parts: readonly Uint8Array[]): Uint8Array {
   }
   return joined;
 }
-
-library.define('binary', {
-  arity: [1, 1],
-  build: ([value], context) => castTo(value, BINARY, context.zone),
-});

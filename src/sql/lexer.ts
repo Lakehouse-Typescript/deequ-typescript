@@ -160,28 +160,44 @@ function quotedString(sql: string, start: number): { text: string; end: number }
       }
       text += quote;
       at += 2;
-    } else if (char === '\\' && at + 1 < sql.length) {
-      const code =
-        /^u([0-9a-fA-F]{4})/.exec(sql.slice(at + 1, at + 6)) ??
-        /^U([0-9a-fA-F]{8})/.exec(sql.slice(at + 1, at + 10));
-      const octal = /^[0-3][0-7]{2}/.exec(sql.slice(at + 1, at + 4));
-      if (code) {
-        text += String.fromCodePoint(Number.parseInt(code[1], 16));
-        at += 1 + code[0].length;
-      } else if (octal) {
-        text += String.fromCharCode(Number.parseInt(octal[0], 8));
-        at += 4;
-      } else {
-        const next = String.fromCodePoint(sql.codePointAt(at + 1) as number);
-        text += ESCAPES[next] ?? next;
-        at += 1 + next.length;
-      }
     } else {
-      text += char;
-      at++;
+      const part = characterAt(sql, at);
+      text += part.text;
+      at = part.end;
     }
   }
   throw syntaxError(sql, start, 'A string is not closed');
+}
+
+/** Reads one character or escape sequence of a string. */
+function characterAt(sql: string, at: number): { text: string; end: number } {
+  if (sql[at] !== '\\' || at + 1 >= sql.length) {
+    return { text: sql[at], end: at + 1 };
+  }
+  const code =
+    /^u([0-9a-fA-F]{4})/.exec(sql.slice(at + 1, at + 6)) ??
+    /^U([0-9a-fA-F]{8})/.exec(sql.slice(at + 1, at + 10));
+  if (code) {
+    const text = String.fromCodePoint(Number.parseInt(code[1], 16));
+    return { text, end: at + 1 + code[0].length };
+  }
+  const octal = /^[0-3][0-7]{2}/.exec(sql.slice(at + 1, at + 4));
+  if (octal) {
+    return { text: String.fromCharCode(Number.parseInt(octal[0], 8)), end: at + 4 };
+  }
+  const next = String.fromCodePoint(sql.codePointAt(at + 1) as number);
+  return { text: ESCAPES[next] ?? next, end: at + 1 + next.length };
+}
+
+/** Replaces the escape sequences that a text can have between quotes. */
+export function unescapeSql(text: string): string {
+  let result = '';
+  for (let at = 0; at < text.length; ) {
+    const part = characterAt(text, at);
+    result += part.text;
+    at = part.end;
+  }
+  return result;
 }
 
 /** An error that points at a position of the SQL text. */

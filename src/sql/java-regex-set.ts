@@ -1,0 +1,159 @@
+import { charactersWithCase, toLowerCode, toUpperCode } from './java-char.ts';
+
+/** A range of code points, or a JavaScript property escape such as `\p{Lu}`. */
+export type SetItem = readonly [number, number] | string;
+
+/** A set of characters, as a character class of a pattern describes it. */
+export type CharSet =
+  | { readonly op: 'items'; readonly items: readonly SetItem[]; readonly negated: boolean }
+  | {
+      readonly op: 'or' | 'and';
+      readonly parts: readonly [CharSet, CharSet];
+      readonly negated: boolean;
+    };
+
+const LAST_CODE = 0x10ffff;
+
+export function setOf(...items: readonly SetItem[]): CharSet {
+  return { op: 'items', items, negated: false };
+}
+
+/** The characters from a text of ranges such as `azAZ`. */
+export function ranges(pairs: string): readonly SetItem[] {
+  const codes = Array.from(pairs, (char) => char.codePointAt(0) as number);
+  return codes.flatMap((code, i): SetItem[] => (i % 2 === 0 ? [[code, codes[i + 1]]] : []));
+}
+
+export function negate(set: CharSet): CharSet {
+  return { ...set, negated: !set.negated };
+}
+
+function invertRanges(items: readonly (readonly [number, number])[]): SetItem[] {
+  const result: SetItem[] = [];
+  let next = 0;
+  for (const [low, high] of [...items].sort((a, b) => a[0] - b[0])) {
+    if (low > next) {
+      result.push([next, low - 1]);
+    }
+    next = Math.max(next, high + 1);
+  }
+  if (next <= LAST_CODE) {
+    result.push([next, LAST_CODE]);
+  }
+  return result;
+}
+
+/** The items of a set without negation, if it can be written that way. */
+function plainItems(set: CharSet): readonly SetItem[] | undefined {
+  if (set.op !== 'items') {
+    return undefined;
+  }
+  if (!set.negated) {
+    return set.items;
+  }
+  const { items } = set;
+  if (items.every((item) => typeof item !== 'string')) {
+    return invertRanges(items as readonly (readonly [number, number])[]);
+  }
+  const [only] = items;
+  return items.length === 1 && typeof only === 'string'
+    ? [`\\${only[1] === 'p' ? 'P' : 'p'}${only.slice(2)}`]
+    : undefined;
+}
+
+export function unite(a: CharSet, b: CharSet): CharSet {
+  const x = plainItems(a);
+  const y = plainItems(b);
+  return x && y ? setOf(...x, ...y) : { op: 'or', parts: [a, b], negated: false };
+}
+
+export function intersect(a: CharSet, b: CharSet): CharSet {
+  return { op: 'and', parts: [a, b], negated: false };
+}
+
+function codeSource(code: number): string {
+  const isPlain =
+    (code >= 0x30 && code <= 0x39) ||
+    (code >= 0x41 && code <= 0x5a) ||
+    (code >= 0x61 && code <= 0x7a);
+  return isPlain ? String.fromCharCode(code) : `\\u{${code.toString(16)}}`;
+}
+
+/** The JavaScript character class for a set, and whether it needs the `v` flag. */
+export function setSource(set: CharSet): { readonly source: string; readonly isNested: boolean } {
+  if (set.op !== 'items') {
+    const [a, b] = set.parts.map((part) => setSource(part).source);
+    return {
+      source: `[${set.negated ? '^' : ''}${a}${set.op === 'and' ? '&&' : ''}${b}]`,
+      isNested: true,
+    };
+  }
+  const items = set.items.map((item) =>
+    typeof item === 'string'
+      ? item
+      : item[0] === item[1]
+        ? codeSource(item[0])
+        : `${codeSource(item[0])}-${codeSource(item[1])}`,
+  );
+  return { source: `[${set.negated ? '^' : ''}${items.join('')}]`, isNested: false };
+}
+
+/** Tells whether a character belongs to a set. */
+export function setTest(set: CharSet): (code: number) => boolean {
+  const { source, isNested } = setSource(set);
+  const regex = new RegExp(source, isNested ? 'v' : 'u');
+  const known = new Map<number, boolean>();
+  return (code) => {
+    let result = known.get(code);
+    if (result === undefined) {
+      result = regex.test(String.fromCodePoint(code));
+      known.set(code, result);
+    }
+    return result;
+  };
+}
+
+/** How upper and lower case letters are treated: apart, equal in ASCII, or equal everywhere. */
+export type CaseFolding = 'none' | 'ascii' | 'unicode';
+
+function isLetter(code: number): boolean {
+  return (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a);
+}
+
+export function foldCode(code: number): number {
+  return toLowerCode(toUpperCode(code));
+}
+
+/** One character together with those that differ from it only in case. */
+export function singleSet(code: number, folding: CaseFolding): CharSet {
+  if (folding === 'none' || (folding === 'ascii' && !isLetter(code))) {
+    return setOf([code, code]);
+  }
+  if (folding === 'ascii') {
+    const lower = code | 0x20;
+    return setOf([lower - 32, lower - 32], [lower, lower]);
+  }
+  const folded = foldCode(code);
+  const same = charactersWithCase().filter((other) => foldCode(other) === folded);
+  return setOf(...[...new Set([folded, ...same])].map((other): SetItem => [other, other]));
+}
+
+/** A range of characters together with those that differ from one in it only in case. */
+export function rangeSet(low: number, high: number, folding: CaseFolding): CharSet {
+  const items: SetItem[] = [[low, high]];
+  const isInside = (code: number) => code >= low && code <= high;
+  if (folding === 'ascii') {
+    for (let code = 0x41; code <= 0x7a; code++) {
+      if (isLetter(code) && !isInside(code) && isInside(code ^ 0x20)) {
+        items.push([code, code]);
+      }
+    }
+  } else if (folding === 'unicode') {
+    for (const code of charactersWithCase()) {
+      if (!isInside(code) && (isInside(toUpperCode(code)) || isInside(foldCode(code)))) {
+        items.push([code, code]);
+      }
+    }
+  }
+  return setOf(...items);
+}

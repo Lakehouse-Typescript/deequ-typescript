@@ -138,7 +138,8 @@ function floatingArithmetic(
       nulls = nullsWhereZero(b, nulls);
       for (let i = 0; i < length; i++) {
         const rest = a[i] % b[i];
-        values[i] = rest < 0 ? (rest + b[i]) % b[i] : rest;
+        const sum = type.name === 'float' ? Math.fround(rest + b[i]) : rest + b[i];
+        values[i] = rest < 0 ? sum % b[i] : rest;
       }
   }
   if (type.name === 'float') {
@@ -182,7 +183,7 @@ function intArithmetic(
       nulls = nullsWhereZero(b, nulls);
       for (let i = 0; i < length; i++) {
         const rest = b[i] === 0 ? 0 : a[i] % b[i];
-        values[i] = (op === 'pmod' && rest < 0 ? (rest + b[i]) % b[i] : rest) + 0;
+        values[i] = (op === 'pmod' && rest < 0 ? ((rest + b[i]) | 0) % b[i] : rest) + 0;
       }
       break;
     default:
@@ -227,7 +228,7 @@ function longArithmetic(
           return null;
         }
         const rest = a % b;
-        return wideCell(rest < 0n ? (rest + b) % b : rest);
+        return wideCell(rest < 0n ? BigInt.asIntN(64, rest + b) % b : rest);
       }
     }
   });
@@ -267,7 +268,7 @@ function safeLongArithmetic(
       nulls = nullsWhereZero(b, nulls);
       for (let i = 0; i < length; i++) {
         const rest = b[i] === 0 ? 0 : a[i] % b[i];
-        values[i] = (op === 'pmod' && rest < 0 ? (rest + b[i]) % b[i] : rest) + 0;
+        values[i] = (op === 'pmod' && rest < 0 && b[i] > 0 ? rest + b[i] : rest) + 0;
       }
   }
   return new NumberVector(type, values, nulls);
