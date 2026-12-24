@@ -131,7 +131,7 @@ function limits(starts: Uint8Array): [Int32Array, Int32Array] {
 }
 
 /** Adds the results of window functions to the rows. */
-export class WindowPlan extends Plan {
+class WindowPlan extends Plan {
   readonly #windows: readonly WindowColumn[];
 
   constructor(input: Plan, windows: readonly WindowColumn[], types: readonly DataType[]) {
@@ -171,6 +171,23 @@ export class WindowPlan extends Plan {
     }
     yield { length: batch.length, vectors };
   }
+}
+
+/** Computes window functions; those that read the results of others come in later steps. */
+export function planWindows(
+  input: Plan,
+  windows: readonly WindowColumn[],
+  types: readonly DataType[],
+): Plan {
+  const steps: WindowColumn[][] = [];
+  const stepOf = new Map<number, number>();
+  for (const window of windows) {
+    const inner = [...columnsOf(expressionsOf(window))].map((column) => stepOf.get(column) ?? -1);
+    const step = Math.max(-1, ...inner) + 1;
+    stepOf.set(window.column, step);
+    (steps[step] ??= []).push(window);
+  }
+  return steps.reduce((plan, step) => new WindowPlan(plan, step, types), input);
 }
 
 function expressionsOf({ partition, order, args }: WindowColumn): readonly Expression[] {
@@ -242,15 +259,23 @@ interface BoundKernel {
   readonly key?: string;
 }
 
-function resolveSpec(spec: WindowSpec, windows: ReadonlyMap<string, WindowSpec>): WindowSpec {
+function resolveSpec(
+  spec: WindowSpec,
+  windows: ReadonlyMap<string, WindowSpec>,
+  known: readonly string[] = [],
+): WindowSpec {
   if (spec.name === undefined) {
     return spec;
   }
-  const base = windows.get(spec.name.toLowerCase());
+  const name = spec.name.toLowerCase();
+  if (known.includes(name)) {
+    throw new SqlError(`The window ${spec.name} is defined by itself`);
+  }
+  const base = windows.get(name);
   if (!base) {
     throw new SqlError(`There is no window named ${spec.name}`);
   }
-  const { partitionBy, orderBy, frame } = resolveSpec(base, windows);
+  const { partitionBy, orderBy, frame } = resolveSpec(base, windows, [...known, name]);
   return {
     partitionBy: spec.partitionBy.length > 0 ? spec.partitionBy : partitionBy,
     orderBy: spec.orderBy.length > 0 ? spec.orderBy : orderBy,

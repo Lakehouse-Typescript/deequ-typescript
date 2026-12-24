@@ -131,7 +131,7 @@ describe('window functions: over groups', () => {
   );
 });
 
-describe('window functions: frames at the end and beyond the limits of a type', () => {
+describe('window functions: frames at the limits', () => {
   check(
     `
       SELECT id, sum(amount) OVER rest AS s, max(item) OVER after AS m FROM sales
@@ -186,5 +186,33 @@ describe('window functions: frames at the end and beyond the limits of a type', 
       FROM VALUES (2147483647), (2147483646), (1) AS t(x) ORDER BY x
     `,
     [[1, 1], [2147483646, 2147483646], [2147483647, null]],
+  );
+});
+
+describe('window functions: inside windows', () => {
+  check(
+    `
+      SELECT id, max(row_number() OVER (ORDER BY id)) OVER (PARTITION BY shop) AS last,
+        sum(lag(amount, 1, 0) OVER (ORDER BY id)) OVER (ORDER BY id) AS before FROM sales ORDER BY id
+    `,
+    [[1, 6, 0], [2, 6, 3], [3, 4, 4], [4, 4, 4], [5, 5, 6], [6, 6, 11], [7, 7, 14]],
+  );
+  check(
+    `
+      SELECT shop, max(sum(count(*)) OVER (ORDER BY shop)) OVER () AS n,
+        rank() OVER (ORDER BY sum(max(id)) OVER (PARTITION BY shop IS NULL) DESC) AS r
+      FROM sales GROUP BY shop ORDER BY shop
+    `,
+    [[null, 7, 4], ['north', 7, 1], ['south', 7, 1], ['west', 7, 1]],
+  );
+  check(
+    `
+      SELECT shop, row_number() OVER w AS n FROM sales GROUP BY shop
+      WINDOW w AS (
+        ORDER BY max(amount) > 9, min(amount) > 9, sum(id) > 99, min(id) > 9,
+          transform(array(0), x -> x - max(id))
+      ) ORDER BY n
+    `,
+    [['west', 1], ['north', 2], [null, 3], ['south', 4]],
   );
 });

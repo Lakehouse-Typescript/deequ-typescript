@@ -84,6 +84,8 @@ describe('windows that are not possible', () => {
       'The start of a window frame must be before its end',
     'SELECT sum(id) OVER (ORDER BY shop RANGE 1 PRECEDING) FROM sales':
       'A window ordered by STRING cannot have offsets of INT',
+    'SELECT sum(id) OVER a FROM sales WINDOW a AS (b), b AS (a)':
+      'The window a is defined by itself',
   });
 });
 

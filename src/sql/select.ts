@@ -43,8 +43,8 @@ import {
   bindWindow,
   isWindowOnly,
   type OrderKey,
+  planWindows,
   type WindowColumn,
-  WindowPlan,
 } from './windows.ts';
 
 /** What a SELECT needs from the query around it. */
@@ -245,8 +245,12 @@ class SelectBinder {
   }
 
   #countComputed(items: readonly Item[]): number {
-    const { having, groupBy } = this.#body;
+    const { having, groupBy, windows } = this.#body;
     const exprs = [
+      ...[...windows.values()].flatMap(({ partitionBy, orderBy }) => [
+        ...partitionBy,
+        ...orderBy.map(({ expr }) => expr),
+      ]),
       ...items.flatMap((item) => ('expr' in item ? [item.expr] : [])),
       ...(having ? [having] : []),
       ...this.#orderBy.map(({ expr }) => expr),
@@ -449,14 +453,12 @@ class SelectBinder {
   }
 
   #window(call: CallExpr, binder: Binder): Expression {
-    if (this.#isInWindow) {
-      throw new SqlError('A window function cannot be the argument of another one');
-    }
+    const isNested = this.#isInWindow;
     this.#isInWindow = true;
     const bound = bindWindow(call, binder, this.#body.windows, (inner) =>
       isAggregate(inner.name) ? resolveAggregate(inner, binder) : undefined,
     );
-    this.#isInWindow = false;
+    this.#isInWindow = isNested;
     this.#checkGrouped([
       ...bound.args,
       ...bound.partition,
@@ -650,10 +652,7 @@ export function planSelect(select: BoundSelect, options: PlanOptions = {}): Plan
     const grouping = { ...select.grouping, keys: [...select.grouping.keys, ...added] };
     plan = new AggregatePlan(plan, grouping, types);
   }
-  plan = filtered(plan, having);
-  if (windows.length > 0) {
-    plan = new WindowPlan(plan, windows, types);
-  }
+  plan = planWindows(filtered(plan, having), windows, types);
   const outputs = [
     ...items.map(({ expression }) => expression),
     ...added.map(({ expression, column }) => new ColumnReference(column, 'key', expression.type)),
