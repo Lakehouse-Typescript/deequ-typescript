@@ -10,11 +10,17 @@ import { runAnalyzers } from '../runners/analysis-runner.ts';
 import { type DataType, type Field, sqlTypeName } from '../types/data-type.ts';
 import { Schema, type SchemaInput } from '../types/schema.ts';
 
+/** Something that does not fit the columns. */
+export interface ApplicabilityFailure {
+  /** The name of the analyzer or constraint. */
+  readonly name: string;
+  readonly error: DeequError;
+}
+
 /** Whether analyzers can work with data of some schema. */
 export interface AnalyzersApplicability {
   readonly isApplicable: boolean;
-  /** What does not fit, by the name of the analyzer or constraint. */
-  readonly failures: readonly (readonly [name: string, error: DeequError])[];
+  readonly failures: readonly ApplicabilityFailure[];
 }
 
 /** Whether a check can work with data of some schema. */
@@ -58,7 +64,7 @@ function summary(
 ): AnalyzersApplicability {
   const failures = items.flatMap(([named, analyzer]) => {
     const metric = analyzer && metrics.metric<Metric>(analyzer);
-    return metric === undefined || metric.success ? [] : [[String(named), metric.error] as const];
+    return metric === undefined || metric.success ? [] : [{ name: String(named), error: metric.error }];
   });
   return { isApplicable: failures.length === 0, failures };
 }

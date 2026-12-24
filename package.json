@@ -41,9 +41,10 @@
     "clean": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\"",
     "build": "npm run clean && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "lint": "oxlint src test",
+    "lint": "oxlint src test examples scripts",
     "test": "node --experimental-strip-types --test \"test/**/*.test.ts\"",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "docs:check": "npm run build && node --experimental-strip-types --no-warnings scripts/check-docs.ts"
   },
   "peerDependencies": {
     "parquet-typescript": ">=0.2.0"

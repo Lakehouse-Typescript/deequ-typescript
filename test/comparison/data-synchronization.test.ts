@@ -70,7 +70,7 @@ test('column match: a ratio below the limit', async () => {
     status: 'failed',
     errorMessage:
       'Data Synchronization Comparison Metric Value: 0.6666666666666666 does not meet the ' +
-      'constraintrequirement.',
+      'constraint requirement.',
     passedCount: 4,
     totalCount: 6,
   });
@@ -121,7 +121,7 @@ test('column match: empty datasets', async () => {
   assert.deepEqual(await columnMatch(empty, empty, { id: 'id' }, (ratio) => ratio >= 0), {
     status: 'failed',
     errorMessage:
-      'Data Synchronization Comparison Metric Value: NaN does not meet the constraintrequirement.',
+      'Data Synchronization Comparison Metric Value: NaN does not meet the constraint requirement.',
     passedCount: 0,
     totalCount: 0,
   });

@@ -1,1 +1,159 @@
 # deequ-typescript
+
+Unit tests for data, in TypeScript. This package brings [Deequ](https://github.com/awslabs/deequ),
+Amazon's data quality library, to Node.js and the browser: checks, metrics, column profiles,
+suggested constraints, anomaly detection and the DQDL rule language of AWS Glue. It has an engine of
+its own that reads data in batches and understands Spark SQL, so it runs wherever JavaScript does.
+
+[Quick start](#quick-start) · [What is inside](#what-is-inside) · [Guides](#guides) ·
+[Speed](#speed) · [Development](#development) · [License](#license)
+
+## Quick start
+
+```sh
+npm install deequ-typescript
+```
+
+Say what you expect of your data, then run the checks:
+
+```ts
+import { Check, Dataset, VerificationSuite } from 'deequ-typescript';
+
+interface Item {
+  id: number;
+  name: string | null;
+  priority: 'high' | 'low' | null;
+  numViews: number;
+}
+
+const items = Dataset.fromRows<Item>([
+  { id: 1, name: 'Thingy A', priority: 'high', numViews: 0 },
+  { id: 2, name: 'Thingy B', priority: null, numViews: 0 },
+  { id: 3, name: null, priority: 'low', numViews: 5 },
+  { id: 4, name: 'Thingy D', priority: 'low', numViews: 10 },
+  { id: 5, name: 'Thingy E', priority: 'high', numViews: 12 },
+]);
+
+const result = await new VerificationSuite()
+  .onData(items)
+  .addCheck(
+    new Check('error', 'items')
+      .hasSize((size) => size === 5)
+      .isUnique('id')
+      .isComplete('name')
+      .isContainedIn('priority', ['high', 'low'])
+      .hasCompleteness('name', (share) => share >= 0.9, {
+        where: 'numViews > 0',
+        hint: 'names come from the catalog',
+      }),
+  )
+  .run();
+
+console.log(result.status);
+for (const { constraint, message } of result.failures) {
+  console.log(`${constraint}: ${message}`);
+}
+```
+
+```text
+error
+CompletenessConstraint(Completeness(name,None,None)): Value: 0.8 does not meet the constraint requirement!
+CompletenessConstraint(Completeness(name,Some(numViews > 0),None)): Value: 0.6666666666666666 does not meet the constraint requirement! names come from the catalog
+```
+
+The compiler knows the columns of `Item`: `isComplete('nmae')` is a type error.
+
+The same rules in DQDL, for example from a file that is shared with AWS Glue:
+
+```ts
+import { Dataset } from 'deequ-typescript';
+import { EvaluateDataQuality } from 'deequ-typescript/dqdl';
+
+const items = [
+  { id: 1, name: 'Thingy A', priority: 'high' },
+  { id: 2, name: null, priority: 'low' },
+];
+const outcomes = await EvaluateDataQuality.process(
+  Dataset.fromRows(items),
+  `Rules = [
+     RowCount = 2,
+     IsUnique "id",
+     IsComplete "name",
+     ColumnValues "priority" in ["high", "low"]
+   ]`,
+);
+for (const { rule, outcome } of outcomes) {
+  console.log(outcome, String(rule));
+}
+```
+
+```text
+passed RowCount = 2
+passed IsUnique "id"
+failed IsComplete "name"
+passed ColumnValues "priority" in ["high","low"]
+```
+
+## What is inside
+
+- **Checks**: more than 50 kinds of constraints, with SQL conditions such as
+  `satisfies('price * amount < 1000', 'order value')`, and outcomes for every row.
+- **Metrics**: Deequ's analyzers, computed together in one pass over the data. Their states can be
+  saved and merged, so that metrics of growing or partitioned data stay up to date.
+- **Profiles and suggestions**: what is in each column, and which checks fit it.
+- **Anomaly detection**: checks that compare a metric with its history in a repository.
+- **DQDL**: rules for tables, columns, rows and other datasets, composite rules, labels and variables.
+- **Comparison** of datasets: matching rows, referential integrity, row counts and schemas.
+- **Data** from objects, columns, streams, CSV and Parquet, in memory or read in batches.
+- **Exchange with Deequ**: metric and state files can be read by Deequ on Spark, and the other way
+  round.
+
+Names, metrics and messages are those of Deequ 2.1.0, and SQL follows Spark 3.5. Deequ's own test
+cases are part of the test suite, and results are compared with the original on random data.
+
+## Guides
+
+- [Data](docs/data.md): objects, columns, streams, CSV and Parquet files, types and time zones
+- [Checks](docs/checks.md): all constraints, conditions, row-level results
+- [Metrics](docs/metrics.md): analyzers, states, repositories, analyzers of your own
+- [Profiles and suggestions](docs/profiles.md)
+- [Anomaly detection](docs/anomalies.md)
+- [DQDL rules](docs/dqdl.md)
+- [Comparing datasets](docs/comparison.md)
+- [SQL](docs/sql.md): what conditions and queries can contain
+- [Coming from Deequ in Scala or Python](docs/from-deequ.md)
+
+The folder [examples](examples) holds Deequ's examples as TypeScript programs.
+
+## Speed
+
+Seconds for 5 million rows with six columns, on 4 cores of a cloud machine with Node.js 22. Deequ
+runs on Spark 3.5.8 with 4 threads and reads the same Parquet files; times are the best of several
+runs, without the start of Spark.
+
+| Work                                 | From memory | From Parquet | Deequ on Spark |
+| ------------------------------------ | ----------: | -----------: | -------------: |
+| 12 metrics in one pass               |         0.9 |          3.2 |            0.9 |
+| E-mail pattern                       |         0.3 |          1.7 |            1.0 |
+| Median and KLL sketch                |         0.9 |          1.6 |            4.3 |
+| Uniqueness, entropy, distinct counts |         4.5 |          6.8 |            2.9 |
+| Profile of all columns               |         3.7 |          9.0 |           83.6 |
+| 7 DQDL rules                         |         1.0 |          2.9 |            0.8 |
+
+## Development
+
+```sh
+npm install
+npm test
+npm run typecheck
+npm run lint
+npm run docs:check
+```
+
+`npm run docs:check` runs every code block of these pages and compares what it prints.
+
+## License
+
+Apache-2.0. This package is derived from [Deequ](https://github.com/awslabs/deequ) and
+[DQDL](https://github.com/awslabs/dqdl) by Amazon, Apache Spark and Breeze; see [NOTICE](NOTICE).
+"Deequ" and "AWS Glue" are names of Amazon's products; this is an independent project.

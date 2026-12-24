@@ -28,9 +28,9 @@ describe('applicability of checks', () => {
     assert.equal(result.isApplicable, codes.length === 0);
     assert.deepEqual([...result.constraintApplicabilities.keys()], tested.constraints);
     assert.deepEqual([...result.constraintApplicabilities.values()], applicable);
-    assert.deepEqual(result.failures.map(([, { code }]) => code), codes);
+    assert.deepEqual(result.failures.map(({ error }) => error.code), codes);
     const failed = tested.constraints.filter((_, i) => !applicable[i]);
-    assert.deepEqual(result.failures.map(([name]) => name), failed.map(String));
+    assert.deepEqual(result.failures.map(({ name }) => name), failed.map(String));
   }
 
   test('checks that fit', async () => {
@@ -67,7 +67,7 @@ describe('applicability of analyzers', () => {
   async function testAnalyzers(analyzers: Analyzer[], codes: DeequErrorCode[]): Promise<void> {
     const { isApplicable, failures } = await suite.areAnalyzersApplicableToData(analyzers, SCHEMA);
     assert.equal(isApplicable, codes.length === 0);
-    assert.deepEqual(failures.map(([, { code }]) => code), codes);
+    assert.deepEqual(failures.map(({ error }) => error.code), codes);
   }
 
   test('analyzers that fit', async () => {

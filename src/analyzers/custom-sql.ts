@@ -1,4 +1,5 @@
 import type { Dataset } from '../data/dataset.ts';
+import { asDatasets, type Tables } from '../data/run-sql.ts';
 import { DeequError, messageOf, SqlError } from '../errors.ts';
 import { type DoubleMetric, doubleMetric, failed, succeeded } from '../metrics/metric.ts';
 import { castVector } from '../sql/cast.ts';
@@ -30,7 +31,7 @@ export interface CustomSqlOptions {
   /** The instance of the metric, to tell several statements apart. Default: `*`. */
   readonly disambiguator?: string;
   /** Other datasets the statement reads, by the names it uses. */
-  readonly tables?: Readonly<Record<string, Dataset<any>>>;
+  readonly tables?: Tables;
 }
 
 /**
@@ -40,7 +41,7 @@ export interface CustomSqlOptions {
 export class CustomSql extends Analyzer<CustomSqlState, DoubleMetric, never> {
   readonly expression: string;
   readonly disambiguator: string;
-  readonly tables: Readonly<Record<string, Dataset<any>>>;
+  readonly tables: Tables;
   readonly columns = [];
 
   constructor(expression: string, options: CustomSqlOptions = {}) {
@@ -52,7 +53,7 @@ export class CustomSql extends Analyzer<CustomSqlState, DoubleMetric, never> {
 
   async computeStateFrom(data: Dataset<any>): Promise<CustomSqlState> {
     const { schema, batch } = await runQuery(this.expression, {
-      tables: { ...this.tables, primary: data },
+      tables: { ...asDatasets(this.tables), primary: data },
       timeZone: data.timeZone,
     });
     if (schema.length !== 1) {

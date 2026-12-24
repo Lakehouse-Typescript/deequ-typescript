@@ -7,6 +7,7 @@ export {
   type ParquetSource,
   type RangeSource,
 } from './data/parquet.ts';
+export { runSql, type Tables } from './data/run-sql.ts';
 export { Schema, type SchemaInput } from './types/schema.ts';
 export type { DataType as ColumnType, Field } from './types/data-type.ts';
 export { DeequError, type DeequErrorCode, SqlError } from './errors.ts';
@@ -18,7 +19,11 @@ export {
   VerificationSuite,
 } from './verification/suite.ts';
 export type { CheckResultRow, VerificationResult } from './verification/result.ts';
-export type { AnalyzersApplicability, CheckApplicability } from './verification/applicability.ts';
+export type {
+  AnalyzersApplicability,
+  ApplicabilityFailure,
+  CheckApplicability,
+} from './verification/applicability.ts';
 export * from './checks/index.ts';
 export * from './constraints/index.ts';
 export * from './analyzers/index.ts';

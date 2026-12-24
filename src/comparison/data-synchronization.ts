@@ -74,7 +74,7 @@ export const DataSynchronization = {
     }
     const errorMessage =
       `Data Synchronization Comparison Metric Value: ${formatDouble(ratio)} ` +
-      'does not meet the constraintrequirement.';
+      'does not meet the constraint requirement.';
     return { status: 'failed', errorMessage, passedCount, totalCount };
   },
 
