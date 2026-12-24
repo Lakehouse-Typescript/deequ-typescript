@@ -98,6 +98,7 @@ function stringPromotion(a: DataType, b: DataType): DataType | undefined {
     : undefined;
 }
 
+/** The type for the values of both, which may lose digits or turn values into strings. */
 export function widerTypeForTwo(a: DataType, b: DataType): DataType | undefined {
   return (
     tightestCommonType(a, b) ??
@@ -167,6 +168,7 @@ export type Expected =
   | { readonly exactly: Expected }
   | readonly Expected[];
 
+/** Whether a function takes an argument of a type as it is. */
 export function accepts(expected: Expected, type: DataType): boolean {
   if (typeof expected === 'string') {
     switch (expected) {

@@ -27,6 +27,7 @@ import {
   SAFE_DIGITS,
 } from './decimal.ts';
 
+/** The operators for numbers. */
 export type ArithmeticOperator = '+' | '-' | '*' | '/' | '%' | 'div' | 'pmod';
 
 const MAX_SAFE = Number.MAX_SAFE_INTEGER;

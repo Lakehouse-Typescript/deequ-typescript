@@ -36,6 +36,7 @@ export function compareNumbers(a: number | bigint, b: number | bigint): number {
   return aIsNaN === (b !== b) ? 0 : aIsNaN ? 1 : -1;
 }
 
+/** The order of two byte arrays, byte by byte without signs. */
 export function compareBytes(a: Uint8Array, b: Uint8Array): number {
   const length = Math.min(a.length, b.length);
   for (let i = 0; i < length; i++) {

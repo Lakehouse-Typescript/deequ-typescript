@@ -56,6 +56,7 @@ export function sliceBatch(batch: Batch, start: number, end: number): Batch {
   return { length: last - start, vectors };
 }
 
+/** Cuts a batch into batches of at most `size` rows. */
 export function splitBatch(batch: Batch, size: number): Batch[] {
   const parts: Batch[] = [];
   for (let start = 0; start < batch.length; start += size) {

@@ -792,10 +792,12 @@ function checkArity(name: string, count: number, [least, most]: readonly [number
   }
 }
 
+/** NOT of a condition. */
 export function negation(value: Expression): Expression {
   return new VectorExpression('not', [value], BOOLEAN, ([vector]) => not(vector));
 }
 
+/** `IS NULL`, or `IS NOT NULL` when negated. */
 export function nullTest(value: Expression, negated: boolean): Expression {
   return new VectorExpression(negated ? 'isnotnull' : 'isnull', [value], BOOLEAN, ([vector]) =>
     isNull(vector, negated),

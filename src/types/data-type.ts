@@ -16,6 +16,7 @@ export type SimpleTypeName =
   | 'timestamp'
   | 'timestamp_ntz';
 
+/** A type without parameters. */
 export interface SimpleType<N extends SimpleTypeName = SimpleTypeName> {
   readonly name: N;
 }
@@ -27,11 +28,13 @@ export interface DecimalType {
   readonly scale: number;
 }
 
+/** The type of lists whose items all have one type. */
 export interface ArrayType {
   readonly name: 'array';
   readonly element: DataType;
 }
 
+/** The type of maps from keys to values. */
 export interface MapType {
   readonly name: 'map';
   readonly key: DataType;
@@ -42,9 +45,11 @@ export interface MapType {
 export interface Field {
   readonly name: string;
   readonly type: DataType;
+  /** False for a column that never holds NULL. */
   readonly nullable: boolean;
 }
 
+/** The type of values with named fields. */
 export interface StructType {
   readonly name: 'struct';
   readonly fields: readonly Field[];
@@ -69,22 +74,37 @@ function simple<N extends SimpleTypeName>(name: N): SimpleType<N> {
   return Object.freeze({ name });
 }
 
+/** The type of a column that holds nothing but NULL. */
 export const NULL = simple('null');
+/** BOOLEAN: true or false. */
 export const BOOLEAN = simple('boolean');
+/** TINYINT: whole numbers of 8 bits. */
 export const BYTE = simple('byte');
+/** SMALLINT: whole numbers of 16 bits. */
 export const SHORT = simple('short');
+/** INT: whole numbers of 32 bits. */
 export const INTEGER = simple('integer');
+/** BIGINT: whole numbers of 64 bits. */
 export const LONG = simple('long');
+/** FLOAT: numbers of 32 bits. */
 export const FLOAT = simple('float');
+/** DOUBLE: numbers of 64 bits, as in JavaScript. */
 export const DOUBLE = simple('double');
+/** STRING: texts. */
 export const STRING = simple('string');
+/** BINARY: bytes. */
 export const BINARY = simple('binary');
+/** DATE: days without a time. */
 export const DATE = simple('date');
+/** TIMESTAMP: moments, which SQL shows in a time zone. */
 export const TIMESTAMP = simple('timestamp');
+/** TIMESTAMP_NTZ: what a clock on a wall shows, in no particular time zone. */
 export const TIMESTAMP_NTZ = simple('timestamp_ntz');
 
+/** The most digits that a decimal can have. */
 export const MAX_PRECISION = 38;
 
+/** The type of numbers with `precision` digits, `scale` of them after the point. */
 export function decimal(precision = 10, scale = 0): DecimalType {
   if (
     !Number.isInteger(precision) ||
@@ -101,24 +121,30 @@ export function decimal(precision = 10, scale = 0): DecimalType {
   return Object.freeze({ name: 'decimal', precision, scale });
 }
 
+/** The type of arrays of an item type. */
 export function arrayOf(element: DataType): ArrayType {
   return Object.freeze({ name: 'array', element });
 }
 
+/** The type of maps from one type to another. */
 export function mapOf(key: DataType, value: DataType): MapType {
   return Object.freeze({ name: 'map', key, value });
 }
 
+/** The type of structs with these fields. */
 export function structOf(fields: readonly Field[]): StructType {
   return Object.freeze({ name: 'struct', fields: Object.freeze([...fields]) });
 }
 
+/** The type of intervals of a kind. */
 export function intervalOf(unit: IntervalType['unit']): IntervalType {
   return Object.freeze({ name: 'interval', unit });
 }
 
+/** The names of the types for whole numbers. */
 export type IntegralTypeName = 'byte' | 'short' | 'integer' | 'long';
 
+/** Whether the values are whole numbers of a fixed size. */
 export function isIntegral(type: DataType): type is SimpleType<IntegralTypeName> {
   switch (type.name) {
     case 'byte':
@@ -131,16 +157,19 @@ export function isIntegral(type: DataType): type is SimpleType<IntegralTypeName>
   }
 }
 
+/** Whether the values are floating point numbers. */
 export function isFloating(type: DataType): type is SimpleType<'float' | 'double'> {
   return type.name === 'float' || type.name === 'double';
 }
 
+/** Whether the values are numbers of any kind. */
 export function isNumeric(
   type: DataType,
 ): type is SimpleType<IntegralTypeName | 'float' | 'double'> | DecimalType {
   return isIntegral(type) || isFloating(type) || type.name === 'decimal';
 }
 
+/** Whether the values are dates or timestamps. */
 export function isDatetime(
   type: DataType,
 ): type is SimpleType<'date' | 'timestamp' | 'timestamp_ntz'> {

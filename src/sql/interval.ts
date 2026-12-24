@@ -37,6 +37,7 @@ const UNIT_MICROS: Readonly<Record<string, bigint>> = {
   MICROSECOND: 1n,
 };
 
+/** The sum of two intervals, part by part. */
 export function addIntervals(a: IntervalCell, b: IntervalCell): IntervalCell {
   return new IntervalCell(a.months + b.months, a.days + b.days, a.microseconds + b.microseconds);
 }
@@ -136,6 +137,7 @@ function parseRange(text: string, from: string, to: string): IntervalCell | unde
   return negative ? negateInterval(sum) : sum;
 }
 
+/** The interval in the other direction. */
 export function negateInterval(value: IntervalCell): IntervalCell {
   return new IntervalCell(-value.months || 0, -value.days || 0, -value.microseconds);
 }

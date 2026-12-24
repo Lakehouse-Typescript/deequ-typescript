@@ -14,8 +14,10 @@ import {
   withoutNullType,
 } from './values.ts';
 
+/** The number of rows that are processed together unless an option says otherwise. */
 export const BATCH_SIZE = 8192;
 
+/** Checks the option for the number of rows of a batch. */
 export function batchSizeOf(batchSize = BATCH_SIZE): number {
   require(Number.isInteger(batchSize) && batchSize > 0, 'batchSize must be a positive integer');
   return batchSize;
@@ -216,6 +218,7 @@ function usedUp(): DeequError {
   );
 }
 
+/** Whether `for ... of` can go through a value. */
 export function isIterable(value: unknown): value is Iterable<unknown> {
   return typeof (value as Iterable<unknown> | null | undefined)?.[Symbol.iterator] === 'function';
 }

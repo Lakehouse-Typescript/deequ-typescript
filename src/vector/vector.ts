@@ -79,6 +79,7 @@ export class BigIntVector {
   }
 }
 
+/** Booleans, stored as 1 for true and 0 for false. */
 export class BooleanVector {
   readonly kind = 'boolean';
   readonly type: DataType;
@@ -135,6 +136,7 @@ export interface Batch {
   readonly vectors: readonly Vector[];
 }
 
+/** The ways in which vectors store their values. */
 export type VectorKind = Vector['kind'];
 
 /** Whether values of the type are integers that may outgrow a JavaScript number. */
@@ -156,6 +158,7 @@ export function wideCell(value: bigint): number | bigint {
   return Number.isSafeInteger(number) ? number : value;
 }
 
+/** The value in a row. */
 export function cellAt(vector: Vector, row: number): Cell {
   if (vector.nulls !== null && vector.nulls[row] === 1) {
     return null;
@@ -304,6 +307,7 @@ export function kindOf(type: DataType): Exclude<VectorKind, 'bigint'> {
   }
 }
 
+/** A vector with the given cells. */
 export function vectorOf(type: DataType, cells: readonly Cell[]): Vector {
   const builder = new VectorBuilder(type, cells.length);
   for (const cell of cells) {

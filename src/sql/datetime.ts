@@ -1,9 +1,12 @@
 import { wideCell } from '../vector/vector.ts';
 
+/** The number of microseconds in a second. */
 export const MICROS_PER_SECOND = 1_000_000;
+/** The number of microseconds in a day of 24 hours. */
 export const MICROS_PER_DAY = 86_400_000_000;
 const MICROS_PER_DAY_BIG = 86_400_000_000n;
 
+/** A day in the calendar; months and days start at 1. */
 export interface CivilDate {
   readonly year: number;
   readonly month: number;
@@ -21,6 +24,7 @@ export function daysFromCivil(year: number, month: number, day: number): number 
   return era * 146_097 + dayOfEra - 719_468;
 }
 
+/** The date that is a number of days after 1970-01-01. */
 export function civilFromDays(days: number): CivilDate {
   const z = days + 719_468;
   const era = Math.floor(z / 146_097);
@@ -40,10 +44,12 @@ export function civilFromDays(days: number): CivilDate {
   return { year: yearOfEra + era * 400 + (month <= 2 ? 1 : 0), month, day };
 }
 
+/** Whether February has 29 days. */
 export function isLeapYear(year: number): boolean {
   return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
 }
 
+/** The number of days in a month. */
 export function daysInMonth(year: number, month: number): number {
   if (month === 2) {
     return isLeapYear(year) ? 29 : 28;
@@ -51,10 +57,12 @@ export function daysInMonth(year: number, month: number): number {
   return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
 }
 
+/** Whether a date exists. */
 export function isValidDate(year: number, month: number, day: number): boolean {
   return month >= 1 && month <= 12 && day >= 1 && day <= daysInMonth(year, month);
 }
 
+/** Days since 1970-01-01 and the microseconds of the day. */
 export interface DayAndMicros {
   readonly days: number;
   readonly micros: number;
@@ -156,6 +164,7 @@ class RegionZone implements TimeZone {
   }
 }
 
+/** The time zone without an offset. */
 export const UTC: TimeZone = new FixedZone('UTC', 0);
 
 /** The zones Java knows by three letters. */
@@ -319,6 +328,7 @@ export function parseDate(text: string): number | null {
   return isValidDate(year, month, day) ? daysFromCivil(year, month, day) : null;
 }
 
+/** The parts of a text with a timestamp. */
 export interface ParsedTimestamp {
   /** Undefined when the text holds only a time of day. */
   readonly days: number | undefined;
@@ -480,6 +490,7 @@ function formatYear(year: number): string {
   return year > 9999 ? `+${year}` : pad(year, 4);
 }
 
+/** A date as `yyyy-MM-dd`. */
 export function formatDate(days: number): string {
   const { year, month, day } = civilFromDays(days);
   return `${formatYear(year)}-${pad(month, 2)}-${pad(day, 2)}`;
@@ -498,6 +509,7 @@ export function formatLocalMicros(value: number | bigint): string {
   return `${formatDate(days)} ${time}${suffix}`;
 }
 
+/** What the clock in a zone shows at an instant, as `yyyy-MM-dd HH:mm:ss[.ffffff]`. */
 export function formatTimestamp(value: number | bigint, zone: TimeZone): string {
   return formatLocalMicros(toLocalMicros(value, zone));
 }

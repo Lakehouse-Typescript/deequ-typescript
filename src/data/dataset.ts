@@ -75,7 +75,9 @@ interface Step {
  * {@link Dataset.where} return new ones and read their source only when results are needed.
  */
 export class Dataset<Row extends object = AnyRow> {
+  /** The names and types of the columns. */
   readonly schema: Schema;
+  /** The zone in which SQL reads and shows timestamps. */
   readonly timeZone: TimeZone;
   readonly #source: Source;
   /** The columns that were looked up, if somebody wants to know. */
@@ -172,6 +174,7 @@ export class Dataset<Row extends object = AnyRow> {
     text: string,
     options: CsvOptions & { readonly schema: Columns },
   ): Dataset<RowOf<Columns>>;
+  /** Creates a dataset from CSV text. */
   static fromCsv<Row extends object = AnyRow>(text: string, options?: CsvOptions): Dataset<Row>;
   static fromCsv(text: string, options: CsvOptions = {}): Dataset {
     const file = 'the CSV text';
@@ -611,6 +614,7 @@ export class Dataset<Row extends object = AnyRow> {
   }
 }
 
+/** The time zone with an id; UTC when none is given. */
 export function zoneOf(id: string | undefined): TimeZone {
   if (id === undefined) {
     return UTC;

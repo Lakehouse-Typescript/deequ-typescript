@@ -20,6 +20,10 @@ export function readCsvFile<const Columns extends SchemaColumns>(
   path: PathLike,
   options: CsvOptions & { readonly schema: Columns },
 ): Promise<Dataset<RowOf<Columns>>>;
+/**
+ * Creates a dataset from a CSV file, or from a folder of them as Spark writes it. The types are
+ * found by reading the whole file once, unless there is a `schema`.
+ */
 export function readCsvFile<Row extends object = AnyRow>(
   path: PathLike,
   options?: CsvOptions,

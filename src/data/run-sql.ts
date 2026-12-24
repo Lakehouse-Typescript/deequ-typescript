@@ -4,6 +4,7 @@ import { type AnyRow, Dataset, zoneOf } from './dataset.ts';
 /** The datasets that a statement reads, by the names it uses. */
 export type Tables = Readonly<Record<string, Dataset<any> | Iterable<object>>>;
 
+/** Turns arrays of rows among the tables into datasets. */
 export function asDatasets(tables: Tables): Record<string, Dataset> {
   return Object.fromEntries(
     Object.entries(tables).map(([name, data]) => [name, Dataset.from(data) as Dataset]),

@@ -6,6 +6,7 @@ for (let i = 1; i <= 80; i++) {
   POWERS.push(POWERS[i - 1] * 10n);
 }
 
+/** A power of ten. */
 export function pow10(exponent: number): bigint {
   return POWERS[exponent] ?? 10n ** BigInt(exponent);
 }
@@ -72,6 +73,7 @@ export function asciiDigits(text: string): string {
   });
 }
 
+/** A number as `unscaled / 10^scale`. */
 export interface ParsedDecimal {
   readonly unscaled: bigint;
   /** Digits after the point; negative for numbers such as 1E+5. */
@@ -123,6 +125,7 @@ export function adjustPrecisionScale(precision: number, scale: number): DecimalT
   return decimal(MAX_PRECISION, Math.max(MAX_PRECISION - integerDigits, minimumScale));
 }
 
+/** A decimal type of at most 38 digits. */
 export function boundedDecimal(precision: number, scale: number): DecimalType {
   return decimal(Math.min(precision, MAX_PRECISION), Math.min(scale, MAX_PRECISION));
 }

@@ -126,6 +126,7 @@ export function withoutNullType(type: DataType): DataType {
   }
 }
 
+/** Turns a JavaScript value into a cell, or throws when it does not fit the type. */
 export type ToCell = (value: unknown) => Cell;
 
 const INTEGER_LIMITS: Readonly<Record<string, number>> = {

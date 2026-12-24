@@ -16,6 +16,7 @@ import { cellKey, compareCells, compareStrings } from './compare.ts';
 import { booleanVector } from './expression.ts';
 import { JavaRegex } from './java-regex.ts';
 
+/** The operators that compare two values. */
 export type ComparisonOperator = '=' | '!=' | '<' | '<=' | '>' | '>=';
 
 /** Compares two columns of the same type. */
@@ -44,6 +45,7 @@ export function compare(op: ComparisonOperator, left: Vector, right: Vector): Ve
   return booleanVector(result, nulls);
 }
 
+/** Whether a comparison is true for values that are in this order. */
 export function holds(op: ComparisonOperator, order: number): boolean {
   switch (op) {
     case '=':
@@ -177,6 +179,7 @@ export function nullSafeEqual(left: Vector, right: Vector): Vector {
   return booleanVector(result);
 }
 
+/** AND of two columns, which is false if one side is, even when the other is NULL. */
 export function and(left: Vector, right: Vector): Vector {
   const [a, b] = [left as BooleanVector, right as BooleanVector];
   const { length } = a;
@@ -198,6 +201,7 @@ export function and(left: Vector, right: Vector): Vector {
   return booleanVector(values, nulls);
 }
 
+/** OR of two columns, which is true if one side is, even when the other is NULL. */
 export function or(left: Vector, right: Vector): Vector {
   const [a, b] = [left as BooleanVector, right as BooleanVector];
   const { length } = a;
@@ -219,6 +223,7 @@ export function or(left: Vector, right: Vector): Vector {
   return booleanVector(values, nulls);
 }
 
+/** NOT of a column; NULL stays NULL. */
 export function not(vector: Vector): Vector {
   const { values, nulls, length } = vector as BooleanVector;
   const result = new Uint8Array(length);
@@ -228,6 +233,7 @@ export function not(vector: Vector): Vector {
   return booleanVector(result, nulls);
 }
 
+/** Whether the values are NULL, or are not when negated. */
 export function isNull(vector: Vector, negated: boolean): Vector {
   const { length, nulls } = vector;
   const result = new Uint8Array(length);
@@ -348,6 +354,7 @@ export function caseWhen(
   return choose(choices, values, type);
 }
 
+/** The first value of every row that is not NULL. */
 export function coalesce(vectors: readonly Vector[], length: number, type: DataType): Vector {
   if (vectors[0].nulls === null) {
     return vectors[0];

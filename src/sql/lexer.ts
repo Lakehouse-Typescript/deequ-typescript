@@ -1,5 +1,6 @@
 import { SqlError } from '../errors.ts';
 
+/** A piece of an SQL text. */
 export interface Token {
   readonly kind: 'word' | 'quoted' | 'number' | 'string' | 'symbol' | 'end';
   /** The name of an identifier, the value of a string, or the text of any other token. */

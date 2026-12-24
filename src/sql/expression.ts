@@ -101,6 +101,7 @@ export class ColumnReference extends Expression {
   }
 }
 
+/** A value that is the same for every row. */
 export class Literal extends Expression {
   readonly type: DataType;
   readonly children: readonly Expression[] = [];
@@ -127,6 +128,7 @@ export class Literal extends Expression {
   }
 }
 
+/** A value converted to another type. */
 export class CastExpression extends Expression {
   readonly type: DataType;
   readonly children: readonly Expression[];
@@ -178,6 +180,7 @@ export class VectorExpression extends Expression {
 /** Computes one value from the values of one row. */
 export type RowKernel = (...cells: any[]) => Cell;
 
+/** How a function is computed that takes one row at a time. */
 export interface RowOptions {
   /** Call the function for NULL arguments too; without it any NULL gives NULL. */
   readonly acceptsNull?: boolean;
@@ -278,6 +281,7 @@ export function fold(expression: Expression): Expression {
   }
 }
 
+/** Converts an expression to a type, unless it has that type already. */
 export function castTo(expression: Expression, type: DataType, zone: TimeZone): Expression {
   if (sameType(expression.type, type)) {
     return expression;
@@ -308,6 +312,7 @@ export function selection(condition: Vector): Uint8Array {
   return selected;
 }
 
+/** The number of rows that are marked with 1. */
 export function countSelected(selected: Uint8Array): number {
   let count = 0;
   for (let i = 0; i < selected.length; i++) {
@@ -328,6 +333,7 @@ export function selectedRows(selected: Uint8Array): Int32Array {
   return rows;
 }
 
+/** A vector of type BOOLEAN. */
 export function booleanVector(values: Uint8Array, nulls: Nulls = null): BooleanVector {
   return new BooleanVector(BOOLEAN, values, nulls);
 }

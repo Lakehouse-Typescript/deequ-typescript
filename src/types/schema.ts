@@ -57,6 +57,7 @@ export type RowOf<Columns extends SchemaColumns> = {
 
 /** The ordered columns of a dataset. Names are looked up regardless of case, as Spark does. */
 export class Schema {
+  /** The columns in their order. */
   readonly fields: readonly Field[];
   readonly #exact = new Map<string, number>();
   readonly #folded = new Map<string, number[]>();
@@ -77,6 +78,7 @@ export class Schema {
     });
   }
 
+  /** Reads any description of columns. */
   static from(input: SchemaInput): Schema {
     if (input instanceof Schema) {
       return input;
@@ -90,10 +92,12 @@ export class Schema {
     return new Schema(fields);
   }
 
+  /** The names of the columns. */
   get names(): string[] {
     return this.fields.map((field) => field.name);
   }
 
+  /** The number of columns. */
   get length(): number {
     return this.fields.length;
   }
@@ -123,15 +127,18 @@ export class Schema {
     return this.#exact.get(name) ?? this.indexOf(name);
   }
 
+  /** Whether there is a column with this name, regardless of case. */
   has(name: string): boolean {
     return this.#folded.has(name.toLowerCase());
   }
 
+  /** The column with this name, regardless of case, if there is one. */
   field(name: string): Field | undefined {
     const index = this.indexOf(name);
     return index < 0 ? undefined : this.fields[index];
   }
 
+  /** Whether both have the same names and types; NOT NULL does not matter. */
   equals(other: Schema): boolean {
     return (
       this.length === other.length &&
@@ -142,6 +149,7 @@ export class Schema {
     );
   }
 
+  /** The columns as in `CREATE TABLE`: `id BIGINT, name STRING`. */
   toString(): string {
     return this.fields
       .map((f) => `${fieldName(f.name)} ${sqlTypeName(f.type)}${f.nullable ? '' : ' NOT NULL'}`)
