@@ -40,29 +40,32 @@ Map(2) {
 }
 ```
 
+The `dataType` is `integral`, `fractional`, `boolean`, `string`, `date`, `timestamp` or `unknown`,
+where `unknown` stands for binary data, nested values and texts that are all NULL. Every column gets
+its completeness and number of distinct values, so lists, maps and structs have a profile too.
+
 The runner has options for the rest:
 
 - `restrictToColumns(['weight'])` limits the work to some columns.
 - `withLowCardinalityHistogramThreshold(20)` sets up to how many distinct values a column gets a
   histogram; the default is 120.
-- `withKLLProfiling()` adds KLL sketches and percentiles, and `setKLLParameters` tunes them.
+- `withKLLProfiling()` adds KLL sketches and percentiles; `withKLLProfiling({ sketchSize: 4096 })`
+  makes them more precise.
 - `setPredefinedTypes({ weight: 'fractional' })` states types that are known.
 - `useRepository`, `reuseExistingResultsForKey` and `saveOrAppendResult` work as for
   [metrics](metrics.md).
 
-`profilesAsJson()` of the result writes Deequ's JSON.
+`profilesAsJson()` of the result writes Deequ's JSON, which calls dates `Unknown` and timestamps
+`String`.
 
 ## Suggested constraints
 
 `ConstraintSuggestionRunner` profiles the data and derives constraints that it satisfies:
 
 ```ts
-import { ConstraintSuggestionRunner, Rules } from 'deequ-typescript';
+import { ConstraintSuggestionRunner } from 'deequ-typescript';
 
-const suggestions = await new ConstraintSuggestionRunner()
-  .onData(shipments)
-  .addConstraintRules(Rules.DEFAULT)
-  .run();
+const suggestions = await new ConstraintSuggestionRunner().onData(shipments).run();
 
 for (const { description, codeForConstraint } of suggestions.allSuggestions) {
   console.log(`${description}\n  ${codeForConstraint}`);
@@ -101,8 +104,8 @@ console.log(status);
 success
 ```
 
-`useTrainTestSplitWithTestsetRatio(0.1)` derives the constraints from 90 % of the rows and tries
-them on the rest; `verificationResult` then tells how they did.
+The run applies `Rules.DEFAULT` unless `addConstraintRules` names others, for example
+`addConstraintRules(Rules.EXTENDED)`:
 
 | Rule set              | Suggests                                                              |
 | --------------------- | --------------------------------------------------------------------- |
@@ -113,3 +116,7 @@ them on the rest; `verificationResult` then tells how they did.
 | `Rules.EXTENDED`      | all of them                                                           |
 
 A rule of your own extends `ConstraintRule` with `shouldBeApplied` and `candidate`.
+
+`useTrainTestSplitWithTestsetRatio(0.1)` derives the constraints from 90 % of the rows and tries
+them on the rest; `verificationResult` then tells how they did. The options of the profiler, such as
+`restrictToColumns` and `useRepository`, work here as well.
