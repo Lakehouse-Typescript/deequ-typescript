@@ -16,6 +16,11 @@ function isPairAt(text: string, at: number): boolean {
   );
 }
 
+/** The characters, as the text itself if each is one UTF-16 unit. */
+export function charactersOf(text: string): ArrayLike<string> {
+  return hasPairs(text) ? Array.from(text) : text;
+}
+
 /** The number of characters. */
 export function countCharacters(text: string): number {
   let { length } = text;

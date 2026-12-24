@@ -88,6 +88,10 @@ describe('new texts from old ones', () => {
     'levenshtein(word, text)': ['17', '8', null],
     "levenshtein('kitten', 'sitting')": '3',
     "levenshtein('kitten', 'sitting', 2)": '-1',
+    "levenshtein('kitten', 'sitting', 3)": '3',
+    "levenshtein('😀a', 'b😀', 5)": '2',
+    "levenshtein(repeat('ab', 100000), repeat('ab', 100001), 5)": '2',
+    "levenshtein(repeat('ab', 100000), repeat('ba', 100000), 5)": '2',
     "mask('AbCD123-@$#')": 'XxXXnnn-@$#',
     "mask('AbCD123-@$#', 'Q', 'q', 'd', 'o')": 'QqQQdddoooo',
     "luhn_check('8112189876')": 'true',
@@ -139,12 +143,39 @@ describe('encodings', () => {
     "parse_url('https://user@x.org:81/p/q?a=1&b=2#top', 'FILE')": '/p/q?a=1&b=2',
     "parse_url('https://user@x.org:81/p/q?a=1&b=2#top', 'AUTHORITY')": 'user@x.org:81',
     "parse_url('no url', 'HOST')": null,
-    "size(sentences('Hi there! Bye.'))": '2',
+    "base64(repeat('é', 40))":
+      'w6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nD\r\n' +
+      'qcOpw6nDqcOpw6nDqcOpw6nDqcOpw6k=',
+    "hex(unbase64('YWJj\\r\\nZGVm'))": '616263646566',
+    "hex(encode('é€𝒳a', 'cp1252'))": 'E9803F61',
+    "hex(encode('é€𝒳a', 'latin1'))": 'E93F3F61',
+    "hex(encode('é€Žž', 'ISO-8859-15'))": 'E9A4B4B8',
+    "decode(x'8081E9', 'windows-1252')": '€\ufffdé',
+    "decode(x'41E9', 'us-ascii')": 'A\ufffd',
   });
   fails([
     "unbase64('a')",
     "url_decode('%')",
     "to_binary('g', 'hex')",
     "encode('a', 'utf-99')",
+    "decode(x'41', 'constructor')",
+    "to_binary('a', 'constructor')",
   ]);
+});
+
+describe('sentences', () => {
+  gives({
+    "sentences('Hi there! Good morning.')": '[[Hi, there], [Good, morning]]',
+    'sentences(word)': ['[[Hello]]', '[[Straße]]', null],
+    "sentences('')": '[]',
+    "sentences('...')": '[[]]',
+    "sentences('1,2;3 1.000,5 a.b.c')": '[[1,2, 3, 1.000,5, a.b.c]]',
+    "sentences('Well-known, a_b, a:b? Costs $5 or 5%.')":
+      '[[Well-known, a_b, a, b], [Costs, or, 5%]]',
+    "sentences('First line\\nsecond line. And 3.5 more')":
+      '[[First, line, second, line], [And, 3.5, more]]',
+    "sentences('e.g. this one. That one')": '[[e.g, this, one], [That, one]]',
+    "sentences('他说。好的 カタあ')": '[[他说], [好的, カタ, あ]]',
+    "sentences('naïve café', 'fr', 'FR')": '[[naïve, café]]',
+  });
 });

@@ -25,16 +25,38 @@ export function withSimilarName(message: string, wanted: string, names: Iterable
   return `${message}${/[.!?]$/.test(message) ? '' : '.'} Did you mean \`${name}\`?`;
 }
 
-/** The number of characters to insert, delete or replace to get from one text to the other. */
-export function editDistance(a: ArrayLike<string>, b: ArrayLike<string>): number {
-  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i++) {
-    const next = [i];
-    for (let j = 1; j <= b.length; j++) {
-      const replaced = row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1);
-      next.push(Math.min(row[j] + 1, next[j - 1] + 1, replaced));
-    }
-    row = next;
+/**
+ * The number of characters to insert, delete or replace to get from one text to the other, or -1
+ * if it is above the limit.
+ */
+export function editDistance(
+  a: ArrayLike<string>,
+  b: ArrayLike<string>,
+  limit = Number.POSITIVE_INFINITY,
+): number {
+  const [short, long] = a.length < b.length ? [a, b] : [b, a];
+  if (long.length - short.length > limit) {
+    return -1;
   }
-  return row[b.length];
+  // The distances from the first characters of `long` to all beginnings of `short`. Those that
+  // differ in length by more than the limit are too far away and need no calculation.
+  const row = Array.from({ length: short.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= long.length; i++) {
+    const from = Math.max(1, i - limit);
+    const to = Math.min(short.length, i + limit);
+    let before = row[from - 1];
+    row[from - 1] = from === 1 ? i : limit + 1;
+    let least = row[from - 1];
+    for (let j = from; j <= to; j++) {
+      const replaced = before + (long[i - 1] === short[j - 1] ? 0 : 1);
+      before = row[j];
+      row[j] = Math.min(before + 1, row[j - 1] + 1, replaced);
+      least = Math.min(least, row[j]);
+    }
+    if (least > limit) {
+      return -1;
+    }
+  }
+  const distance = row[short.length];
+  return distance > limit ? -1 : distance;
 }

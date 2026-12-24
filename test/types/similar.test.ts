@@ -27,5 +27,8 @@ describe('similar names', () => {
     assert.equal(editDistance('kitten', 'sitting'), 3);
     assert.equal(editDistance('', 'abc'), 3);
     assert.equal(editDistance('abc', 'abc'), 0);
+    assert.equal(editDistance('kitten', 'sitting', 3), 3);
+    assert.equal(editDistance('kitten', 'sitting', 2), -1);
+    assert.equal(editDistance('abc', 'abc', -1), -1);
   });
 });

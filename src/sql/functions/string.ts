@@ -18,7 +18,6 @@ import {
 } from '../../vector/vector.ts';
 import { compareBytes } from '../compare.ts';
 import {
-  castTo,
   constantValue,
   type Expression,
   Literal,
@@ -29,7 +28,9 @@ import { toTitleCode } from '../java-char.ts';
 import { testTexts } from '../predicates.ts';
 import { type FunctionContext, FunctionLibrary, implicitCast, implicitCasts } from './library.ts';
 import { checkTextLength, joinBytes, joinTexts } from './limits.ts';
+import { sentencesOf } from './sentences.ts';
 import {
+  charactersOf,
   countBytes,
   countCharacters,
   mapTexts,
@@ -323,10 +324,17 @@ library.scalarFor('translate', [STRING, STRING, STRING], STRING, () => {
       mapping = translation(from, to);
     }
     let result = '';
+    let at = 0;
+    let copied = 0;
     for (const char of text) {
-      result += mapping.get(char) ?? char;
+      const target = mapping.get(char);
+      if (target !== undefined) {
+        result += text.slice(copied, at) + target;
+        copied = at + char.length;
+      }
+      at += char.length;
     }
-    return result;
+    return copied === 0 ? text : result + text.slice(copied);
   };
 });
 
@@ -486,21 +494,14 @@ library.define('elt', {
   },
 });
 
-library.define('levenshtein', {
-  arity: [2, 3],
-  build: (given, { zone }) => {
-    const args = implicitCasts('levenshtein', given, [STRING, STRING, INTEGER], zone);
-    return new RowExpression(
-      'levenshtein',
-      args,
-      INTEGER,
-      (a: string, b: string, limit?: number) => {
-        const distance = editDistance(Array.from(a), Array.from(b));
-        return limit === undefined || distance <= limit ? distance : -1;
-      },
-    );
-  },
-});
+library.scalar(
+  'levenshtein',
+  [STRING, STRING, INTEGER],
+  INTEGER,
+  (a: string, b: string, limit?: number) =>
+    editDistance(charactersOf(a), charactersOf(b), limit),
+  { optional: 1 },
+);
 
 library.scalar('soundex', [{ exactly: STRING }], STRING, soundex);
 
@@ -572,33 +573,11 @@ function passesLuhn(text: string): boolean {
   return sum % 10 === 0;
 }
 
-library.define('sentences', {
-  arity: [1, 3],
-  build: (given, { zone }) => {
-    const args = implicitCasts('sentences', given, [STRING, STRING, STRING], zone);
-    return new RowExpression(
-      'sentences',
-      args.map((arg) => castTo(arg, STRING, zone)),
-      arrayOf(arrayOf(STRING)),
-      (text: string | null, language?: string | null, country?: string | null) =>
-        text === null ? null : sentencesOf(text, language, country),
-      { acceptsNull: true },
-    );
-  },
-});
-
-function sentencesOf(text: string, language?: string | null, country?: string | null): Cell {
-  let locale: string | undefined = language ? [language, country ?? ''].join('-') : 'en-US';
-  try {
-    locale = Intl.getCanonicalLocales(locale.replace(/-$/, ''))[0];
-  } catch {
-    locale = undefined;
-  }
-  const sentences = new Intl.Segmenter(locale, { granularity: 'sentence' });
-  const words = new Intl.Segmenter(locale, { granularity: 'word' });
-  return Array.from(sentences.segment(text), ({ segment }) =>
-    Array.from(words.segment(segment), (word) => word.segment).filter((word) =>
-      /^[\p{L}\p{Nd}]/u.test(word),
-    ),
-  );
-}
+library.scalar(
+  'sentences',
+  [STRING, STRING, STRING],
+  arrayOf(arrayOf(STRING)),
+  // Language and country make a difference in Java only for Thai.
+  (text: string | null) => (text === null ? null : sentencesOf(text)),
+  { optional: 2, acceptsNull: true },
+);
