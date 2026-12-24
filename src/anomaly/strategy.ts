@@ -1,6 +1,7 @@
 /** A data point that a strategy considers unusual. */
 export interface Anomaly {
   readonly value?: number;
+  /** How sure the strategy is, from 0 to 1. */
   readonly confidence: number;
   /** Why the point stands out, meant for people. */
   readonly detail?: string;
@@ -12,8 +13,9 @@ export type SearchInterval = readonly [start: number, end: number];
 /** Finds the unusual values of a series. */
 export interface AnomalyDetectionStrategy {
   /**
-   * Returns the anomalies between two positions of the series, each with its position.
-   * Without an interval the whole series is searched.
+   * Returns the anomalies between two positions of the series, each with its position. Without an
+   * interval the whole series is searched; strategies that learn from the values before the
+   * interval need one.
    */
   detect(
     dataSeries: readonly number[],

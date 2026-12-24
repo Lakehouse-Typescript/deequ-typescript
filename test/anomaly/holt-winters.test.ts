@@ -44,7 +44,12 @@ test('Holt-Winters: wrong intervals and too little data', () => {
   );
   const tooFew = 'Need at least two full cycles of data to estimate model';
   invalid(() => weekly.detect([1, 2, 3], everything), tooFew);
-  invalid(() => weekly.detect(twoWeeks), tooFew);
+  invalid(() => weekly.detect(twoWeeks, everything), tooFew);
+  invalid(
+    // @ts-expect-error the interval is missing
+    () => weekly.detect([...twoWeeks, ...twoWeeks]),
+    'HoltWinters needs a search interval, because it learns from the values before it.',
+  );
 });
 
 test('Holt-Winters: no anomalies', () => {
@@ -52,6 +57,19 @@ test('Holt-Winters: no anomalies', () => {
   assert.deepEqual(weekly.detect([...twoWeeks, twoWeeks[0]], [14, 15]), []);
   assert.deepEqual(weekly.detect([...twoWeeks, ...twoWeeks], [26, Infinity]), []);
   assert.deepEqual(weekly.detect(Array(21).fill(1), [14, Infinity]), []);
+});
+
+test('Holt-Winters: rounding errors of a perfect fit are no anomalies', () => {
+  for (const value of [0.04, 0.9, 0.97, 1e9 / 3]) {
+    assert.deepEqual(weekly.detect(Array(22).fill(value), [21, 22]), []);
+  }
+  const days = [0.12, 0.34, 0, 0.71, 0.29, 0.57, 0.93];
+  for (let i = 0; i < 7; i++) {
+    const series = Array.from({ length: 29 }, (_, t) => days[(t + i) % 7]);
+    assert.deepEqual(weekly.detect(series, [28, 29]), []);
+    const moved = series.with(28, series[28] + 0.001);
+    assert.deepEqual(found(weekly.detect(moved, [28, 29])), [[28, moved[28]]]);
+  }
 });
 
 test('Holt-Winters: exact trend and seasonality', () => {
@@ -150,7 +168,9 @@ test('Holt-Winters: periodicity', () => {
     'The periodicity of the series has to be a positive integer.',
   );
   invalid(
-    () => new HoltWinters({ metricsInterval: 'daily', seriesSeasonality: 'yearly' }),
-    'A daily metric with yearly seasonality is not supported.',
+    // @ts-expect-error only some pairs make sense
+    () => new HoltWinters({ metricsInterval: 'hourly', seriesSeasonality: 'weekly' }),
+    'The interval hourly and the seasonality weekly do not go together. ' +
+      'Use seriesPeriodicity for other cycles.',
   );
 });

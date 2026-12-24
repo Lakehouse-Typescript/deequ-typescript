@@ -3,21 +3,19 @@ import { formatDouble } from '../sql/format.ts';
 import { minimizeWithinBounds } from './lbfgsb.ts';
 import { meanAndDeviation } from './normal.ts';
 import type { Anomaly, AnomalyDetectionStrategy, SearchInterval } from './strategy.ts';
-import { WHOLE_SERIES } from './strategy.ts';
-
-/** How often a metric is computed. */
-export type MetricInterval = 'hourly' | 'daily' | 'monthly';
-
-/** The longest cycle in which the values of a metric repeat. */
-export type SeriesSeasonality = 'daily' | 'weekly' | 'yearly';
 
 /**
- * How long a cycle is: one of the pairs hourly and daily, daily and weekly, monthly and
- * yearly, or else the number of values in one cycle.
+ * How long a cycle is: how often the metric is computed and after which time its values repeat,
+ * or else the number of values in one cycle.
  */
 export type HoltWintersOptions =
-  | { readonly metricsInterval: MetricInterval; readonly seriesSeasonality: SeriesSeasonality }
+  | { readonly metricsInterval: 'hourly'; readonly seriesSeasonality: 'daily' }
+  | { readonly metricsInterval: 'daily'; readonly seriesSeasonality: 'weekly' }
+  | { readonly metricsInterval: 'monthly'; readonly seriesSeasonality: 'yearly' }
   | { readonly seriesPeriodicity: number };
+
+/** Differences that are smaller than this share of the values are rounding errors. */
+const PRECISION = 1e-9;
 
 /** How fast level, trend and seasonality follow new values, each from 0 to 1. */
 export interface SmoothingParameters {
@@ -52,7 +50,8 @@ function periodicityOf(options: HoltWintersOptions): number {
     default:
       throw new DeequError(
         'INVALID_ARGUMENT',
-        `A ${metricsInterval} metric with ${seriesSeasonality} seasonality is not supported.`,
+        `The interval ${metricsInterval} and the seasonality ${seriesSeasonality} do not go ` +
+          'together. Use seriesPeriodicity for other cycles.',
       );
   }
 }
@@ -138,9 +137,14 @@ export class HoltWinters implements AnomalyDetectionStrategy {
 
   detect(
     dataSeries: readonly number[],
-    [start, end]: SearchInterval = WHOLE_SERIES,
+    searchInterval: SearchInterval,
   ): (readonly [number, Anomaly])[] {
     const { seriesPeriodicity } = this;
+    require(
+      searchInterval !== undefined,
+      'HoltWinters needs a search interval, because it learns from the values before it.',
+    );
+    const [start, end] = searchInterval;
     require(dataSeries.length > 0, 'Provided data series is empty');
     require(start < end, 'Start must be before end');
     require(start >= 0 && end >= 0, 'The search interval needs to be strictly positive');
@@ -162,10 +166,13 @@ export class HoltWinters implements AnomalyDetectionStrategy {
       parameters,
     );
     const [, deviation] = meanAndDeviation(Array.from(residuals, Math.abs));
+    const largest = training.reduce((most, value) => Math.max(most, Math.abs(value)), 0);
+    // A series without noise fits up to rounding errors, which are no anomalies.
+    const tolerance = Math.max(1.96 * deviation, PRECISION * largest);
 
     const found: (readonly [number, Anomaly])[] = [];
     observed.forEach((value, i) => {
-      if (Math.abs(value - forecasts[i]) > 1.96 * deviation) {
+      if (Math.abs(value - forecasts[i]) > tolerance) {
         const detail =
           `Forecasted ${formatDouble(forecasts[i])} ` +
           `for observed value ${formatDouble(value)}`;

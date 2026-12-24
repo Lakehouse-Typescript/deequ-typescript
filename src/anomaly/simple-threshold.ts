@@ -3,7 +3,9 @@ import { formatDouble } from '../sql/format.ts';
 import type { Anomaly, AnomalyDetectionStrategy, SearchInterval } from './strategy.ts';
 import { collect, LOWEST, WHOLE_SERIES } from './strategy.ts';
 
+/** The range of accepted values; both bounds belong to it. */
 export interface SimpleThresholdOptions {
+  /** Default: no limit. */
   readonly lowerBound?: number;
   readonly upperBound: number;
 }
