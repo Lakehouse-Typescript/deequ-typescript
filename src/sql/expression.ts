@@ -109,7 +109,7 @@ export class Literal extends Expression {
     this.isWritten = isWritten;
     this.type = type;
     this.value = value;
-    const key = cellKey(value);
+    const key = Object.is(value, -0) ? '-0' : cellKey(value);
     this.key = `${sqlTypeName(type)}'${typeof key === 'string' ? `${key.length}:${key}` : String(key)}'`;
   }
 

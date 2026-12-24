@@ -106,6 +106,14 @@ export function schemaNames(schema: Schema): Names {
       return { column: new ColumnReference(index, name, type), rest: parts.slice(1) };
     },
     suggestions: () => schema.names,
+    call: (call, binder) => {
+      const isAll = (arg: Expr) => arg.kind === 'star' && arg.qualifier.length === 0;
+      if (!call.args.some(isAll) || call.name.toLowerCase() === 'count') {
+        return undefined;
+      }
+      const all = schema.names.map((name): Expr => ({ kind: 'column', parts: [name] }));
+      return binder.bind({ ...call, args: call.args.flatMap((arg) => (isAll(arg) ? all : [arg])) });
+    },
   };
 }
 

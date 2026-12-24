@@ -112,7 +112,7 @@ class FixedZone implements TimeZone {
   }
 }
 
-/** Zones change their offset on quarter hours, so one lookup serves 15 minutes. */
+/** Zones change their offset on quarter hours, apart from long ago. */
 const BUCKET_SECONDS = 900;
 const DAY_SECONDS = 86_400;
 /** The last time that Intl knows, in milliseconds. */
@@ -128,13 +128,16 @@ class RegionZone implements TimeZone {
     this.#format = new Intl.DateTimeFormat('en-US', { timeZone: id, timeZoneName: 'longOffset' });
   }
 
-  /** Looks closer than at a whole day only on days with a change. */
+  /** Looks closer than at a whole day, or a quarter of an hour, only when there is a change. */
   offsetAt(epochSeconds: number): number {
-    const day = Math.floor(epochSeconds / DAY_SECONDS) * DAY_SECONDS;
-    const offset = this.#lookUp(day);
-    return offset === this.#lookUp(day + DAY_SECONDS)
-      ? offset
-      : this.#lookUp(Math.floor(epochSeconds / BUCKET_SECONDS) * BUCKET_SECONDS);
+    for (const step of [DAY_SECONDS, BUCKET_SECONDS]) {
+      const start = Math.floor(epochSeconds / step) * step;
+      const offset = this.#lookUp(start);
+      if (offset === this.#lookUp(start + step)) {
+        return offset;
+      }
+    }
+    return this.#lookUp(epochSeconds);
   }
 
   #lookUp(epochSeconds: number): number {

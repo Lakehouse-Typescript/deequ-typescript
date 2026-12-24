@@ -32,7 +32,7 @@ describe('fromParquet', () => {
     const copy = new Uint8Array(bytes);
     for (const source of [bytes, copy.buffer, new Blob([copy]), ranges]) {
       const data = await fromParquet(source);
-      assert.equal(String(data.schema), 'id BIGINT, with.dot STRING');
+      assert.equal(String(data.schema), 'id BIGINT, `with.dot` STRING');
       assert.deepEqual(await data.toRows(), [
         { id: 0, 'with.dot': 'row 0' },
         { id: 1, 'with.dot': null },

@@ -128,7 +128,7 @@ describe('readParquetFile', () => {
     const data = await readParquetFile(fixture('types.parquet'));
     assert.equal(
       String(data.schema),
-      'a.b c INT, tiny TINYINT, small SMALLINT, big BIGINT, flag BOOLEAN, real FLOAT, ' +
+      '`a.b c` INT, tiny TINYINT, small SMALLINT, big BIGINT, flag BOOLEAN, real FLOAT, ' +
         'dbl DOUBLE, dec DECIMAL(10,2), huge DECIMAL(38,3), text STRING, bytes BINARY, ' +
         'day DATE, at TIMESTAMP, local TIMESTAMP_NTZ, list ARRAY<INT>, map MAP<STRING, BIGINT>, ' +
         'struct STRUCT<x: INT, y: ARRAY<STRING>>',

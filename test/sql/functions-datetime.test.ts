@@ -162,4 +162,12 @@ describe('time zones', () => {
     },
     'America/New_York',
   );
+  gives(
+    {
+      "unix_timestamp(TIMESTAMP '1911-01-01 00:00:00')": '-1861878600',
+      "date_trunc('year', TIMESTAMP '1911-06-14 09:14:54')": '1911-01-01 00:00:00',
+      "TIMESTAMP '2011-12-30 12:00:00'": '2011-12-31 12:00:00',
+    },
+    'Pacific/Apia',
+  );
 });

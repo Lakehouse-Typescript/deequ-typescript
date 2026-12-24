@@ -322,7 +322,7 @@ export function constantVector(type: DataType, cell: Cell, length: number): Vect
       }
       return new NumberVector(
         type,
-        cell === null || cell === 0
+        cell === null || Object.is(cell, 0)
           ? new Float64Array(length)
           : new Float64Array(length).fill(cell as number),
         nulls,

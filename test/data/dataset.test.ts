@@ -181,6 +181,11 @@ describe('transformations', () => {
     ]);
   });
 
+  it('a star stands for all columns in functions', async () => {
+    const texts = await data.selectExpr("concat_ws('-', *) AS text").toRows();
+    assert.deepEqual(texts, [{ text: '1-a' }, { text: '2' }, { text: '3-c' }]);
+  });
+
   it('union appends rows', async () => {
     assert.equal(await data.union(data).count(), 6);
     assert.throws(
@@ -249,6 +254,17 @@ describe('randomSplit', () => {
     const [first] = await data.randomSplit([1, 1], 7);
     const [second] = await data.randomSplit([1, 1], 7);
     assert.deepEqual(await first.toRows(), await second.toRows());
+  });
+
+  it('splits as Spark does', async () => {
+    const parts = await Dataset.fromRows(Array.from({ length: 12 }, (_, id) => ({ id }))).randomSplit(
+      [1, 2, 3],
+      42,
+    );
+    const ids = await Promise.all(
+      parts.map(async (part) => (await part.toRows()).map(({ id }) => id)),
+    );
+    assert.deepEqual(ids, [[7], [3, 10], [0, 1, 2, 4, 5, 6, 8, 9, 11]]);
   });
 
   it('refuses impossible weights', async () => {

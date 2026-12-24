@@ -1,5 +1,5 @@
 import { DeequError } from '../errors.ts';
-import { type DataType, type Field, sameType, sqlTypeName } from './data-type.ts';
+import { type DataType, type Field, fieldName, sameType, sqlTypeName } from './data-type.ts';
 import { parseFields, parseType } from './parse-type.ts';
 
 /**
@@ -104,7 +104,7 @@ export class Schema {
 
   toString(): string {
     return this.fields
-      .map((f) => `${f.name} ${sqlTypeName(f.type)}${f.nullable ? '' : ' NOT NULL'}`)
+      .map((f) => `${fieldName(f.name)} ${sqlTypeName(f.type)}${f.nullable ? '' : ' NOT NULL'}`)
       .join(', ');
   }
 }

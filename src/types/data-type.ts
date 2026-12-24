@@ -211,7 +211,9 @@ export function sqlTypeName(type: DataType): string {
     case 'map':
       return `MAP<${sqlTypeName(type.key)}, ${sqlTypeName(type.value)}>`;
     case 'struct':
-      return `STRUCT<${type.fields.map((f) => `${f.name}: ${sqlTypeName(f.type)}`).join(', ')}>`;
+      return `STRUCT<${type.fields
+        .map(({ name, type: field }) => `${fieldName(name)}: ${sqlTypeName(field)}`)
+        .join(', ')}>`;
     case 'interval':
       return type.unit === 'year-month'
         ? 'INTERVAL YEAR TO MONTH'
@@ -223,6 +225,11 @@ export function sqlTypeName(type: DataType): string {
     default:
       return type.name.toUpperCase();
   }
+}
+
+/** The name of a field, in backticks when it has more than letters and digits. */
+export function fieldName(name: string): string {
+  return /^(?!\d+$)\w+$/.test(name) ? name : `\`${name.replaceAll('`', '``')}\``;
 }
 
 /** The name Spark reports as `typeName`: `long`, `decimal(10,2)`, `timestamp`. */

@@ -3,6 +3,7 @@ import { fails, gives } from './functions.ts';
 
 describe('rounding', () => {
   gives({
+    'if(n = 42, -0.0D, 0.0D)': ['-0.0', '0.0', '0.0'],
     'round(x)': ['3.0', '-1.0', null],
     'round(price, 1)': ['12.4', '-0.1', null],
     'round(n, -1)': ['40', '-10', null],
