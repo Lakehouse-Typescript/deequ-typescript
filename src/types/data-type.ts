@@ -50,7 +50,7 @@ export interface StructType {
   readonly fields: readonly Field[];
 }
 
-/** An SQL interval: `unit` tells whether `value` counts months or microseconds. */
+/** An SQL interval of the given parts; `calendar` has months, days and microseconds. */
 export interface IntervalType {
   readonly name: 'interval';
   readonly unit: 'year-month' | 'day' | 'day-time' | 'calendar';

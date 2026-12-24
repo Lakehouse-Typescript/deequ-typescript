@@ -1,7 +1,6 @@
 import {
   arrayOf,
   type DataType,
-  DATE,
   decimal,
   decimalFor,
   type DecimalType,
@@ -288,7 +287,20 @@ export function implicitType(type: DataType, expected: Expected): DataType | und
   }
 }
 
-/** Whether a value can stand where a date is expected. */
-export function isDateLike(type: DataType): boolean {
-  return isDatetime(type) || type.name === 'string' || sameType(type, DATE);
+/** A type whose structs have the field names of another one, by position. */
+export function withFieldNames(type: DataType, names: DataType): DataType {
+  if (
+    type.name !== 'struct' ||
+    names.name !== 'struct' ||
+    type.fields.length !== names.fields.length
+  ) {
+    return type;
+  }
+  return structOf(
+    type.fields.map((field, i) => ({
+      ...field,
+      name: names.fields[i].name,
+      type: withFieldNames(field.type, names.fields[i].type),
+    })),
+  );
 }

@@ -7,7 +7,6 @@ import {
   LONG,
 } from '../types/data-type.ts';
 import {
-  BigIntVector,
   type Cell,
   cellAt,
   mergeNulls,
@@ -412,9 +411,4 @@ export function sumType(type: DataType): DataType {
     return boundedDecimal(type.precision + 10, type.scale);
   }
   return isFloating(type) ? DOUBLE : LONG;
-}
-
-/** Whether a vector holds integers beyond the range that doubles represent exactly. */
-export function isBig(vector: Vector): vector is BigIntVector {
-  return vector.kind === 'bigint';
 }

@@ -1,5 +1,4 @@
-import { pathParts } from '../data/column-path.ts';
-import { SqlError } from '../errors.ts';
+import { depthError, SqlError } from '../errors.ts';
 import {
   arrayOf,
   BOOLEAN,
@@ -30,6 +29,7 @@ import {
   tightestCommonType,
   widerCommonType,
   widerTypeForTwo,
+  withFieldNames,
 } from './coercion.ts';
 import { compareCells } from './compare.ts';
 import { type TimeZone, toLocalMicros, UTC } from './datetime.ts';
@@ -56,6 +56,7 @@ import {
   not,
   nullSafeEqual,
 } from './predicates.ts';
+import { scaleInterval } from './scale-interval.ts';
 import { addDayTime, addToDate, addToTimestamp, dayTime } from './temporal.ts';
 
 export { logical };
@@ -144,13 +145,17 @@ export class Binder implements FunctionContext {
   }
 
   bind(expr: Expr): Expression {
-    // The names of lambda parameters can hide those of columns.
-    const computed = this.#parameters.size === 0 ? this.names.computed?.(expr) : undefined;
-    if (computed) {
-      return computed;
+    try {
+      // The names of lambda parameters can hide those of columns.
+      const computed = this.#parameters.size === 0 ? this.names.computed?.(expr) : undefined;
+      if (computed) {
+        return computed;
+      }
+      const expression = fold(this.#bind(expr));
+      return this.names.replace?.(expression) ?? expression;
+    } catch (error) {
+      throw depthError(error);
     }
-    const expression = fold(this.#bind(expr));
-    return this.names.replace?.(expression) ?? expression;
   }
 
   bindLambda(expr: Expr, types: readonly DataType[]): Lambda {
@@ -483,6 +488,12 @@ export class Binder implements FunctionContext {
     if (x !== 'interval' && y === 'interval' && (op === '+' || op === '-')) {
       return this.#shift(op, a, b);
     }
+    if ((op === '*' || op === '/') && x === 'interval' && y !== 'interval') {
+      return this.#scale(op, a, b);
+    }
+    if (op === '*' && x !== 'interval' && y === 'interval') {
+      return this.#scale(op, b, a);
+    }
     if (op === '+' && x === 'interval' && y !== 'interval') {
       return y === 'null' ? undefined : this.#shift('+', b, a);
     }
@@ -546,6 +557,19 @@ export class Binder implements FunctionContext {
           : addToTimestamp(micros, sign(value), isNtz ? UTC : zone),
     );
     return start.type.name === 'string' ? castTo(shifted, STRING, zone) : shifted;
+  }
+
+  /** An interval times a number, or divided by it. */
+  #scale(op: '*' | '/', interval: Expression, number: Expression): Expression {
+    const type = interval.type as IntervalType;
+    const isCalendar = type.unit === 'calendar';
+    const by = implicitCast(op, number, isCalendar ? DOUBLE : 'numeric', 1, this.zone);
+    return new RowExpression(
+      `interval${op}`,
+      [interval, by],
+      type.unit === 'day' ? intervalOf('day-time') : type,
+      scaleInterval(op, type, by.type),
+    );
   }
 
   #intervals(op: ArithmeticOperator, a: Expression, b: Expression): Expression | undefined {
@@ -644,7 +668,8 @@ export class Binder implements FunctionContext {
 
   /** `value IN (options)`. */
   in(value: Expression, options: readonly Expression[]): Expression {
-    const types = [value, ...options].map((option) => option.type);
+    // Rows are compared by position, whatever the names of their fields are.
+    const types = [value, ...options].map(({ type }) => withFieldNames(type, value.type));
     const type = types.every((t) => sameType(t, types[0])) ? types[0] : widerCommonType(types);
     if (!type) {
       throw new SqlError(

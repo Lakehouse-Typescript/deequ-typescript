@@ -364,7 +364,7 @@ export function coalesce(vectors: readonly Vector[], length: number, type: DataT
   return choose(choices, vectors, type);
 }
 
-const REGEX_CHARS = /[\\^$.*+?()[\]{}|/-]/g;
+const REGEX_CHARS = /[\\^$.*+?()[\]{}|/]/g;
 
 /** Turns a LIKE pattern into a test. */
 export function likeMatcher(
