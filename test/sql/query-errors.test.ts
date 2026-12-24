@@ -17,10 +17,15 @@ function fails(cases: Readonly<Record<string, string>>): void {
 
 describe('names that cannot be resolved', () => {
   fails({
-    'SELECT id FROM sale': 'There is no table named sale among sales, shops',
-    'SELECT amont FROM sales': 'Cannot resolve the column `amont`. Did you mean `amount`?',
-    'SELECT t.id FROM sales': 'Cannot resolve the column `t`.`id`',
+    'SELECT id FROM sale': 'There is no table named sale. Did you mean one of: sales, shops?',
+    'SELECT amont FROM sales': 'Cannot resolve the column `amont`. Did you mean one of: amount,',
+    'SELECT t.id FROM sales': 'Cannot resolve the column `t`.`id`. Did you mean one of: sales.id,',
+    'SELECT s.itm FROM sales AS s, shops AS t':
+      'Cannot resolve the column `s`.`itm`. Did you mean one of: s.item,',
     'SELECT foo(id) FROM sales': 'Cannot resolve the function `foo`',
+    'SELECT summ(id) FROM sales': 'Cannot resolve the function `summ`. Did you mean one of: sum,',
+    'SELECT rnk() OVER (ORDER BY id) FROM sales':
+      'Cannot resolve the function `rnk`. Did you mean one of: rank,',
     'SELECT shop FROM sales, shops': 'The column shop is ambiguous: sales.shop, shops.shop',
     'SELECT * FROM sales JOIN shops USING (id)':
       'The column id of USING is not on both sides of the join',

@@ -306,9 +306,12 @@ const RANKINGS = new Map<string, Ranking>([
   ['ntile', { type: INTEGER, unit: 'rows', takesBuckets: true, rank: buckets }],
 ]);
 
+/** The functions that only exist together with an OVER clause. */
+export const WINDOW_ONLY: readonly string[] = [...RANKINGS.keys(), 'lead', 'lag', 'nth_value'];
+
 /** Whether a function only exists together with an OVER clause; the name is in lower case. */
 export function isWindowOnly(name: string): boolean {
-  return RANKINGS.has(name) || ['lead', 'lag', 'nth_value'].includes(name);
+  return WINDOW_ONLY.includes(name);
 }
 
 function bindRanking(ranking: Ranking): (context: CallContext) => BoundKernel {
@@ -526,7 +529,7 @@ function bindFramed(context: CallContext): BoundKernel {
   }
   const aggregate = bindAggregate({ ...call, over: undefined });
   if (!aggregate) {
-    throw new SqlError(`${call.name} is not an aggregate or window function`);
+    throw context.binder.unfitFunction(call.name);
   }
   if (UNORDERED.includes(call.name) && (context.order.length > 0 || context.spec.frame)) {
     throw new SqlError(`${call.name} does not take a window with ORDER BY or a frame`);

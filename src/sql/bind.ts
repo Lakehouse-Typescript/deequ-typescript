@@ -80,8 +80,10 @@ const EXACT_DATE = { exactly: DATE } as const;
 export interface Names {
   /** The column with a name and the parts of the name that select a field in it. */
   column(parts: readonly string[]): { column: Expression; rest: readonly string[] } | undefined;
-  /** The names to suggest when a column does not exist. */
-  suggestions(): readonly string[];
+  /** The names to suggest when a column does not exist, with their tables if one was given. */
+  suggestions(isQualified: boolean): readonly string[];
+  /** The names of functions that are possible beside the scalar ones. */
+  functions?(): readonly string[];
   /** The number of columns, behind which lambda parameters are placed. */
   readonly width: number;
   /** Handles aggregate and window functions; undefined for any other call. */
@@ -276,8 +278,8 @@ export class Binder implements FunctionContext {
       ? { column: parameter as Expression, rest: parts.slice(1) }
       : this.names.column(parts);
     if (!found) {
-      const message = `Cannot resolve the column ${parts.map(quote).join('.')}`;
-      throw new SqlError(withSimilarName(message, parts.join('.'), this.names.suggestions()));
+      const hint = didYouMean(parts.join('.'), this.names.suggestions(parts.length > 1));
+      throw new SqlError(`Cannot resolve the column ${parts.map(quote).join('.')}${hint}`);
     }
     const fieldOf = (base: Expression) =>
       found.rest.reduce((outer, name) => this.#field(outer, name), base);
@@ -747,18 +749,23 @@ export class Binder implements FunctionContext {
     return choice(hasElse ? 'case-else' : 'case', conditions, branches, type);
   }
 
+  /** The error for a call that only an aggregate or window function could have. */
+  unfitFunction(name: string): SqlError {
+    if (findFunction(name)) {
+      return new SqlError(`${name} is not an aggregate or window function`);
+    }
+    const names = [...functionNames(), ...(this.names.functions?.() ?? [])];
+    return new SqlError(`Cannot resolve the function ${quote(name)}${didYouMean(name, names, 3)}`);
+  }
+
   #call(call: CallExpr): Expression {
     const special = this.names.call?.(call, this);
     if (special) {
       return special;
     }
     const definition = findFunction(call.name);
-    if (!definition) {
-      const message = `Cannot resolve the function ${quote(call.name)}`;
-      throw new SqlError(withSimilarName(message, call.name, functionNames()));
-    }
-    if (call.distinct || call.filter || call.over || call.withinGroup) {
-      throw new SqlError(`${call.name} is not an aggregate or window function`);
+    if (!definition || call.distinct || call.filter || call.over || call.withinGroup) {
+      throw this.unfitFunction(call.name);
     }
     checkArity(call.name, call.args.length, definition.arity);
     if (definition.special) {
@@ -869,4 +876,28 @@ function fieldIndex(type: StructType, name: string): number {
 
 function quote(name: string): string {
   return `\`${name}\``;
+}
+
+/** The names most like one that does not exist, as the end of an error message. */
+export function didYouMean(wanted: string, names: readonly string[], count = 5): string {
+  const target = wanted.toLowerCase();
+  const closest = names
+    .map((name) => ({ name, distance: editDistance(target, name.toLowerCase()) }))
+    .sort((a, b) => a.distance - b.distance)
+    .slice(0, count)
+    .map(({ name }) => name);
+  return closest.length === 0 ? '' : `. Did you mean one of: ${closest.join(', ')}?`;
+}
+
+export function editDistance(a: string, b: string): number {
+  let previous = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const current = [i];
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      current.push(Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost));
+    }
+    previous = current;
+  }
+  return previous[b.length];
 }

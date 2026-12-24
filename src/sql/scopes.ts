@@ -1,9 +1,11 @@
 import { SqlError } from '../errors.ts';
 import type { DataType } from '../types/data-type.ts';
+import { aggregateNames } from './aggregates.ts';
 import type { CallExpr, Expr } from './ast.ts';
 import type { Binder, Names } from './bind.ts';
 import { ColumnReference, type Expression } from './expression.ts';
 import { OuterReference } from './subqueries.ts';
+import { WINDOW_ONLY } from './windows.ts';
 
 /** A column that can be named in a query. */
 export interface NamedColumn {
@@ -85,8 +87,8 @@ export class OuterColumns {
     return reference;
   }
 
-  suggestions(): readonly string[] {
-    return this.#names.suggestions();
+  suggestions(isQualified: boolean): readonly string[] {
+    return this.#names.suggestions(isQualified);
   }
 }
 
@@ -138,12 +140,16 @@ export class QueryNames implements Names {
     return found ?? outer?.find(parts);
   }
 
-  suggestions(): readonly string[] {
+  suggestions(isQualified: boolean): readonly string[] {
     const { columns, outer } = this.#options;
     const names = columns.map(({ name, table, isHidden }) =>
-      isHidden && table ? `${table}.${name}` : name,
+      (isQualified || isHidden) && table ? `${table}.${name}` : name,
     );
-    return [...new Set([...names, ...(outer?.suggestions() ?? [])])];
+    return [...new Set([...names, ...(outer?.suggestions(isQualified) ?? [])])];
+  }
+
+  functions(): readonly string[] {
+    return [...aggregateNames(), ...WINDOW_ONLY];
   }
 
   call(call: CallExpr, binder: Binder): Expression | undefined {
