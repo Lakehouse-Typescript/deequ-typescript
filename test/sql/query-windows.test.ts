@@ -130,3 +130,61 @@ describe('window functions: over groups', () => {
     ],
   );
 });
+
+describe('window functions: frames at the end and beyond the limits of a type', () => {
+  check(
+    `
+      SELECT id, sum(amount) OVER rest AS s, max(item) OVER after AS m FROM sales
+      WINDOW rest AS (ORDER BY id ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING),
+        after AS (PARTITION BY shop ORDER BY id ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING)
+      ORDER BY id
+    `,
+    [
+      [1, 15, 'milk'],
+      [2, 12, null],
+      [3, 11, 'jam'],
+      [4, 11, null],
+      [5, 9, null],
+      [6, 4, null],
+      [7, 1, null],
+    ],
+  );
+  check(
+    `
+      SELECT id, count(*) OVER rest AS n, count(cost) OVER after AS c FROM sales
+      WINDOW rest AS (ORDER BY amount RANGE BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING),
+        after AS (ORDER BY amount RANGE BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING)
+      ORDER BY id
+    `,
+    [[1, 3, 1], [2, 6, 3], [3, 7, 6], [4, 4, 3], [5, 1, 0], [6, 3, 1], [7, 6, 3]],
+  );
+  check(
+    `
+      SELECT id, percentile(price, 0.5) OVER (ORDER BY id) AS p,
+        percentile(amount, 0.5, id) OVER (ORDER BY id) AS w FROM sales ORDER BY id
+    `,
+    [[1, 2.5, 3], [2, 1.5, 1], [3, 2.5, 1], [4, 2.5, 2], [5, 2.5, 2.5], [6, 2.5, 3], [7, 2.5, 2]],
+  );
+  check(
+    `
+      SELECT size, count(*) OVER (
+        ORDER BY CAST(size AS DECIMAL(38,18)) RANGE BETWEEN 5 PRECEDING AND 5 FOLLOWING
+      ) AS n FROM shops ORDER BY size
+    `,
+    [[null, 1], [1, 2], [5, 3], [10, 2], [20, 1]],
+  );
+  check(
+    `
+      SELECT x, count(*) OVER (ORDER BY x RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING) AS n
+      FROM VALUES (-2147483648), (1), (2), (3) AS t(x) ORDER BY x
+    `,
+    [[-2147483648, 0], [1, 2], [2, 3], [3, 2]],
+  );
+  check(
+    `
+      SELECT x, sum(x) OVER (ORDER BY x DESC RANGE BETWEEN 1 PRECEDING AND CURRENT ROW) AS s
+      FROM VALUES (2147483647), (2147483646), (1) AS t(x) ORDER BY x
+    `,
+    [[1, 1], [2147483646, 2147483646], [2147483647, null]],
+  );
+});

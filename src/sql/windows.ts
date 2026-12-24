@@ -17,6 +17,8 @@ import {
   takeRows,
   type Vector,
   VectorBuilder,
+  vectorOf,
+  wideCell,
 } from '../vector/vector.ts';
 import { type Aggregate, bindArguments, checkComparable } from './aggregates.ts';
 import type { CallExpr, Expr, FrameBound, SortItem, WindowSpec } from './ast.ts';
@@ -583,7 +585,7 @@ function pickRows(
 }
 
 /** How the frame moves from one row of a partition to the next. */
-type FrameShape = 'whole' | 'growing' | 'moving';
+type FrameShape = 'whole' | 'growing' | 'shrinking' | 'moving';
 
 interface BoundFrame {
   readonly shape: FrameShape;
@@ -593,7 +595,8 @@ interface BoundFrame {
   readonly resolve: (rows: SortedRows) => Frames;
 }
 
-type RowLimit = (rows: SortedRows) => Int32Array;
+/** Finds one end of all frames. `stop` has the row behind the last one that each may reach. */
+type RowLimit = (rows: SortedRows, stop: Int32Array) => Int32Array;
 
 function bindFrame(context: CallContext): BoundFrame {
   const { spec, order } = context;
@@ -614,11 +617,21 @@ function bindFrame(context: CallContext): BoundFrame {
   const to = bindBound(end, unit, 'end', context);
   checkBounds(from.offset, to.offset);
   return {
-    shape: isWhole ? 'whole' : start.kind === 'unbounded preceding' ? 'growing' : 'moving',
+    shape: frameShape(start, end),
     args: [...from.args, ...to.args],
     key: `${unit} ${start.kind} ${from.offset?.key} ${end.kind} ${to.offset?.key}`,
-    resolve: (rows) => closeFrames(from.limit(rows), to.limit(rows)),
+    resolve: (rows) => {
+      const last = to.limit(rows, rows.end);
+      return closeFrames(from.limit(rows, last), last);
+    },
   };
+}
+
+function frameShape(start: FrameBound, end: FrameBound): FrameShape {
+  if (start.kind === 'unbounded preceding') {
+    return end.kind === 'unbounded following' ? 'whole' : 'growing';
+  }
+  return end.kind === 'unbounded following' ? 'shrinking' : 'moving';
 }
 
 /** Gives frames that end before they start no rows. */
@@ -729,22 +742,55 @@ function bindRangeBound(
       `A window ordered by ${sqlTypeName(type)} cannot have offsets of ${sqlTypeName(given.type)}`,
     );
   }
+  if (type.name === 'decimal') {
+    const distance = constantValue(offset) as number | bigint | null;
+    return {
+      offset,
+      args: [],
+      limit: (rows, stop) => {
+        const values = rows.values(key.expression);
+        const bounds = decimalBounds(values, distance, key.descending);
+        return rangeLimit(rows, values, bounds, key, side, stop);
+      },
+    };
+  }
   const op = key.descending ? '-' : '+';
   const limit = binder.binary(op, key.expression, offset);
   return {
     offset,
     args: [limit],
-    limit: (rows) => rangeLimit(rows, rows.values(key.expression), rows.values(limit), key, side),
+    limit: (rows, stop) => {
+      const bounds = rows.values(limit);
+      const boundAt = (row: number) => cellAt(bounds, row);
+      return rangeLimit(rows, rows.values(key.expression), boundAt, key, side, stop);
+    },
+  };
+}
+
+/** The limits around decimals, which may have more digits than the type of the decimals. */
+function decimalBounds(
+  values: Vector,
+  distance: number | bigint | null,
+  descending: boolean,
+): (row: number) => Cell {
+  if (distance === null) {
+    return () => null;
+  }
+  const signed = descending ? -BigInt(distance) : BigInt(distance);
+  return (row) => {
+    const value = cellAt(values, row) as number | bigint | null;
+    return value === null ? null : wideCell(BigInt(value) + signed);
   };
 }
 
 /** The first row whose value is not before the limit, or the first one behind it for an end. */
 function rangeLimit(
-  { length, start, end }: SortedRows,
+  { length, start }: SortedRows,
   values: Vector,
-  bounds: Vector,
+  boundAt: (row: number) => Cell,
   { descending, nullsFirst }: OrderKey,
   side: 'start' | 'end',
+  stop: Int32Array,
 ): Int32Array {
   const result = new Int32Array(length);
   const { type } = values;
@@ -757,8 +803,8 @@ function rangeLimit(
   const last = side === 'start' ? -1 : 0;
   for (let i = 0, at = 0; i < length; i++) {
     at = Math.max(at, start[i]);
-    const bound = cellAt(bounds, i);
-    while (at < end[i] && compare(cellAt(values, at), bound) <= last) {
+    const bound = boundAt(i);
+    while (at < stop[i] && compare(cellAt(values, at), bound) <= last) {
       at++;
     }
     result[i] = at;
@@ -780,8 +826,11 @@ function aggregateFrames(
     accumulator.add(args, partitions, 0, rows.length);
     return takeRows(accumulator.results(count), partitions);
   }
-  return shape === 'growing'
-    ? aggregateGrowing(rows, frames, aggregate, args)
+  if (shape === 'growing') {
+    return aggregateGrowing(rows, frames, aggregate, args);
+  }
+  return shape === 'shrinking' && aggregate.create().isOrderFree
+    ? aggregateShrinking(rows, frames, aggregate, args)
     : aggregateMoving(rows, frames, aggregate, args);
 }
 
@@ -821,6 +870,30 @@ function aggregateGrowing(
     builder.append(value);
   }
   return builder.build();
+}
+
+/** The same from the last row to the first for frames that end with the partition. */
+function aggregateShrinking(
+  rows: SortedRows,
+  { from }: Frames,
+  aggregate: Aggregate,
+  args: readonly Vector[],
+): Vector {
+  const [partitions, count] = partitionNumbers(rows);
+  const accumulator = aggregate.create();
+  accumulator.reserve(count);
+  const cells = new Array<Cell>(rows.length);
+  let value: Cell = null;
+  for (let i = rows.length - 1, start = 0; i >= 0; i--) {
+    const isLast = rows.end[i] === i + 1;
+    if (isLast || from[i] < start) {
+      accumulator.add(args, partitions, from[i], isLast ? rows.end[i] : start);
+      value = accumulator.value(partitions[i]);
+      start = from[i];
+    }
+    cells[i] = value;
+  }
+  return vectorOf(aggregate.type, cells);
 }
 
 /** Computes every frame on its own, many frames at a time. */

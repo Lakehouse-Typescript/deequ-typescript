@@ -1,4 +1,5 @@
 import { Grouper } from '../data/grouping.ts';
+import { SqlError } from '../errors.ts';
 import type { HyperLogLog } from '../stats/hyperloglog.ts';
 import {
   type CoMoments,
@@ -44,6 +45,11 @@ const SPARK_ZEROS_BELOW = 2.5;
 /** Computes one aggregate function for many groups at once. */
 export abstract class Accumulator {
   abstract readonly type: DataType;
+
+  /** Whether the results are the same for every order of the rows. */
+  get isOrderFree(): boolean {
+    return false;
+  }
 
   /** Makes room for groups 0 to `size` - 1. Called before rows of these groups are added. */
   abstract reserve(size: number): void;
@@ -108,6 +114,10 @@ export class CountAccumulator extends Accumulator {
   readonly type = LONG;
   #counts = new Float64Array(1);
 
+  override get isOrderFree(): boolean {
+    return true;
+  }
+
   reserve(size: number): void {
     this.#counts = growNumbers(this.#counts, size);
   }
@@ -144,6 +154,10 @@ export class CountAccumulator extends Accumulator {
 export class CountIfAccumulator extends Accumulator {
   readonly type = LONG;
   #counts = new Float64Array(1);
+
+  override get isOrderFree(): boolean {
+    return true;
+  }
 
   reserve(size: number): void {
     this.#counts = growNumbers(this.#counts, size);
@@ -225,6 +239,10 @@ export class ExactSumAccumulator extends Accumulator {
   constructor(type: DataType) {
     super();
     this.type = type;
+  }
+
+  override get isOrderFree(): boolean {
+    return true;
   }
 
   reserve(size: number): void {
@@ -445,6 +463,11 @@ export class ExtremeAccumulator extends Accumulator {
     this.type = type;
     this.#isMax = isMax;
     this.#numbers = new Float64Array(1);
+  }
+
+  /** Among zeros the first one stays, and there may be zeros of both signs. */
+  override get isOrderFree(): boolean {
+    return !['double', 'float', 'array', 'struct'].includes(this.type.name);
   }
 
   reserve(size: number): void {
@@ -839,10 +862,56 @@ function pairUp(pairs: Grouper, values: Vector, groups: Int32Array, from: number
 /** Reads a percentile from the values in ascending order. */
 export type PercentileReader = (sorted: Float64Array) => Cell;
 
-/** Keeps the values of every group to sort them in the end. */
+/** Values in ascending order, to which others can be added. */
+class SortedValues {
+  #values: Float64Array<ArrayBuffer>;
+  #count: number;
+
+  constructor(unsorted: readonly number[]) {
+    this.#values = Float64Array.from(unsorted).sort();
+    this.#count = unsorted.length;
+  }
+
+  add(unsorted: readonly number[]): void {
+    const added = Float64Array.from(unsorted).sort();
+    this.#values = growNumbers(this.#values, this.#count + added.length);
+    let end = this.#count;
+    for (let i = added.length - 1; i >= 0; i--) {
+      const place = this.#placeOf(added[i], end);
+      this.#values.copyWithin(place + i + 1, place, end);
+      this.#values[place + i] = added[i];
+      end = place;
+    }
+    this.#count += added.length;
+  }
+
+  /** The first place before `end` whose value belongs behind the given one, or `end`. */
+  #placeOf(value: number, end: number): number {
+    let [low, high] = [0, end];
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      const other = this.#values[middle];
+      // Like the sort of an array of doubles, -0 is before 0 and NaN comes last.
+      if (other > value || other !== other || (other === value && 1 / other > 1 / value)) {
+        high = middle;
+      } else {
+        low = middle + 1;
+      }
+    }
+    return low;
+  }
+
+  all(): Float64Array {
+    return this.#values.subarray(0, this.#count);
+  }
+}
+
+/** Keeps the values of every group and sorts them when a result is asked for. */
 export class SortedAccumulator extends Accumulator {
   readonly type: DataType;
+  /** The values that came after the last result. */
   readonly #lists: number[][] = [];
+  readonly #sorted: (SortedValues | undefined)[] = [];
   readonly #doubles = remembered(doublesOf);
   readonly #read: PercentileReader;
 
@@ -867,8 +936,18 @@ export class SortedAccumulator extends Accumulator {
   }
 
   value(group: number): Cell {
-    const list = this.#lists[group];
-    return list.length === 0 ? null : this.#read(Float64Array.from(list).sort());
+    const added = this.#lists[group];
+    const sorted = this.#sorted[group];
+    if (added.length === 0) {
+      return sorted === undefined ? null : this.#read(sorted.all());
+    }
+    this.#lists[group] = [];
+    if (sorted === undefined) {
+      this.#sorted[group] = new SortedValues(added);
+    } else {
+      sorted.add(added);
+    }
+    return this.#read(this.#sorted[group]!.all());
   }
 }
 
@@ -917,7 +996,7 @@ export class WeightedAccumulator extends Accumulator {
       const weight = Number(groups[i] < 0 ? 0 : (cellAt(weights, i) ?? 0));
       if (weight !== 0 && (vector.nulls === null || vector.nulls[i] === 0)) {
         if (weight < 0) {
-          throw new RangeError(`The frequency of percentile cannot be ${weight}`);
+          throw new SqlError(`The frequency of percentile cannot be ${weight}`);
         }
         this.#lists[groups[i]].push({ value: values[i], weight });
       }
@@ -929,10 +1008,10 @@ export class WeightedAccumulator extends Accumulator {
     if (list.length === 0) {
       return null;
     }
-    const sorted = list.toSorted((a, b) => compareCells(a.value, b.value, DOUBLE));
+    list.sort((a, b) => compareCells(a.value, b.value, DOUBLE));
     let end = 0;
-    const ends = Float64Array.from(sorted, ({ weight }) => (end += weight));
-    return this.#read(Float64Array.from(sorted, ({ value }) => value), ends);
+    const ends = Float64Array.from(list, ({ weight }) => (end += weight));
+    return this.#read(Float64Array.from(list, ({ value }) => value), ends);
   }
 }
 
