@@ -233,7 +233,9 @@ export class Binder implements FunctionContext {
         return result instanceof Literal ? new Literal(result.type, result.value) : result;
       }
       case 'call':
-        return this.#call(expr);
+        return expr.isBare && this.#hasName(expr.name)
+          ? this.#column([expr.name])
+          : this.#call(expr);
       case 'subscript':
         return this.#subscript(this.bind(expr.base), this.bind(expr.index));
       case 'field':
@@ -252,6 +254,10 @@ export class Binder implements FunctionContext {
       case 'lambda':
         throw new SqlError('A lambda is only possible as an argument of a function that takes one');
     }
+  }
+
+  #hasName(name: string): boolean {
+    return this.#parameters.has(name) || this.names.column([name]) !== undefined;
   }
 
   #column(parts: readonly string[]): Expression {

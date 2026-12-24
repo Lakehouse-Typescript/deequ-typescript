@@ -10,10 +10,14 @@ export function quoted(column: string): string {
   return `\`${unquoted(column).replaceAll('`', '``')}\``;
 }
 
+/** Names that mean something else than a column when they stand alone in an expression. */
+const KEYWORDS = new Set(['true', 'false', 'null', 'not', 'case', 'select', 'with']);
+
 /** A column name in SQL, in backticks only when it needs them. */
 export function sqlName(column: string): string {
   const name = unquoted(column);
-  return name === column && /^[a-zA-Z_]\w*$/.test(name) ? name : quoted(column);
+  const isPlain = /^[a-zA-Z_]\w*$/.test(name) && !KEYWORDS.has(name.toLowerCase());
+  return name === column && isPlain ? name : quoted(column);
 }
 
 /** Writes a text as an SQL literal. */

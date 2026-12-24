@@ -502,7 +502,7 @@ class Parser {
           return undefined;
         }
         this.#at++;
-        return call(word.toLowerCase(), []);
+        return { ...call(word.toLowerCase(), []), isBare: true };
       case 'EXTRACT':
       case 'POSITION':
       case 'SUBSTR':

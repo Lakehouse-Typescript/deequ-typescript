@@ -221,6 +221,10 @@ class SelectBinder {
 
   /** Replaces `*` by the columns it stands for. */
   #expand(expr: Expr): Item[] {
+    if (expr.kind === 'call' && expr.isBare) {
+      const column = this.#columns.find(({ name }) => name.toLowerCase() === expr.name);
+      return [{ name: column?.name ?? columnName(expr, this.#context.zone), expr }];
+    }
     if (expr.kind !== 'star') {
       return [{ name: columnName(expr, this.#context.zone), expr }];
     }

@@ -56,6 +56,8 @@ export interface CallExpr {
   readonly ignoreNulls?: boolean;
   /** The ORDER BY of `WITHIN GROUP`. */
   readonly withinGroup?: SortItem;
+  /** Written without parentheses, as `current_date`; a column of that name comes first. */
+  readonly isBare?: boolean;
 }
 
 /** An expression as written, before its columns and types are known. */
