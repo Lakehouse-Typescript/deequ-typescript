@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { KllSketch } from '../../src/stats/kll.ts';
+import { JavaRandom } from '../anomaly/java-random.ts';
 
 const LENGTH = 1_000_000;
 
@@ -19,6 +20,13 @@ for (const k of [100, 1000, 50000]) {
       sketch.add(i);
       sketch.add(LENGTH + 1 - i);
     }
+    assertRanks(sketch, k, LENGTH);
+  });
+
+  test(`ranks of shuffled values, sketch size ${k}`, () => {
+    const values = Array.from({ length: LENGTH - 1 }, (_, i) => i + 1);
+    const sketch = new KllSketch(k);
+    new JavaRandom(1).shuffle(values).forEach((value) => sketch.add(value));
     assertRanks(sketch, k, LENGTH);
   });
 
@@ -48,6 +56,12 @@ test('repeated values count every time', () => {
     [1, 2 / 3],
     [2, 1],
   ]);
+});
+
+test('the highest rank is the number of values', () => {
+  const sketch = new KllSketch(4);
+  [3, 3, 3, 7, 7, 9].forEach((value) => sketch.add(value));
+  assert.equal([...sketch.rankMap().values()].at(-1), 6);
 });
 
 test('ranks, shares and quantiles of repeated values agree', () => {

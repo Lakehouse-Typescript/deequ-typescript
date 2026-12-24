@@ -24,7 +24,10 @@ export const NULL_VALUE = 'NullValue';
 
 export const MAXIMUM_DETAIL_BINS = 1000;
 
-/** What is added up for each value: the rows, or the numbers of another column. */
+/**
+ * What is added up for each value: the rows, or the numbers of another column. Sums beyond 2^53
+ * are rounded.
+ */
 export type HistogramAggregate<Column extends string = string> =
   | 'count'
   | { readonly sum: Column };
@@ -144,28 +147,8 @@ export class Histogram<Column extends string = string> extends ScanShareableAnal
       ? this.toFailureMetric(emptyState(this))
       : histogramMetric(
           this.column,
-          attempt(() => this.#distribution(state)),
+          attempt(() => distributionOf(state, this.column, this.maxDetailBins)),
         );
-  }
-
-  #distribution(state: FrequenciesAndNumRows): Distribution {
-    const { counts, numRows, size } = state;
-    const texts = state.key(this.column).values as readonly string[];
-    const order = Array.from(texts, (_, i) => i).sort(
-      (a, b) => counts[b] - counts[a] || compareCells(texts[a], texts[b], STRING),
-    );
-    const details = order.slice(0, this.maxDetailBins);
-    let tail = 0;
-    if (size > this.maxDetailBins) {
-      tail = order.slice(this.maxDetailBins).reduce((sum, i) => sum + counts[i], 0);
-    }
-    return new Distribution(
-      new Map(
-        details.map((i) => [texts[i], { absolute: counts[i], ratio: counts[i] / numRows }]),
-      ),
-      size,
-      tail,
-    );
   }
 
   toFailureMetric(error: unknown): HistogramMetric {
@@ -188,6 +171,26 @@ export class Histogram<Column extends string = string> extends ScanShareableAnal
     const { binningFunction } = this;
     return `${this}${binningFunction === undefined ? '' : identity(binningFunction)}`;
   }
+}
+
+/** The most frequent values of a column of frequencies, with details for a number of them. */
+export function distributionOf(
+  state: FrequenciesAndNumRows,
+  column: string,
+  maxDetailBins = Infinity,
+): Distribution {
+  const { counts, numRows, size } = state;
+  const texts = state.key(column).values as readonly string[];
+  const order = Array.from(texts, (_, i) => i).sort(
+    (a, b) => counts[b] - counts[a] || compareCells(texts[a], texts[b], STRING),
+  );
+  const details = order.slice(0, maxDetailBins);
+  const tail = order.slice(details.length).reduce((sum, i) => sum + counts[i], 0);
+  return new Distribution(
+    new Map(details.map((i) => [texts[i], { absolute: counts[i], ratio: counts[i] / numRows }])),
+    size,
+    tail,
+  );
 }
 
 /** Adds up amounts for the values of a column, as they read when written as text. */

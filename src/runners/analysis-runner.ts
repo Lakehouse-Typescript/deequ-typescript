@@ -236,7 +236,8 @@ async function loadState<S>(
   return undefined;
 }
 
-async function saveOrAppend(
+/** Stores results next to those that are already under the key. */
+export async function saveOrAppend(
   results: AnalyzerContext,
   repository: MetricsRepository | undefined,
   key: ResultKey | undefined,

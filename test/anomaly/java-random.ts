@@ -12,6 +12,30 @@ export class JavaRandom {
     return Number(this.#state >> BigInt(48 - bits));
   }
 
+  /** A number from 0 up to the limit, without the limit. */
+  nextInt(limit: number): number {
+    if ((limit & -limit) === limit) {
+      return Math.floor((limit * this.#next(31)) / 2 ** 31);
+    }
+    for (;;) {
+      const bits = this.#next(31);
+      const value = bits % limit;
+      if (bits - value + (limit - 1) < 2 ** 31) {
+        return value;
+      }
+    }
+  }
+
+  /** The order that Scala's `Random.shuffle` gives. */
+  shuffle<T>(items: readonly T[]): T[] {
+    const result = [...items];
+    for (let n = result.length; n >= 2; n--) {
+      const k = this.nextInt(n);
+      [result[n - 1], result[k]] = [result[k], result[n - 1]];
+    }
+    return result;
+  }
+
   nextDouble(): number {
     const high = this.#next(26);
     return (high * 2 ** 27 + this.#next(27)) * 2 ** -53;

@@ -1,21 +1,12 @@
 import { DeequError } from '../errors.ts';
+import { unquoted } from '../sql/quote.ts';
 import { type DataType, isNumeric as isNumericType, sparkClassName } from '../types/data-type.ts';
 import type { Schema } from '../types/schema.ts';
 
+export { quoted, unquoted } from '../sql/quote.ts';
+
 /** Checks that an analyzer fits the columns of a dataset; throws when it does not. */
 export type Precondition = (schema: Schema) => void;
-
-/** Removes the backticks around a quoted column name. */
-export function unquoted(column: string): string {
-  return column.length > 1 && column.startsWith('`') && column.endsWith('`')
-    ? column.slice(1, -1).replaceAll('``', '`')
-    : column;
-}
-
-/** Writes a column name so that SQL reads it as one name. */
-export function quoted(column: string): string {
-  return `\`${unquoted(column).replaceAll('`', '``')}\``;
-}
 
 function typeOf(column: string, schema: Schema): DataType {
   const field = schema.field(unquoted(column));

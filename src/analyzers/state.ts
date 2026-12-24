@@ -1,4 +1,4 @@
-import { DeequError } from '../errors.ts';
+import { DeequError, require } from '../errors.ts';
 import {
   type CoMoments,
   mergeCoMoments,
@@ -236,6 +236,7 @@ export class VarianceState implements DoubleValuedState<VarianceState> {
   readonly moments: Moments;
 
   constructor(moments: Moments) {
+    require(moments.n > 0, 'Variance is undefined for n = 0.');
     this.moments = moments;
   }
 
@@ -254,6 +255,7 @@ export class StandardDeviationState implements DoubleValuedState<StandardDeviati
   readonly moments: Moments;
 
   constructor(moments: Moments) {
+    require(moments.n > 0, 'Standard deviation is undefined for n = 0.');
     this.moments = moments;
   }
 
@@ -275,6 +277,7 @@ export class SkewnessState implements DoubleValuedState<SkewnessState> {
   readonly moments: Moments;
 
   constructor(moments: Moments) {
+    require(moments.n > 0, 'Skewness is undefined for n = 0.');
     this.moments = moments;
   }
 
@@ -297,6 +300,7 @@ export class KurtosisState implements DoubleValuedState<KurtosisState> {
   readonly moments: Moments;
 
   constructor(moments: Moments) {
+    require(moments.n > 0, 'Kurtosis is undefined for n = 0.');
     this.moments = moments;
   }
 
@@ -319,6 +323,7 @@ export class CorrelationState implements DoubleValuedState<CorrelationState> {
   readonly moments: CoMoments;
 
   constructor(moments: CoMoments) {
+    require(moments.n > 0, 'Correlation undefined for n = 0.');
     this.moments = moments;
   }
 

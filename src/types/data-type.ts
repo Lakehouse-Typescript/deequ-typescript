@@ -232,6 +232,8 @@ export function typeName(type: DataType): string {
       return 'void';
     case 'decimal':
       return `decimal(${type.precision},${type.scale})`;
+    case 'interval':
+      return sqlTypeName(type).toLowerCase();
     default:
       return type.name;
   }

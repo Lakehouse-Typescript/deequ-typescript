@@ -7,6 +7,8 @@ export interface Moments {
   readonly m4: number;
 }
 
+const NO_MOMENTS: Moments = { n: 0, avg: 0, m2: 0, m3: 0, m4: 0 };
+
 /** Collects central moments with the update formulas of Spark. */
 export class MomentsAccumulator {
   #n = 0;
@@ -38,11 +40,10 @@ export class MomentsAccumulator {
     }
   }
 
-  /** The moments so far, rounded as after the merge step that ends every Spark aggregation. */
+  /** The moments so far, after the merge with an empty state that ends every Spark aggregation. */
   result(): Moments {
-    const n = this.#n;
-    const avg = n === 0 ? 0 : (this.#avg / n) * n;
-    return { n, avg, m2: this.#m2, m3: this.#m3, m4: this.#m4 };
+    const moments = { n: this.#n, avg: this.#avg, m2: this.#m2, m3: this.#m3, m4: this.#m4 };
+    return mergeMoments(NO_MOMENTS, moments);
   }
 }
 
@@ -80,6 +81,8 @@ export interface CoMoments {
   readonly yMk: number;
 }
 
+const NO_CO_MOMENTS: CoMoments = { n: 0, xAvg: 0, yAvg: 0, ck: 0, xMk: 0, yMk: 0 };
+
 /** Collects pairs of values with the update formulas of Spark. */
 export class CoMomentsAccumulator {
   #n = 0;
@@ -107,18 +110,16 @@ export class CoMomentsAccumulator {
     }
   }
 
-  /** The state so far, rounded as after the merge step that ends every Spark aggregation. */
+  /** The state so far, after the merge with an empty state that ends every Spark aggregation. */
   result(): CoMoments {
-    const n = this.#n;
-    const settle = (avg: number) => (n === 0 ? 0 : (avg / n) * n);
-    return {
-      n,
-      xAvg: settle(this.#xAvg),
-      yAvg: settle(this.#yAvg),
+    return mergeCoMoments(NO_CO_MOMENTS, {
+      n: this.#n,
+      xAvg: this.#xAvg,
+      yAvg: this.#yAvg,
       ck: this.#ck,
       xMk: this.#xMk,
       yMk: this.#yMk,
-    };
+    });
   }
 }
 

@@ -1,3 +1,4 @@
+import { caseClass, double } from '../analyzers/scala-text.ts';
 import { require } from '../errors.ts';
 import { divideHalfUp, parseDecimal, pow10 } from '../sql/decimal.ts';
 import { formatDecimal } from '../sql/format.ts';
@@ -46,6 +47,20 @@ export class Distribution {
     }
     require(result !== undefined, 'The distribution is empty');
     return result[0];
+  }
+
+  toString(): string {
+    const values = [...this.values].map(
+      ([key, { absolute, ratio }]) =>
+        `${key} -> ${caseClass('DistributionValue', String(absolute), double(ratio))}`,
+    );
+    const { numberOfBins, tailCount } = this;
+    return caseClass(
+      'Distribution',
+      `ListMap(${values.join(', ')})`,
+      String(numberOfBins),
+      String(tailCount),
+    );
   }
 }
 
@@ -96,6 +111,19 @@ export class DistributionBinned {
     const bin = this.bins[index];
     require(bin !== undefined, `The distribution has no bin ${index}`);
     return bin;
+  }
+
+  toString(): string {
+    const bins = this.bins.map(({ binStart, binEnd, frequency, ratio }) =>
+      caseClass('BinData', double(binStart), double(binEnd), String(frequency), double(ratio)),
+    );
+    const { numberOfBins, nullCount } = this;
+    return caseClass(
+      'DistributionBinned',
+      `Vector(${bins.join(', ')})`,
+      String(numberOfBins),
+      String(nullCount),
+    );
   }
 
   /** The interval of a bin as text, such as `[0.00, 2.50)`. */

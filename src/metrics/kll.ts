@@ -1,4 +1,5 @@
 import { KllSketch } from '../stats/kll.ts';
+import { caseClass, double, list } from '../analyzers/scala-text.ts';
 import { require } from '../errors.ts';
 import { createMetric, doubleMetric, type MetricOf, type Outcome, succeeded } from './metric.ts';
 
@@ -37,6 +38,18 @@ export class BucketDistribution {
     const bucket = this.buckets[index];
     require(bucket !== undefined, `The distribution has no bucket ${index}`);
     return bucket;
+  }
+
+  toString(): string {
+    const buckets = this.buckets.map(({ lowValue, highValue, count }) =>
+      caseClass('BucketValue', double(lowValue), double(highValue), String(count)),
+    );
+    return caseClass(
+      'BucketDistribution',
+      list(buckets),
+      list(this.parameters.map(double)),
+      list(this.data.map((level) => list(level.map(double)))),
+    );
   }
 
   /** The position of the bucket with the most numbers. */
