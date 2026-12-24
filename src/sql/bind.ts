@@ -278,8 +278,9 @@ export class Binder implements FunctionContext {
       ? { column: parameter as Expression, rest: parts.slice(1) }
       : this.names.column(parts);
     if (!found) {
-      const hint = didYouMean(parts.join('.'), this.names.suggestions(parts.length > 1));
-      throw new SqlError(`Cannot resolve the column ${parts.map(quote).join('.')}${hint}`);
+      const message = `Cannot resolve the column ${parts.map(quote).join('.')}`;
+      const names = this.names.suggestions(parts.length > 1);
+      throw new SqlError(withSimilarName(message, parts.join('.'), names));
     }
     const fieldOf = (base: Expression) =>
       found.rest.reduce((outer, name) => this.#field(outer, name), base);
@@ -755,7 +756,9 @@ export class Binder implements FunctionContext {
       return new SqlError(`${name} is not an aggregate or window function`);
     }
     const names = [...functionNames(), ...(this.names.functions?.() ?? [])];
-    return new SqlError(`Cannot resolve the function ${quote(name)}${didYouMean(name, names, 3)}`);
+    return new SqlError(
+      withSimilarName(`Cannot resolve the function ${quote(name)}`, name, names),
+    );
   }
 
   #call(call: CallExpr): Expression {
@@ -876,28 +879,4 @@ function fieldIndex(type: StructType, name: string): number {
 
 function quote(name: string): string {
   return `\`${name}\``;
-}
-
-/** The names most like one that does not exist, as the end of an error message. */
-export function didYouMean(wanted: string, names: readonly string[], count = 5): string {
-  const target = wanted.toLowerCase();
-  const closest = names
-    .map((name) => ({ name, distance: editDistance(target, name.toLowerCase()) }))
-    .sort((a, b) => a.distance - b.distance)
-    .slice(0, count)
-    .map(({ name }) => name);
-  return closest.length === 0 ? '' : `. Did you mean one of: ${closest.join(', ')}?`;
-}
-
-export function editDistance(a: string, b: string): number {
-  let previous = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i++) {
-    const current = [i];
-    for (let j = 1; j <= b.length; j++) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      current.push(Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost));
-    }
-    previous = current;
-  }
-  return previous[b.length];
 }

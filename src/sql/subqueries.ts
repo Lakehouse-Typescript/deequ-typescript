@@ -31,6 +31,7 @@ import {
 } from './joins.ts';
 import {
   CachedPlan,
+  distinctRows,
   Evaluation,
   FilterPlan,
   filterRows,
@@ -441,11 +442,13 @@ class RowMatcher {
   readonly #index: RowIndex | undefined;
 
   static async load(
-    rows: Batch,
+    all: Batch,
+    types: readonly DataType[],
     references: readonly OuterReference[],
     conditions: readonly Expression[],
   ): Promise<RowMatcher> {
     const { keys, rest } = splitCorrelation(conditions);
+    const rows = rest.length === 0 ? all : distinctRows(all, types, columnsOf(conditions));
     const index = keys.length === 0 ? undefined : await indexRows(rows, keys);
     return new RowMatcher(rows, references, keys, rest, index);
   }
@@ -507,7 +510,12 @@ export function existsSubquery(
   }
   let loaded: Promise<RowMatcher> | undefined;
   const load = async () =>
-    RowMatcher.load(await materialize(plan, columnsOf(conditions)), references, conditions);
+    RowMatcher.load(
+      await materialize(plan, columnsOf(conditions)),
+      plan.types,
+      references,
+      conditions,
+    );
   return new SubqueryExpression(key, references, BOOLEAN, query, async (values, length) => {
     loaded ??= load();
     return booleanVector(await (await loaded).match(values, length));
@@ -533,23 +541,24 @@ export function notInSubquery(
     return new SubqueryExpression(key, references, BOOLEAN, query, solve);
   }
   const { keys, rest } = splitCorrelation(comparisons);
-  const load = async () => {
+  const load = (rows: Batch, checks: readonly Expression[]) =>
+    RowMatcher.load(rows, plan.types, references, checks);
+  const loadAll = async () => {
     const rows = await materialize(plan, columnsOf([...conditions, ...comparisons]));
     const scope = await new Evaluation(keys.map((k) => k.right)).open(rows);
     const nullish = selectedRows(anyNull(keys.map((k) => scope.evaluate(k.right)), rows.length));
     return {
-      equal: await RowMatcher.load(rows, references, [...conditions, ...comparisons]),
-      all: await RowMatcher.load(rows, references, possible),
-      nullish: await RowMatcher.load(
+      equal: await load(rows, [...conditions, ...comparisons]),
+      all: await load(rows, possible),
+      nullish: await load(
         takeBatch(rows, nullish, columnsOf([...conditions, ...comparisons])),
-        references,
         possible,
       ),
     };
   };
-  let loaded: ReturnType<typeof load> | undefined;
+  let loaded: ReturnType<typeof loadAll> | undefined;
   return new SubqueryExpression(key, references, BOOLEAN, query, async (values, length) => {
-    loaded ??= load();
+    loaded ??= loadAll();
     const { equal, all, nullish } = await loaded;
     // Only values with a NULL have to be compared with every row.
     const hasNull =

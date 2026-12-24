@@ -244,9 +244,10 @@ export function filterRows(
   conditions: readonly Expression[],
 ): Int32Array | undefined {
   let selected: Uint8Array | undefined;
+  const failed = new Set<Expression>();
   for (const condition of conditions) {
     const needed = () => selected ?? new Uint8Array(scope.length).fill(1);
-    const next = selection(evaluateFor(scope, condition, needed));
+    const next = selection(evaluateFor(scope, condition, needed, failed));
     selected = selected === undefined ? next : intersect(selected, next);
   }
   if (selected === undefined || countSelected(selected) === scope.length) {
@@ -304,21 +305,54 @@ export class DistinctPlan extends Plan {
   async *run(needed: Needed): AsyncGenerator<Batch, void, undefined> {
     const grouper = new Grouper(this.types);
     for await (const batch of this.inputs[0].run(allOf(this.types))) {
-      let known = grouper.size;
-      const groups = grouper.add(batch.vectors, batch.length);
-      const rows = new Int32Array(grouper.size - known);
-      for (let i = 0, at = 0; at < rows.length; i++) {
-        if (groups[i] === known) {
-          rows[at++] = i;
-          known++;
-        }
-      }
+      const rows = newRows(grouper, batch.vectors, batch.length);
       if (rows.length > 0) {
         const { length, vectors } =
           rows.length === batch.length ? batch : takeBatch(batch, rows, needed);
         yield { length, vectors: vectors.map(withoutNegativeZeros) };
       }
     }
+  }
+}
+
+/** The first row of every group that is new to a grouper. */
+function newRows(grouper: Grouper, vectors: readonly Vector[], length: number): Int32Array {
+  let known = grouper.size;
+  const groups = grouper.add(vectors, length);
+  const rows = new Int32Array(grouper.size - known);
+  for (let i = 0, at = 0; at < rows.length; i++) {
+    if (groups[i] === known) {
+      rows[at++] = i;
+      known++;
+    }
+  }
+  return rows;
+}
+
+/** Leaves out rows that are the same as others in the given columns, which are all that is left. */
+export function distinctRows(batch: Batch, types: readonly DataType[], columns: Needed): Batch {
+  const read = [...columns];
+  if (read.length === 0 || !read.every((column) => isExact(types[column]))) {
+    return batch;
+  }
+  const grouper = new Grouper(read.map((column) => types[column]));
+  const rows = newRows(grouper, read.map((column) => batch.vectors[column]), batch.length);
+  return rows.length === batch.length ? batch : takeBatch(batch, rows, columns);
+}
+
+/** Whether equal values cannot be told apart, as is possible for 0 and -0. */
+function isExact(type: DataType): boolean {
+  switch (type.name) {
+    case 'float':
+    case 'double':
+    case 'map':
+      return false;
+    case 'array':
+      return isExact(type.element);
+    case 'struct':
+      return type.fields.every((field) => isExact(field.type));
+    default:
+      return true;
   }
 }
 

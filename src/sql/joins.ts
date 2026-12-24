@@ -4,7 +4,7 @@ import { type Needed, takeBatch, union } from '../vector/batch.ts';
 import { type Batch, constantVector, type Vector } from '../vector/vector.ts';
 import { columnsOf, type Expression, selectedRows, VectorExpression } from './expression.ts';
 import { coalesce } from './predicates.ts';
-import { Evaluation, filterRows, materialize, Plan } from './plan.ts';
+import { distinctRows, Evaluation, filterRows, materialize, Plan } from './plan.ts';
 
 /** How many pairs of rows are put together at once. */
 const CHUNK = 65_536;
@@ -213,13 +213,17 @@ export class JoinPlan extends Plan {
   }
 
   async *run(needed: Needed): AsyncGenerator<Batch, void, undefined> {
-    const { keys, conditions, merged } = this.#options;
+    const { kind, keys, conditions, merged } = this.#options;
     const wanted = union(needed, columnsOf(merged.flatMap(({ left, right }) => [left, right])));
     const [leftColumns, rightColumns] = this.needs(needed);
     const checks = new Evaluation(conditions);
     const leftKeys = new Evaluation(keys.map((key) => key.left));
     const rightKeys = new Evaluation(keys.map((key) => key.right));
-    const right = await materialize(this.inputs[1], rightColumns);
+    const { types } = this.inputs[1];
+    let right = await materialize(this.inputs[1], rightColumns);
+    if (conditions.length > 0 && (kind === 'semi' || kind === 'anti')) {
+      right = distinctRows(right, types, rightColumns);
+    }
     let index: RowIndex | undefined;
     if (keys.length > 0) {
       const scope = await rightKeys.open(right);

@@ -71,7 +71,7 @@ const cases: Readonly<Record<string, readonly string[]>> = {
     'concat(shop, city) STRING',
     'struct(shop) STRUCT<shop: STRING>',
   ],
-  'SELECT (SELECT max(id) FROM sales AS s WHERE s.shop = t.shop AND id < size) + 1 FROM shops AS t': [
+  'SELECT (SELECT max(id) FROM sales WHERE sales.shop = t.shop AND id < size) + 1 FROM shops t': [
     '(scalarsubquery(shop, size) + 1) INT',
   ],
   'SELECT (SELECT 1), EXISTS (SELECT 1 FROM sales AS s WHERE s.shop = t.shop) FROM shops AS t': [
