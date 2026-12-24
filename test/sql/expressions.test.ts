@@ -62,6 +62,23 @@ describe('intervals with different units', () => {
   fails(['INTERVAL 1 DAY < INTERVAL 1 MONTH', 'INTERVAL 1 DAY + INTERVAL 1 MONTH']);
 });
 
+describe('intervals that are too long', () => {
+  gives({
+    'try_add(INTERVAL 106751990 DAYS, INTERVAL 5 DAYS)': null,
+    'try_multiply(INTERVAL 1000 DAYS, 9999999999)': null,
+    'try_divide(INTERVAL 1 DAY, 0)': null,
+    "try_add(TIMESTAMP '2024-01-01', INTERVAL 106751990 DAYS)": null,
+    "try_subtract(DATE '2024-01-06', INTERVAL 5 DAYS)": '2024-01-01',
+  });
+  fails([
+    'INTERVAL 106751990 DAYS + INTERVAL 5 DAYS',
+    'INTERVAL 1000 DAYS * 9999999999',
+    'INTERVAL 1 DAY / 0',
+    "TIMESTAMP '2024-01-01' + INTERVAL 106751990 DAYS",
+    "DATE '2024-01-01' + INTERVAL 99999999 YEARS",
+  ]);
+});
+
 describe('casts of intervals', () => {
   gives({
     "CAST(TIMESTAMP '2024-01-05 03:00:00' - TIMESTAMP '2024-01-01' AS BIGINT)": '356400',

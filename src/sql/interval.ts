@@ -1,3 +1,4 @@
+import { SqlError } from '../errors.ts';
 import {
   INTERVAL,
   INTERVAL_UNITS,
@@ -238,6 +239,18 @@ function formatCalendarInterval({ months, days, microseconds }: IntervalCell): s
 }
 
 /** The interval in the other direction. */
+/** The sum or difference of two intervals, which must have a size that fits their type. */
+export function addIntervals(op: '+' | '-', a: IntervalCell, b: IntervalCell): IntervalCell {
+  const second = op === '+' ? b : negateInterval(b);
+  const months = a.months + second.months;
+  const days = a.days + second.days;
+  const micros = a.microseconds + second.microseconds;
+  if (months !== (months | 0) || days !== (days | 0) || !fitsIn(64, micros)) {
+    throw new SqlError('The interval is too long');
+  }
+  return new IntervalCell(months, days, micros);
+}
+
 export function negateInterval(value: IntervalCell): IntervalCell {
   return new IntervalCell(-value.months || 0, -value.days || 0, -value.microseconds);
 }

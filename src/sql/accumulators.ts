@@ -411,13 +411,13 @@ export class DecimalAverageAccumulator extends Accumulator {
 /** The sum or the average of intervals. */
 export class IntervalAccumulator extends Accumulator {
   readonly type: IntervalType;
-  readonly #isAverage: boolean;
+  readonly #name: string;
   readonly #sums: { count: number; size: bigint }[] = [];
 
-  constructor(type: IntervalType, isAverage: boolean) {
+  constructor(type: IntervalType, name: 'sum' | 'try_sum' | 'avg') {
     super();
     this.type = type;
-    this.#isAverage = isAverage;
+    this.#name = name;
   }
 
   reserve(size: number): void {
@@ -440,14 +440,12 @@ export class IntervalAccumulator extends Accumulator {
     if (count === 0) {
       return null;
     }
-    const value = intervalOfSize(
-      this.#isAverage ? divideHalfUp(size, BigInt(count)) : size,
-      this.type,
-    );
-    if (!value) {
+    const result = this.#name === 'avg' ? divideHalfUp(size, BigInt(count)) : size;
+    const value = intervalOfSize(result, this.type);
+    if (!value && this.#name === 'sum') {
       throw new SqlError('The sum of the intervals is too long');
     }
-    return value;
+    return value ?? null;
   }
 }
 

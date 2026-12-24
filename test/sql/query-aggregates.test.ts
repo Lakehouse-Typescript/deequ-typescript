@@ -53,6 +53,13 @@ describe('aggregates: sums and averages', () => {
     `,
     [["INTERVAL '3' DAY", "INTERVAL '1 12:00:00' DAY TO SECOND"]],
   );
+  check(
+    `
+      SELECT CAST(try_sum(x) AS STRING), CAST(avg(x) AS STRING)
+      FROM (VALUES (INTERVAL 100000000 DAYS), (INTERVAL 100000002 DAYS)) AS t(x)
+    `,
+    [[null, "INTERVAL '100000001 00:00:00' DAY TO SECOND"]],
+  );
 });
 
 describe('aggregates: extremes', () => {

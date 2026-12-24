@@ -4,6 +4,7 @@ import {
   BINARY,
   BOOLEAN,
   BYTE,
+  type DataType,
   DOUBLE,
   INTEGER,
   INTERVAL,
@@ -21,6 +22,7 @@ import {
   NumberVector as Numbers,
   type Vector,
   VectorBuilder,
+  vectorOf,
   wideCell,
 } from '../../vector/vector.ts';
 import type { ArithmeticOperator } from '../arithmetic.ts';
@@ -30,9 +32,10 @@ import type { Expected } from '../coercion.ts';
 import { boundedDecimal } from '../decimal.ts';
 import {
   constantValue,
-  type Expression,
+  Expression,
   Literal,
   RowExpression,
+  type Scope,
   VectorExpression,
   VolatileExpression,
 } from '../expression.ts';
@@ -358,6 +361,9 @@ for (const [name, op] of [
       const plain = context.arithmetic(op, args[0], args[1]);
       const { type } = plain;
       const isWhole = args.every((arg) => isIntegral(arg.type) || arg.type.name === 'null');
+      if (args.some((arg) => arg.type.name === 'interval')) {
+        return new TryExpression(plain);
+      }
       if (!isIntegral(type) || !isWhole) {
         return plain;
       }
@@ -369,6 +375,41 @@ for (const [name, op] of [
       );
     },
   });
+}
+
+/** Gives NULL for the rows for which an expression fails. */
+class TryExpression extends Expression {
+  readonly type: DataType;
+  readonly children: readonly [Expression];
+  readonly key: string;
+
+  constructor(child: Expression) {
+    super();
+    this.type = child.type;
+    this.children = [child];
+    this.key = `try(${child.key})`;
+  }
+
+  compute(scope: Scope): Vector {
+    try {
+      return scope.evaluate(this.children[0]);
+    } catch (error) {
+      if (!(error instanceof SqlError) || scope.length === 0) {
+        throw error;
+      }
+    }
+    const cells = Array.from({ length: scope.length }, (_, row) => {
+      try {
+        return cellAt(scope.select([row]).evaluate(this.children[0]), 0);
+      } catch (error) {
+        if (error instanceof SqlError) {
+          return null;
+        }
+        throw error;
+      }
+    });
+    return vectorOf(this.type, cells);
+  }
 }
 
 /** Calculates with integers; results outside the range give NULL. */

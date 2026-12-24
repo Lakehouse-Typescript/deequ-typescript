@@ -51,7 +51,7 @@ import {
 import { findFunction, functionNames } from './functions/index.ts';
 import { type FunctionContext, implicitCast, type Lambda } from './functions/library.ts';
 import { textTest } from './functions/regex.ts';
-import { dayTime, dayTimeMicros, negateInterval } from './interval.ts';
+import { addIntervals, dayTime, dayTimeMicros, negateInterval } from './interval.ts';
 import { choice, logical } from './lazy.ts';
 import {
   compare,
@@ -128,6 +128,18 @@ export function schemaNames(schema: Schema): Names {
       return binder.bind({ ...call, args: call.args.flatMap((arg) => (isAll(arg) ? all : [arg])) });
     },
   };
+}
+
+/** Dates have 32 bits and timestamps 64. */
+function checkMoment<T extends number | bigint>(value: T, bits: 32 | 64): T {
+  const isInRange =
+    typeof value === 'bigint'
+      ? BigInt.asIntN(bits, value) === value
+      : bits === 64 || value === (value | 0);
+  if (!isInRange) {
+    throw new SqlError(`The ${bits === 32 ? 'date' : 'timestamp'} is too far away`);
+  }
+  return value;
 }
 
 /** Finds the types of an expression and prepares it to run. */
@@ -556,9 +568,12 @@ export class Binder implements FunctionContext {
         [start, interval],
         DATE,
         (days: number, value: IntervalCell) =>
-          kind === 'day-time'
-            ? days + Number(dayTimeMicros(sign(value)) / 86_400_000_000n)
-            : addToDate(days, sign(value), zone),
+          checkMoment(
+            kind === 'day-time'
+              ? days + Number(dayTimeMicros(sign(value)) / 86_400_000_000n)
+              : addToDate(days, sign(value), zone),
+            32,
+          ),
       );
     }
     const isNtz = start.type.name === 'timestamp_ntz';
@@ -568,9 +583,14 @@ export class Binder implements FunctionContext {
       [at, interval],
       at.type,
       (micros: number | bigint, value: IntervalCell) =>
-        kind === 'day-time'
-          ? addDayTime(micros, sign(value), isNtz ? UTC : zone)
-          : addToTimestamp(micros, sign(value), isNtz ? UTC : zone),
+        checkMoment(
+          (kind === 'day-time' ? addDayTime : addToTimestamp)(
+            micros,
+            sign(value),
+            isNtz ? UTC : zone,
+          ),
+          64,
+        ),
     );
     return start.type.name === 'string' ? castTo(shifted, STRING, zone) : shifted;
   }
@@ -596,17 +616,8 @@ export class Binder implements FunctionContext {
     if (!type) {
       throw mismatch(op, a, b);
     }
-    const sign = op === '-' ? -1 : 1;
-    return new RowExpression(
-      `interval${op}`,
-      [a, b],
-      type,
-      (p: IntervalCell, q: IntervalCell) =>
-        new IntervalCell(
-          p.months + sign * q.months,
-          p.days + sign * q.days,
-          p.microseconds + BigInt(sign) * q.microseconds,
-        ),
+    return new RowExpression(`interval${op}`, [a, b], type, (p: IntervalCell, q: IntervalCell) =>
+      addIntervals(op, p, q),
     );
   }
 

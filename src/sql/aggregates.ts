@@ -219,7 +219,8 @@ define(['sum', 'try_sum'], {
     const arg = summable(call);
     const { type } = arg;
     if (type.name === 'interval') {
-      return { args: [arg], type, create: () => new IntervalAccumulator(type, false) };
+      const name = call.name === 'try_sum' ? 'try_sum' : 'sum';
+      return { args: [arg], type, create: () => new IntervalAccumulator(type, name) };
     }
     const result = sumType(type);
     if (result.name === 'double') {
@@ -244,7 +245,7 @@ function average(arg: Expression, zone: TimeZone): Aggregate {
   const { type } = arg;
   if (type.name === 'interval') {
     const result = fullInterval(type);
-    return { args: [arg], type: result, create: () => new IntervalAccumulator(result, true) };
+    return { args: [arg], type: result, create: () => new IntervalAccumulator(result, 'avg') };
   }
   if (type.name === 'decimal') {
     const result = boundedDecimal(type.precision + 4, type.scale + 4);
