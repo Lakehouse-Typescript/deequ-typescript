@@ -57,6 +57,9 @@ success
 | `HdfsStateProvider(spark, path)`                     | `new FileSystemStateProvider(path)`                     |
 | `FileSystemMetricsRepository(spark, path)`           | `new FileSystemMetricsRepository(path)`                 |
 | `HoltWinters(MetricInterval.Daily, SeriesSeasonality.Weekly)` | `new HoltWinters({ metricsInterval: 'daily', seriesSeasonality: 'weekly' })` |
+| `RateOfChangeStrategy(...)`                          | `new AbsoluteChangeStrategy({ ... })`                   |
+| `withKLLProfiling().setKLLParameters(Some(parameters))` | `withKLLProfiling(parameters)`                       |
+| `Distance.numericalDistance(sketch1, sketch2)`       | `Distance.numericalDistance(metric1.get(), metric2.get())` |
 | exceptions such as `NoSuchColumnException`           | `DeequError` with a `code` such as `'NO_SUCH_COLUMN'`   |
 
 ## Files
@@ -78,22 +81,27 @@ Values, names and messages follow Deequ 2.1.0. In some places this package goes 
 - **`where` works everywhere**, also when a single grouping analyzer is computed. Saved states are
   kept apart by it, histograms and data types give shares of the selected rows, and no selected row is
   a size of 0. A `where` in the options and a `.where()` behind it both apply.
+- **Profiles cover every type**, including lists, maps, structs, dates, timestamps and `tinyint`.
 - **Suggestions describe the data.** `HasMean` suggests the mean and `HasMaxLength` shows the
-  length; value lists are quoted properly and hold next to NULLs.
-- **Comparisons compare values**, as SQL does. They support columns with different names, tables
-  that consist of keys only, and `subsetCheck` reports the measured ratio.
+  length; value lists are quoted properly and hold next to NULLs. A run without rules applies
+  `Rules.DEFAULT`.
+- **Comparisons compare values**, as SQL does. They support columns with different names and tables
+  that consist of keys only, and say why two datasets cannot be compared. `subsetCheck` gives the
+  share of rows with a match, `columnMatch` counts rows with a partner.
+- **Anomaly checks explain themselves**: the message ends with what the strategy found. A deviation
+  factor of null leaves a side open, and Holt-Winters looks past rounding errors.
 - **Row-level results** also cover constraints that count duplicates, metrics that come from a
   repository and filters that select no row. Two checks with the same description are combined.
 - **DQDL rules** always have an outcome. Thresholds apply to all conditions of `ColumnValues`,
   `IsPrimaryKey` checks completeness for every column of the key, and messages use symbols such as
   `>=`.
-- **Row-level schemas** accept NULL in a nullable column that has a minimum.
+- **Row-level schemas** accept NULL in a nullable column that has a minimum, keep fractions of
+  seconds and take regular expressions of JavaScript.
 - **States** of a column whose type has changed keep all values, sums of `bigint` columns grow beyond
   64 bits, and `runOnAggregatedStates` asks for a state from every provider.
 - **Fields of nested objects** such as `address.city` can be checked like columns, and an unknown
   column comes with the name that was probably meant.
-- **`doesDatasetMatch`** says why two datasets cannot be compared, and `isContainedIn` with an empty
-  list allows only NULL.
+- **`isContainedIn`** with an empty list allows only NULL.
 - **`CustomSql`** can read other datasets with `tables`.
 - **Results are the same in every run**, including the order of ties and the data behind
   `isCheckApplicableToData`.
