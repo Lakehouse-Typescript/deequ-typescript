@@ -22,6 +22,7 @@ import {
 import type { Schema } from '../types/schema.ts';
 import { withSimilarName } from '../types/similar.ts';
 import { type Cell, IntervalCell, type MapCell, wideCell } from '../vector/vector.ts';
+import { isAggregate } from './aggregates.ts';
 import { type ArithmeticOperator, arithmetic, arithmeticType, negate } from './arithmetic.ts';
 import type { BinaryOperator, CallExpr, Expr } from './ast.ts';
 import { canCast } from './cast.ts';
@@ -58,6 +59,7 @@ import {
   nullSafeEqual,
 } from './predicates.ts';
 import { scaleInterval } from './scale-interval.ts';
+import { isWindowOnly } from './windows.ts';
 import { addDayTime, addToDate, addToTimestamp, dayTime } from './temporal.ts';
 
 export { logical };
@@ -755,6 +757,10 @@ export class Binder implements FunctionContext {
     if (findFunction(name)) {
       return new SqlError(`${name} is not an aggregate or window function`);
     }
+    if (isAggregate(name) || isWindowOnly(name)) {
+      const kind = isAggregate(name) ? 'aggregate' : 'window function';
+      return new SqlError(`The ${kind} ${name} is not possible in an expression for single rows`);
+    }
     const names = [...functionNames(), ...(this.names.functions?.() ?? [])];
     return new SqlError(
       withSimilarName(`Cannot resolve the function ${quote(name)}`, name, names),
@@ -799,7 +805,8 @@ function checkArity(name: string, count: number, [least, most]: readonly [number
         : most === Number.POSITIVE_INFINITY
           ? `at least ${least}`
           : `${least} to ${most}`;
-    throw new SqlError(`${name} takes ${expected} arguments, not ${count}`);
+    const isOne = least === 1 && (most === 1 || most === Number.POSITIVE_INFINITY);
+    throw new SqlError(`${name} takes ${expected} argument${isOne ? '' : 's'}, not ${count}`);
   }
 }
 

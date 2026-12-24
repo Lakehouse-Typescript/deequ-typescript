@@ -1,4 +1,6 @@
-import { describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { describe, test } from 'node:test';
+import { table } from '../helpers.ts';
 import { fails, gives } from './functions.ts';
 
 describe('hashes', () => {
@@ -112,4 +114,25 @@ describe('casts and checks', () => {
     'int(list)',
     'foo(1)',
   ]);
+});
+
+describe('messages about calls that are not possible', () => {
+  const data = table('s STRING, n INT', [['a', 1]]);
+  const cases: Readonly<Record<string, string>> = {
+    'upper()': 'upper takes 1 argument, not 0',
+    'coalesce()': 'coalesce takes at least 1 argument, not 0',
+    'repeat(s)': 'repeat takes 2 arguments, not 1',
+    'upper(sum(n))': 'The aggregate sum is not possible in an expression for single rows',
+    'approx_count_distinct(s) > 1':
+      'The aggregate approx_count_distinct is not possible in an expression for single rows',
+    'row_number()':
+      'The window function row_number is not possible in an expression for single rows',
+    'lenght(s)': 'Cannot resolve the function `lenght`. Did you mean `length`?',
+    'aes_encrypt(s)': 'Cannot resolve the function `aes_encrypt`',
+  };
+  for (const [sql, message] of Object.entries(cases)) {
+    test(sql, () => {
+      assert.throws(() => data.selectExpr(sql), { name: 'SqlError', message });
+    });
+  }
 });
