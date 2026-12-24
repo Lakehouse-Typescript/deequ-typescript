@@ -1,0 +1,1250 @@
+[
+  {
+    "resultKey": {
+      "dataSetDate": 1507975810000,
+      "tags": {
+        "Region": "EU",
+        "name": "Bob\u0027s \u003ctable\u003e"
+      }
+    },
+    "analyzerContext": {
+      "metricMap": [
+        {
+          "analyzer": {
+            "analyzerName": "Uniqueness",
+            "columns": [
+              "att1"
+            ]
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Column",
+            "instance": "att1",
+            "name": "Uniqueness",
+            "value": 0.0
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "HistogramBinned",
+            "column": "price",
+            "binCount": 2
+          },
+          "metric": {
+            "metricName": "HistogramBinnedMetric",
+            "column": "price",
+            "numberOfBins": 2,
+            "value": {
+              "numberOfBins": 2,
+              "bins": [
+                {
+                  "binStart": 0.0,
+                  "binEnd": 44.5,
+                  "frequency": 4,
+                  "ratio": 0.5714285714285714
+                },
+                {
+                  "binStart": 44.5,
+                  "binEnd": 89.0,
+                  "frequency": 3,
+                  "ratio": 0.42857142857142855
+                }
+              ]
+            }
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "DuplicateRowCount",
+            "columns": [
+              "att1"
+            ],
+            "where": "count \u003d 12"
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Column",
+            "instance": "att1",
+            "name": "DuplicateRowCount",
+            "value": 0.0
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "MutualInformation",
+            "columns": [
+              "att1",
+              "count"
+            ]
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Multicolumn",
+            "instance": "att1,count",
+            "name": "MutualInformation",
+            "value": 0.5589199407590518
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "ApproxCountDistinct",
+            "column": "att1"
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Column",
+            "instance": "att1",
+            "name": "ApproxCountDistinct",
+            "value": 2.0
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "Entropy",
+            "column": "att1"
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Column",
+            "instance": "att1",
+            "name": "Entropy",
+            "value": 0.6931471805599453
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "ApproxQuantiles",
+            "column": "price",
+            "quantiles": "0.25,0.5",
+            "relativeError": 0.01
+          },
+          "metric": {
+            "metricName": "KeyedDoubleMetric",
+            "entity": "Column",
+            "instance": "price",
+            "name": "ApproxQuantiles",
+            "value": {
+              "0.25": 1.0,
+              "0.5": 12.7
+            }
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "Correlation",
+            "firstColumn": "count",
+            "secondColumn": "price"
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Multicolumn",
+            "instance": "count,price",
+            "name": "Correlation",
+            "value": 0.4789191622436595
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "Uniqueness",
+            "columns": [
+              "att1",
+              "count"
+            ]
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Multicolumn",
+            "instance": "att1,count",
+            "name": "Uniqueness",
+            "value": 0.7142857142857143
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "ExactQuantile",
+            "column": "price",
+            "quantile": 0.5
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Column",
+            "instance": "price",
+            "name": "ExactQuantile",
+            "value": 12.7
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "Histogram",
+            "column": "att1",
+            "maxDetailBins": 1,
+            "aggregateFunction": "sum",
+            "aggregateColumn": "count"
+          },
+          "metric": {
+            "metricName": "HistogramMetric",
+            "column": "att1",
+            "numberOfBins": 3,
+            "value": {
+              "numberOfBins": 3,
+              "values": {
+                "a": {
+                  "absolute": 38,
+                  "ratio": 0.4222222222222222
+                }
+              },
+              "tailCount": 52
+            }
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "ZerosCount",
+            "column": "price"
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Column",
+            "instance": "price",
+            "name": "ZerosCount",
+            "value": 1.0
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "Sum",
+            "column": "price"
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Column",
+            "instance": "price",
+            "name": "Sum",
+            "value": 258.0
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "Mean",
+            "column": "price"
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Column",
+            "instance": "price",
+            "name": "Mean",
+            "value": 36.857142857142854
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "Range",
+            "column": "price"
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Column",
+            "instance": "price",
+            "name": "Range",
+            "value": 89.0
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "InterquartileRange",
+            "column": "price"
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Column",
+            "instance": "price",
+            "name": "InterquartileRange",
+            "value": 75.85
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "StandardDeviation",
+            "column": "price"
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Column",
+            "instance": "price",
+            "name": "StandardDeviation",
+            "value": 38.61131799810802
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "Variance",
+            "column": "price"
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Column",
+            "instance": "price",
+            "name": "Variance",
+            "value": 1490.8338775510204
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "Skewness",
+            "column": "price"
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Column",
+            "instance": "price",
+            "name": "Skewness",
+            "value": 0.2882883575660619
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "Kurtosis",
+            "column": "price"
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Column",
+            "instance": "price",
+            "name": "Kurtosis",
+            "value": -1.8403018428328914
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "CountDistinct",
+            "columns": [
+              "att1",
+              "count"
+            ]
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Multicolumn",
+            "instance": "att1,count",
+            "name": "CountDistinct",
+            "value": 6.0
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "Size"
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Dataset",
+            "instance": "*",
+            "name": "Size",
+            "value": 7.0
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "Histogram",
+            "column": "att1",
+            "maxDetailBins": 1000
+          },
+          "metric": {
+            "metricName": "HistogramMetric",
+            "column": "att1",
+            "numberOfBins": 3,
+            "value": {
+              "numberOfBins": 3,
+              "values": {
+                "NullValue": {
+                  "absolute": 3,
+                  "ratio": 0.42857142857142855
+                },
+                "a": {
+                  "absolute": 2,
+                  "ratio": 0.2857142857142857
+                },
+                "b": {
+                  "absolute": 2,
+                  "ratio": 0.2857142857142857
+                }
+              }
+            }
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "HistogramBinned",
+            "column": "price",
+            "customEdges": [
+              0.0,
+              10.0,
+              20.0
+            ],
+            "includeOverflowBins": true
+          },
+          "metric": {
+            "metricName": "HistogramBinnedMetric",
+            "column": "price",
+            "numberOfBins": 4,
+            "value": {
+              "numberOfBins": 4,
+              "bins": [
+                {
+                  "binStart": -Infinity,
+                  "binEnd": 0.0,
+                  "frequency": 0,
+                  "ratio": 0.0
+                },
+                {
+                  "binStart": 0.0,
+                  "binEnd": 10.0,
+                  "frequency": 3,
+                  "ratio": 0.42857142857142855
+                },
+                {
+                  "binStart": 10.0,
+                  "binEnd": 20.0,
+                  "frequency": 1,
+                  "ratio": 0.14285714285714285
+                },
+                {
+                  "binStart": 20.0,
+                  "binEnd": Infinity,
+                  "frequency": 3,
+                  "ratio": 0.42857142857142855
+                }
+              ]
+            }
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "Minimum",
+            "column": "price"
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Column",
+            "instance": "price",
+            "name": "Minimum",
+            "value": 0.0
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "Maximum",
+            "column": "price"
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Column",
+            "instance": "price",
+            "name": "Maximum",
+            "value": 89.0
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "Completeness",
+            "column": "att1",
+            "where": "count \u003e 12"
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Column",
+            "instance": "att1",
+            "name": "Completeness",
+            "value": 1.0
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "ApproxQuantile",
+            "column": "price",
+            "quantile": 0.5,
+            "relativeError": 0.01
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Column",
+            "instance": "price",
+            "name": "ApproxQuantile-0.5",
+            "value": 12.7
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "DataType",
+            "column": "item"
+          },
+          "metric": {
+            "metricName": "HistogramMetric",
+            "column": "item",
+            "numberOfBins": 5,
+            "value": {
+              "numberOfBins": 5,
+              "values": {
+                "Boolean": {
+                  "absolute": 0,
+                  "ratio": 0.0
+                },
+                "Fractional": {
+                  "absolute": 0,
+                  "ratio": 0.0
+                },
+                "Integral": {
+                  "absolute": 7,
+                  "ratio": 1.0
+                },
+                "Unknown": {
+                  "absolute": 0,
+                  "ratio": 0.0
+                },
+                "String": {
+                  "absolute": 0,
+                  "ratio": 0.0
+                }
+              }
+            }
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "Distinctness",
+            "columns": [
+              "att1"
+            ]
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Column",
+            "instance": "att1",
+            "name": "Distinctness",
+            "value": 0.5
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "PatternMatch",
+            "column": "att1",
+            "pattern": "[ab]"
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Column",
+            "instance": "att1",
+            "name": "PatternMatch",
+            "value": 0.5714285714285714
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "Completeness",
+            "column": "att1"
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Column",
+            "instance": "att1",
+            "name": "Completeness",
+            "value": 0.5714285714285714
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "MaxLength",
+            "column": "att1"
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Column",
+            "instance": "att1",
+            "name": "MaxLength",
+            "value": 1.0
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "MinLength",
+            "column": "att1"
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Column",
+            "instance": "att1",
+            "name": "MinLength",
+            "value": 1.0
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "KLLSketch",
+            "column": "count"
+          },
+          "metric": {
+            "metricName": "KLLMetric",
+            "column": "count",
+            "value": {
+              "buckets": [
+                {
+                  "lowValue": 1.0,
+                  "highValue": 1.2,
+                  "count": 1
+                },
+                {
+                  "lowValue": 1.2,
+                  "highValue": 1.4,
+                  "count": 0
+                },
+                {
+                  "lowValue": 1.4,
+                  "highValue": 1.6,
+                  "count": 0
+                },
+                {
+                  "lowValue": 1.6,
+                  "highValue": 1.8,
+                  "count": 0
+                },
+                {
+                  "lowValue": 1.8,
+                  "highValue": 2.0,
+                  "count": 0
+                },
+                {
+                  "lowValue": 2.0,
+                  "highValue": 2.2,
+                  "count": 0
+                },
+                {
+                  "lowValue": 2.2,
+                  "highValue": 2.4,
+                  "count": 0
+                },
+                {
+                  "lowValue": 2.4,
+                  "highValue": 2.6,
+                  "count": 0
+                },
+                {
+                  "lowValue": 2.6,
+                  "highValue": 2.8,
+                  "count": 0
+                },
+                {
+                  "lowValue": 2.8,
+                  "highValue": 3.0,
+                  "count": 0
+                },
+                {
+                  "lowValue": 3.0,
+                  "highValue": 3.2,
+                  "count": 0
+                },
+                {
+                  "lowValue": 3.2,
+                  "highValue": 3.4,
+                  "count": 0
+                },
+                {
+                  "lowValue": 3.4,
+                  "highValue": 3.6,
+                  "count": 0
+                },
+                {
+                  "lowValue": 3.6,
+                  "highValue": 3.8,
+                  "count": 0
+                },
+                {
+                  "lowValue": 3.8,
+                  "highValue": 4.0,
+                  "count": 0
+                },
+                {
+                  "lowValue": 4.0,
+                  "highValue": 4.2,
+                  "count": 0
+                },
+                {
+                  "lowValue": 4.2,
+                  "highValue": 4.4,
+                  "count": 0
+                },
+                {
+                  "lowValue": 4.4,
+                  "highValue": 4.6,
+                  "count": 0
+                },
+                {
+                  "lowValue": 4.6,
+                  "highValue": 4.8,
+                  "count": 0
+                },
+                {
+                  "lowValue": 4.8,
+                  "highValue": 5.0,
+                  "count": 0
+                },
+                {
+                  "lowValue": 5.0,
+                  "highValue": 5.2,
+                  "count": 0
+                },
+                {
+                  "lowValue": 5.2,
+                  "highValue": 5.4,
+                  "count": 0
+                },
+                {
+                  "lowValue": 5.4,
+                  "highValue": 5.6,
+                  "count": 0
+                },
+                {
+                  "lowValue": 5.6,
+                  "highValue": 5.8,
+                  "count": 0
+                },
+                {
+                  "lowValue": 5.8,
+                  "highValue": 6.0,
+                  "count": 0
+                },
+                {
+                  "lowValue": 6.0,
+                  "highValue": 6.2,
+                  "count": 0
+                },
+                {
+                  "lowValue": 6.2,
+                  "highValue": 6.4,
+                  "count": 0
+                },
+                {
+                  "lowValue": 6.4,
+                  "highValue": 6.6,
+                  "count": 0
+                },
+                {
+                  "lowValue": 6.6,
+                  "highValue": 6.8,
+                  "count": 0
+                },
+                {
+                  "lowValue": 6.8,
+                  "highValue": 7.0,
+                  "count": 0
+                },
+                {
+                  "lowValue": 7.0,
+                  "highValue": 7.2,
+                  "count": 0
+                },
+                {
+                  "lowValue": 7.2,
+                  "highValue": 7.4,
+                  "count": 0
+                },
+                {
+                  "lowValue": 7.4,
+                  "highValue": 7.6,
+                  "count": 0
+                },
+                {
+                  "lowValue": 7.6,
+                  "highValue": 7.8,
+                  "count": 0
+                },
+                {
+                  "lowValue": 7.8,
+                  "highValue": 8.0,
+                  "count": 0
+                },
+                {
+                  "lowValue": 8.0,
+                  "highValue": 8.2,
+                  "count": 0
+                },
+                {
+                  "lowValue": 8.2,
+                  "highValue": 8.4,
+                  "count": 0
+                },
+                {
+                  "lowValue": 8.4,
+                  "highValue": 8.6,
+                  "count": 0
+                },
+                {
+                  "lowValue": 8.6,
+                  "highValue": 8.8,
+                  "count": 0
+                },
+                {
+                  "lowValue": 8.8,
+                  "highValue": 9.0,
+                  "count": 0
+                },
+                {
+                  "lowValue": 9.0,
+                  "highValue": 9.2,
+                  "count": 0
+                },
+                {
+                  "lowValue": 9.2,
+                  "highValue": 9.4,
+                  "count": 0
+                },
+                {
+                  "lowValue": 9.4,
+                  "highValue": 9.6,
+                  "count": 0
+                },
+                {
+                  "lowValue": 9.6,
+                  "highValue": 9.8,
+                  "count": 0
+                },
+                {
+                  "lowValue": 9.8,
+                  "highValue": 10.0,
+                  "count": 0
+                },
+                {
+                  "lowValue": 10.0,
+                  "highValue": 10.2,
+                  "count": 0
+                },
+                {
+                  "lowValue": 10.2,
+                  "highValue": 10.4,
+                  "count": 0
+                },
+                {
+                  "lowValue": 10.4,
+                  "highValue": 10.6,
+                  "count": 0
+                },
+                {
+                  "lowValue": 10.6,
+                  "highValue": 10.8,
+                  "count": 0
+                },
+                {
+                  "lowValue": 10.8,
+                  "highValue": 11.0,
+                  "count": 0
+                },
+                {
+                  "lowValue": 11.0,
+                  "highValue": 11.2,
+                  "count": 0
+                },
+                {
+                  "lowValue": 11.2,
+                  "highValue": 11.4,
+                  "count": 0
+                },
+                {
+                  "lowValue": 11.4,
+                  "highValue": 11.6,
+                  "count": 0
+                },
+                {
+                  "lowValue": 11.6,
+                  "highValue": 11.8,
+                  "count": 0
+                },
+                {
+                  "lowValue": 11.8,
+                  "highValue": 12.0,
+                  "count": 0
+                },
+                {
+                  "lowValue": 12.0,
+                  "highValue": 12.2,
+                  "count": 3
+                },
+                {
+                  "lowValue": 12.2,
+                  "highValue": 12.4,
+                  "count": 0
+                },
+                {
+                  "lowValue": 12.4,
+                  "highValue": 12.6,
+                  "count": 0
+                },
+                {
+                  "lowValue": 12.6,
+                  "highValue": 12.8,
+                  "count": 0
+                },
+                {
+                  "lowValue": 12.8,
+                  "highValue": 13.0,
+                  "count": 0
+                },
+                {
+                  "lowValue": 13.0,
+                  "highValue": 13.2,
+                  "count": 0
+                },
+                {
+                  "lowValue": 13.2,
+                  "highValue": 13.4,
+                  "count": 0
+                },
+                {
+                  "lowValue": 13.4,
+                  "highValue": 13.6,
+                  "count": 0
+                },
+                {
+                  "lowValue": 13.6,
+                  "highValue": 13.8,
+                  "count": 0
+                },
+                {
+                  "lowValue": 13.8,
+                  "highValue": 14.0,
+                  "count": 0
+                },
+                {
+                  "lowValue": 14.0,
+                  "highValue": 14.2,
+                  "count": 0
+                },
+                {
+                  "lowValue": 14.2,
+                  "highValue": 14.4,
+                  "count": 0
+                },
+                {
+                  "lowValue": 14.4,
+                  "highValue": 14.6,
+                  "count": 0
+                },
+                {
+                  "lowValue": 14.6,
+                  "highValue": 14.8,
+                  "count": 0
+                },
+                {
+                  "lowValue": 14.8,
+                  "highValue": 15.0,
+                  "count": 0
+                },
+                {
+                  "lowValue": 15.0,
+                  "highValue": 15.2,
+                  "count": 1
+                },
+                {
+                  "lowValue": 15.2,
+                  "highValue": 15.4,
+                  "count": 0
+                },
+                {
+                  "lowValue": 15.4,
+                  "highValue": 15.6,
+                  "count": 0
+                },
+                {
+                  "lowValue": 15.6,
+                  "highValue": 15.8,
+                  "count": 0
+                },
+                {
+                  "lowValue": 15.8,
+                  "highValue": 16.0,
+                  "count": 0
+                },
+                {
+                  "lowValue": 16.0,
+                  "highValue": 16.2,
+                  "count": 0
+                },
+                {
+                  "lowValue": 16.2,
+                  "highValue": 16.4,
+                  "count": 0
+                },
+                {
+                  "lowValue": 16.4,
+                  "highValue": 16.6,
+                  "count": 0
+                },
+                {
+                  "lowValue": 16.6,
+                  "highValue": 16.8,
+                  "count": 0
+                },
+                {
+                  "lowValue": 16.8,
+                  "highValue": 17.0,
+                  "count": 0
+                },
+                {
+                  "lowValue": 17.0,
+                  "highValue": 17.2,
+                  "count": 1
+                },
+                {
+                  "lowValue": 17.2,
+                  "highValue": 17.4,
+                  "count": 0
+                },
+                {
+                  "lowValue": 17.4,
+                  "highValue": 17.6,
+                  "count": 0
+                },
+                {
+                  "lowValue": 17.6,
+                  "highValue": 17.8,
+                  "count": 0
+                },
+                {
+                  "lowValue": 17.8,
+                  "highValue": 18.0,
+                  "count": 0
+                },
+                {
+                  "lowValue": 18.0,
+                  "highValue": 18.2,
+                  "count": 0
+                },
+                {
+                  "lowValue": 18.2,
+                  "highValue": 18.4,
+                  "count": 0
+                },
+                {
+                  "lowValue": 18.4,
+                  "highValue": 18.6,
+                  "count": 0
+                },
+                {
+                  "lowValue": 18.6,
+                  "highValue": 18.8,
+                  "count": 0
+                },
+                {
+                  "lowValue": 18.8,
+                  "highValue": 19.0,
+                  "count": 0
+                },
+                {
+                  "lowValue": 19.0,
+                  "highValue": 19.2,
+                  "count": 0
+                },
+                {
+                  "lowValue": 19.2,
+                  "highValue": 19.4,
+                  "count": 0
+                },
+                {
+                  "lowValue": 19.4,
+                  "highValue": 19.6,
+                  "count": 0
+                },
+                {
+                  "lowValue": 19.6,
+                  "highValue": 19.8,
+                  "count": 0
+                },
+                {
+                  "lowValue": 19.8,
+                  "highValue": 20.0,
+                  "count": 0
+                },
+                {
+                  "lowValue": 20.0,
+                  "highValue": 20.2,
+                  "count": 0
+                },
+                {
+                  "lowValue": 20.2,
+                  "highValue": 20.4,
+                  "count": 0
+                },
+                {
+                  "lowValue": 20.4,
+                  "highValue": 20.6,
+                  "count": 0
+                },
+                {
+                  "lowValue": 20.6,
+                  "highValue": 20.8,
+                  "count": 0
+                },
+                {
+                  "lowValue": 20.8,
+                  "highValue": 21.0,
+                  "count": 1
+                }
+              ],
+              "parameters": [
+                0.64,
+                2048.0
+              ],
+              "data": [
+                [
+                  17.0,
+                  12.0,
+                  15.0,
+                  12.0,
+                  1.0,
+                  21.0,
+                  12.0
+                ]
+              ]
+            }
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "Compliance",
+            "instance": "rule1",
+            "predicate": "att1 \u003d \u0027b\u0027",
+            "columns": [
+              "att1"
+            ]
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Column",
+            "instance": "rule1",
+            "name": "Compliance",
+            "value": 0.2857142857142857
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "KLLSketch",
+            "column": "price",
+            "sketchSize": 256,
+            "shrinkingFactor": 0.64,
+            "numberOfBuckets": 2
+          },
+          "metric": {
+            "metricName": "KLLMetric",
+            "column": "price",
+            "value": {
+              "buckets": [
+                {
+                  "lowValue": 0.0,
+                  "highValue": 44.5,
+                  "count": 4
+                },
+                {
+                  "lowValue": 44.5,
+                  "highValue": 89.0,
+                  "count": 3
+                }
+              ],
+              "parameters": [
+                0.64,
+                256.0
+              ],
+              "data": [
+                [
+                  1.3,
+                  76.0,
+                  89.0,
+                  12.7,
+                  1.0,
+                  78.0,
+                  0.0
+                ]
+              ]
+            }
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "UniqueValueRatio",
+            "columns": [
+              "att1"
+            ],
+            "analyzerOptions": {
+              "nullBehavior": "Ignore",
+              "filteredRow": "NULL"
+            }
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Column",
+            "instance": "att1",
+            "name": "UniqueValueRatio",
+            "value": 0.0
+          }
+        }
+      ]
+    }
+  },
+  {
+    "resultKey": {
+      "dataSetDate": 1508062210000,
+      "tags": {}
+    },
+    "analyzerContext": {
+      "metricMap": [
+        {
+          "analyzer": {
+            "analyzerName": "Size"
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Dataset",
+            "instance": "*",
+            "name": "Size",
+            "value": 3.0
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "Mean",
+            "column": "price"
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Column",
+            "instance": "price",
+            "name": "Mean",
+            "value": 26.333333333333332
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "Completeness",
+            "column": "att1"
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Column",
+            "instance": "att1",
+            "name": "Completeness",
+            "value": 0.3333333333333333
+          }
+        },
+        {
+          "analyzer": {
+            "analyzerName": "Skewness",
+            "column": "count"
+          },
+          "metric": {
+            "metricName": "DoubleMetric",
+            "entity": "Column",
+            "instance": "count",
+            "name": "Skewness",
+            "value": -0.12172925119590713
+          }
+        }
+      ]
+    }
+  }
+]
