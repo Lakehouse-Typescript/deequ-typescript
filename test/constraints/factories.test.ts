@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { Completeness } from '../../src/analyzers/counts.ts';
+import { HistogramBinned } from '../../src/analyzers/histogram-binned.ts';
+import { ApproxQuantile } from '../../src/analyzers/quantiles.ts';
+import { isOne } from '../../src/checks/check.ts';
 import { AnalysisBasedConstraint, type Constraint } from '../../src/constraints/constraint.ts';
 import {
   approxCountDistinctConstraint,
@@ -74,6 +77,25 @@ test('completeness', async () => {
   );
   await fail(data, completenessConstraint('att1', differs(0.5)), unmet('0.5'));
   await fail(data, completenessConstraint('att2', differs(0.75)), unmet('0.75'));
+});
+
+test('approximate quantiles as exact as asked', () => {
+  const { analyzer } = approxQuantileConstraint('a', 0.5, isOne, { relativeError: 0, where: 'b' });
+  const expected = new ApproxQuantile('a', 0.5, { relativeError: 0, where: 'b' });
+  assert.equal(analyzer.key, expected.key);
+});
+
+test('intervals', () => {
+  const [byDefault, overflow, custom] = [
+    histogramBinnedConstraint('a', () => true),
+    histogramBinnedBinConstraint('a', isOne, { includeOverflowBins: true, hint: 'hint' }),
+    histogramBinnedBinConstraint('a', isOne, { customEdges: [0, 1], where: 'b' }),
+  ].map(({ analyzer }) => analyzer.key);
+  assert.equal(byDefault, new HistogramBinned('a', { binCount: 10 }).key);
+  assert.equal(overflow, new HistogramBinned('a', { binCount: 10, includeOverflowBins: true }).key);
+  assert.equal(custom, new HistogramBinned('a', { customEdges: [0, 1], where: 'b' }).key);
+  const both = { binCount: 2, customEdges: [0, 1] };
+  assert.throws(() => histogramBinnedConstraint('a', () => true, both), /either binCount/);
 });
 
 test('zeros count', async () => {

@@ -1,6 +1,6 @@
 import type { Analyzer } from '../analyzers/analyzer.ts';
 import type { Check } from '../checks/check.ts';
-import type { Constraint } from '../constraints/constraint.ts';
+import { type Constraint, isEmptyByFilter } from '../constraints/constraint.ts';
 import { Dataset } from '../data/dataset.ts';
 import { XorShiftRandom } from '../data/random.ts';
 import { DeequError } from '../errors.ts';
@@ -42,7 +42,7 @@ export async function checkApplicability(
     constraintApplicabilities: new Map(
       constraints.map((constraint) => {
         const metric = constraint.analyzer && metrics.metric<Metric>(constraint.analyzer);
-        return [constraint, metric?.success ?? true];
+        return [constraint, isApplicable(constraint.analyzer, metric)];
       }),
     ),
   };
@@ -64,9 +64,16 @@ function summary(
 ): AnalyzersApplicability {
   const failures = items.flatMap(([named, analyzer]) => {
     const metric = analyzer && metrics.metric<Metric>(analyzer);
-    return metric === undefined || metric.success ? [] : [{ name: String(named), error: metric.error }];
+    return metric?.error === undefined || isApplicable(analyzer, metric)
+      ? []
+      : [{ name: String(named), error: metric.error }];
   });
   return { isApplicable: failures.length === 0, failures };
+}
+
+/** A `where` condition that selects none of the made-up rows says nothing about the columns. */
+function isApplicable(analyzer: Analyzer | undefined, metric: Metric | undefined): boolean {
+  return (metric?.success ?? true) || isEmptyByFilter(analyzer, metric);
 }
 
 /** Rows of random values; the same schema always gives the same rows. */

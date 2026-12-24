@@ -6,15 +6,14 @@ export function isNonNegative(column: string): string {
   return `COALESCE(CAST(${sqlName(column)} AS DOUBLE), 0.0) >= 0`;
 }
 
-/** The condition that a column has one of some values; NULLs are fine. */
+/** The condition that a column has one of some values; NULLs are fine, also without any value. */
 export function isOneOf(
   column: string,
   values: readonly (string | number | bigint | boolean)[],
 ): string {
   const name = quoted(column);
-  // As in Deequ, an empty list allows the empty text.
-  const list = values.length === 0 ? "''" : values.map(literal);
-  return `${name} IS NULL OR ${name} IN (${list})`;
+  const isNull = `${name} IS NULL`;
+  return values.length === 0 ? isNull : `${isNull} OR ${name} IN (${values.map(literal)})`;
 }
 
 function literal(value: string | number | bigint | boolean): string {

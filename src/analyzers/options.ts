@@ -15,7 +15,10 @@ export interface RowLevelOptions {
 }
 
 export interface AnalyzerOptions extends RowLevelOptions {
-  /** How NULLs are treated. Default: `'ignore'`. */
+  /**
+   * How NULLs are treated. Default: `'ignore'`. For the smallest and largest number it only
+   * matters to row-level results, where `'fail'` marks rows without a number as failed.
+   */
   readonly nullBehavior?: NullBehavior;
 }
 

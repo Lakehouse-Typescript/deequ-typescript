@@ -1,16 +1,24 @@
 import type { Dataset } from '../data/dataset.ts';
-import { castTo, ColumnReference, type Expression, type Scope, selection } from '../sql/expression.ts';
+import { fieldAt, pathParts } from '../data/column-path.ts';
+import { castTo, type Expression, type Scope, selection } from '../sql/expression.ts';
 import { DOUBLE, STRING } from '../types/data-type.ts';
 import type { NumberVector, Vector } from '../vector/vector.ts';
-import { noSuchColumn, unquoted } from './preconditions.ts';
+import { noSuchColumn, quoted, unquoted } from './preconditions.ts';
 
-/** A column by its name, which may be quoted with backticks. */
-export function columnOf(data: Dataset<any>, column: string): ColumnReference {
-  const index = data.schema.indexOf(unquoted(column));
-  if (index < 0) {
-    throw noSuchColumn(column);
+/** A column by its name, which may be quoted with backticks, or a field such as `address.city`. */
+export function columnOf(data: Dataset<any>, column: string): Expression {
+  if (fieldAt(data.schema, column) === undefined) {
+    throw noSuchColumn(column, data.schema);
   }
-  return data.column(index);
+  const [name, ...rest] = pathParts(data.schema, column);
+  return rest.length === 0
+    ? data.column(data.schema.indexOf(name))
+    : data.resolve([name, ...rest].map(quoted).join('.'));
+}
+
+/** What a column or field is called in the data, whatever its case in the given name. */
+export function nameOf(data: Dataset<any>, column: string): string {
+  return data.schema.field(unquoted(column))?.name ?? unquoted(column);
 }
 
 /** The rows an analyzer looks at. */

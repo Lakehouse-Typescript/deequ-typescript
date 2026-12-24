@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Analyzer } from '../../src/analyzers/analyzer.ts';
 import { Completeness, Size } from '../../src/analyzers/counts.ts';
+import { ApproxQuantiles } from '../../src/analyzers/quantiles.ts';
 import { NumMatches } from '../../src/analyzers/state.ts';
 import { Check } from '../../src/checks/check.ts';
 import {
@@ -14,6 +15,7 @@ import { type DoubleMetric, doubleMetric, failed, succeeded } from '../../src/me
 import { AnalyzerContext } from '../../src/runners/analyzer-context.ts';
 import { VerificationSuite } from '../../src/verification/suite.ts';
 import { getDfMissing } from '../fixtures.ts';
+import { column } from '../helpers.ts';
 import { calculate } from './calculate.ts';
 
 /** Computes 1 for columns that exist. */
@@ -175,4 +177,11 @@ test('names', () => {
     new AnalysisBasedConstraint(analyzer, assertion, { name: 'my name' }).toString(),
     'my name',
   );
+});
+
+test('values of several quantiles in messages', async () => {
+  const analyzer = new ApproxQuantiles('x', [0, 1]);
+  const constraint = new AnalysisBasedConstraint(analyzer, (values) => values.size === 0);
+  const { message } = await calculate(constraint, column('x INT', [1, 2]));
+  assert.equal(message, unmet.replace('1.0', 'Map(0.0 -> 1.0, 1.0 -> 2.0)'));
 });

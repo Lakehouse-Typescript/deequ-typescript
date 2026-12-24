@@ -11,7 +11,8 @@ import type { FrequenciesAndNumRows } from '../analyzers/frequencies.ts';
 import { FrequencyBasedAnalyzer } from '../analyzers/grouping.ts';
 import { SchemaAnalyzer } from '../analyzers/columns.ts';
 import { list } from '../analyzers/scala-text.ts';
-import { type ColumnName, Dataset } from '../data/dataset.ts';
+import type { ColumnPath } from '../data/column-path.ts';
+import { Dataset } from '../data/dataset.ts';
 import { DeequError, require } from '../errors.ts';
 import type { Metric } from '../metrics/metric.ts';
 import type { MetricsRepository, ResultKey } from '../repository/repository.ts';
@@ -390,12 +391,12 @@ export class AnalysisRunBuilder<Row extends object = any> {
     return this;
   }
 
-  addAnalyzer(analyzer: Analyzer<any, Metric, ColumnName<Row>>): this {
+  addAnalyzer(analyzer: Analyzer<any, Metric, ColumnPath<Row>>): this {
     this.#analyzers.push(analyzer);
     return this;
   }
 
-  addAnalyzers(analyzers: readonly Analyzer<any, Metric, ColumnName<Row>>[]): this {
+  addAnalyzers(analyzers: readonly Analyzer<any, Metric, ColumnPath<Row>>[]): this {
     this.#analyzers.push(...analyzers);
     return this;
   }

@@ -1,8 +1,6 @@
 /** Removes the backticks around a quoted column name. */
 export function unquoted(column: string): string {
-  return column.length > 1 && column.startsWith('`') && column.endsWith('`')
-    ? column.slice(1, -1).replaceAll('``', '`')
-    : column;
+  return /^`(?:[^`]|``)*`$/.test(column) ? column.slice(1, -1).replaceAll('``', '`') : column;
 }
 
 /** Writes a column name so that SQL reads it as one name. */

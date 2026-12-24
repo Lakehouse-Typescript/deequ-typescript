@@ -93,6 +93,7 @@ export class Completeness<Column extends string = string> extends StandardScanSh
     }));
   }
 
+  /** @internal */
   override rowLevelColumn(): RowOutcome {
     return {
       kind: 'outcome',
@@ -164,6 +165,7 @@ export class Compliance<Column extends string = never> extends StandardScanShare
     );
   }
 
+  /** @internal */
   override rowLevelColumn(): RowOutcome {
     return {
       kind: 'outcome',
@@ -246,6 +248,7 @@ export class PatternMatch<Column extends string = string> extends StandardScanSh
     );
   }
 
+  /** @internal */
   override rowLevelColumn(): RowOutcome {
     return {
       kind: 'outcome',

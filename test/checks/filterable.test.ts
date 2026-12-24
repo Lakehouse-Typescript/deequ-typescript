@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Completeness, Compliance } from '../../src/analyzers/counts.ts';
-import { check } from './helpers.ts';
+import { table } from '../helpers.ts';
+import { check, statusesOf } from './helpers.ts';
 
 test('filters belong to the constraint before them', () => {
   const analyzers = check('someCheck')
@@ -29,11 +30,19 @@ test('filters belong to the constraint before them', () => {
 
 test('a filter keeps the other options of its constraint', () => {
   const [analyzer] = check()
-    .isComplete('a', { filteredRow: 'null', hint: 'hint', where: 'b > 1' })
+    .isComplete('a', { filteredRow: 'null', hint: 'hint' })
     .where('b > 2')
     .requiredAnalyzers();
   const expected = new Completeness('a', { filteredRow: 'null', where: 'b > 2' });
   assert.equal(analyzer.toString(), expected.toString());
+});
+
+test('a filter comes in addition to the one in the options', async () => {
+  const both = check().hasSize((size) => size === 2, { where: 'a > 1 OR b' }).where('a < 4');
+  const [{ where }] = both.requiredAnalyzers();
+  assert.equal(where, '(a > 1 OR b) AND (a < 4)');
+  const data = table('a INT, b BOOLEAN', [[1, false], [2, false], [3, true], [4, true]]);
+  assert.deepEqual(await statusesOf(data, both), ['success']);
 });
 
 test('conditions on several columns', () => {

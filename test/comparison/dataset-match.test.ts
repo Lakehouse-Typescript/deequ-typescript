@@ -26,9 +26,6 @@ test('dataset match: the metric', async () => {
     [modified, { id: 'id' }, undefined, 0.8],
     [data, { id: 'id' }, undefined, 1],
     [renamed, { id: 'id_renamed' }, undefined, 1],
-    [data.limit(0), { id: 'id' }, undefined, NaN],
-    [data, { id: 'id2' }, undefined, NaN],
-    [data, { id2: 'id' }, undefined, NaN],
     [modified, { id: 'id', product: 'product' }, undefined, 0.8],
     [renamed, { id: 'id_renamed', product: 'product' }, undefined, 1],
     [data, { id: 'id', product: 'product' }, product, 1],
@@ -42,6 +39,19 @@ test('dataset match: the metric', async () => {
       ['Dataset', 'DataSynchronization', ''],
     );
   }
+});
+
+test('dataset match: why there is no metric', async () => {
+  for (const [other, keys, message] of [
+    [data.limit(0), { id: 'id' }, /^The row counts of the two data frames do not match/],
+    [data, { id: 'id2' }, /key columns were not found in the second dataset: id2/],
+    [data, { id2: 'id' }, /key columns were not found in the first dataset: id2/],
+  ] as [Dataset<any>, Record<string, string>, RegExp][]) {
+    const metric = await new DatasetMatchAnalyzer(other, keys, always).calculate(data);
+    assert.match(metric.error?.message ?? '', message);
+  }
+  const none = new DatasetMatchAnalyzer(data.limit(0), { id: 'id' }, always);
+  assert.equal((await none.calculate(data.limit(0))).value, NaN);
 });
 
 test('dataset match: columns that SQL cannot compare', async () => {

@@ -24,7 +24,12 @@ import { HistogramBinned } from '../analyzers/histogram-binned.ts';
 import { Histogram, type HistogramOptions } from '../analyzers/histogram.ts';
 import { type KLLParameters, KLLSketch } from '../analyzers/kll-sketch.ts';
 import type { AnalyzerOptions, RowLevelOptions } from '../analyzers/options.ts';
-import { ApproxQuantile, ExactQuantile, InterquartileRange } from '../analyzers/quantiles.ts';
+import {
+  ApproxQuantile,
+  type ApproxQuantileOptions,
+  ExactQuantile,
+  InterquartileRange,
+} from '../analyzers/quantiles.ts';
 import {
   Correlation,
   Kurtosis,
@@ -125,7 +130,7 @@ export function zerosCountConstraint<Column extends string>(
 export function duplicateRowCountConstraint<Column extends string>(
   columns: Column | readonly Column[],
   assertion: Assertion,
-  options?: ConstraintOptions,
+  options?: ConstraintOptions & RowLevelOptions,
 ): NumberConstraint<Column> {
   return countConstraint(
     'DuplicateRowCountConstraint',
@@ -166,17 +171,20 @@ export interface BinOptions extends ConstraintOptions {
   readonly binCount?: number;
   /** The bounds of the intervals, instead of `binCount`. */
   readonly customEdges?: readonly number[];
+  /** Whether to add intervals for all numbers below and above the others. Default: false. */
+  readonly includeOverflowBins?: boolean;
 }
 
 const DEFAULT_BIN_COUNT = 10;
 
 function binnedHistogram<Column extends string>(
   column: Column,
-  { binCount = DEFAULT_BIN_COUNT, customEdges, where }: BinOptions,
+  options: BinOptions,
 ): HistogramBinned<Column> {
+  const isDefault = options.binCount === undefined && options.customEdges === undefined;
   return new HistogramBinned(
     column,
-    customEdges === undefined ? { binCount, where } : { customEdges, where },
+    isDefault ? { ...options, binCount: DEFAULT_BIN_COUNT } : options,
   );
 }
 
@@ -292,9 +300,9 @@ export function approxQuantileConstraint<Column extends string>(
   column: Column,
   quantile: number,
   assertion: Assertion,
-  options?: ConstraintOptions,
+  options?: ApproxQuantileOptions & ConstraintOptions,
 ): NumberConstraint<Column> {
-  const analyzer = new ApproxQuantile(column, quantile, { where: options?.where });
+  const analyzer = new ApproxQuantile(column, quantile, options);
   return numberConstraint('ApproxQuantileConstraint', analyzer, assertion, options);
 }
 

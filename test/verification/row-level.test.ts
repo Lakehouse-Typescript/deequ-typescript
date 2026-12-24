@@ -98,6 +98,7 @@ test('duplicate rows', async () => {
   await testRows(data, [
     [rule().hasDuplicateRowCount(['col1', 'col2'], isTwo), 'FTFT'],
     [rule().hasDuplicateRowCount(data.columns, isTwo), 'FTFT'],
+    [rule().hasDuplicateRowCount('col1', isTwo, NULLED).where('col2 < 3'), 'FTFN'],
   ]);
 });
 

@@ -74,7 +74,10 @@ export abstract class Analyzer<
     return [];
   }
 
-  /** What the analyzer says about single rows, for row-level results; undefined for nothing. */
+  /**
+   * What the analyzer says about single rows, for row-level results; undefined for nothing.
+   * @internal
+   */
   rowLevelColumn(): RowLevelColumn | undefined {
     return undefined;
   }

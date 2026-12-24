@@ -5,6 +5,7 @@ export {
   type StatePersister,
   type WhereOptions,
 } from './analyzer.ts';
+export type { ByteReader, ByteWriter } from './bytes.ts';
 export type { DoubleValuedState, State, StateCodec } from './state.ts';
 export type { Precondition } from './preconditions.ts';
 export type {

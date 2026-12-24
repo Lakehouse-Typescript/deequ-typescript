@@ -36,8 +36,8 @@ export interface DatasetMatchOptions<Column extends string = string> {
 }
 
 /**
- * The share of rows with an equal partner in another dataset, found by key columns. The metric is
- * NaN when the datasets cannot be compared, for example because keys are not unique.
+ * The share of rows with an equal partner in another dataset, found by key columns. The metric is a
+ * failure that says why when the datasets cannot be compared, for example because of repeated keys.
  */
 export class DatasetMatchAnalyzer<
   Key extends string = string,
@@ -73,14 +73,18 @@ export class DatasetMatchAnalyzer<
   }
 
   async computeStateFrom(data: Dataset<any>): Promise<DatasetMatchState> {
-    const { passedCount = 0, totalCount = 0 } = await DataSynchronization.columnMatch(
+    const result = await DataSynchronization.columnMatch(
       data,
       this.dfToCompare,
       this.columnMappings,
       this.assertion,
       { compCols: this.matchColumnMappings },
     );
-    return new DatasetMatchState(passedCount, totalCount);
+    const { passedCount = 0, totalCount } = result;
+    if (result.status === 'failed' && totalCount === undefined) {
+      throw new DeequError('METRIC_CALCULATION', result.errorMessage);
+    }
+    return new DatasetMatchState(passedCount, totalCount ?? 0);
   }
 
   computeMetricFrom(state: DatasetMatchState | undefined): DoubleMetric {

@@ -6,6 +6,7 @@ import type { HistogramOptions } from '../analyzers/histogram.ts';
 import type { KLLParameters } from '../analyzers/kll-sketch.ts';
 import type { AnalyzerOptions, RowLevelOptions } from '../analyzers/options.ts';
 import { Patterns } from '../analyzers/patterns.ts';
+import type { ApproxQuantileOptions } from '../analyzers/quantiles.ts';
 import { double } from '../analyzers/scala-text.ts';
 import { doubleLiteral, isNonNegative, isOneOf } from '../constraints/conditions.ts';
 import {
@@ -112,6 +113,10 @@ export class Check<Column extends string = never, Allowed extends string = strin
     description: string,
     constraints: readonly Constraint<Column>[] = [],
   ) {
+    require(
+      level === 'error' || level === 'warning',
+      `The level of a check is 'error' or 'warning', not ${JSON.stringify(level)}`,
+    );
     this.level = level;
     this.description = description;
     this.constraints = constraints;
@@ -160,7 +165,7 @@ export class Check<Column extends string = never, Allowed extends string = strin
       this.level,
       this.description,
       [...this.constraints, create(options)],
-      (where) => create({ ...options, where } as Options),
+      (where) => create({ ...options, where: both(options?.where, where) } as Options),
     );
   }
 
@@ -195,7 +200,7 @@ export class Check<Column extends string = never, Allowed extends string = strin
   hasDuplicateRowCount<C extends Allowed>(
     columns: C | readonly C[],
     assertion: Assertion,
-    options?: ConstraintOptions,
+    options?: ConstraintOptions & RowLevelOptions,
   ): CheckWithLastConstraintFilterable<Column | C, Allowed> {
     return this.#add(options, (all) => duplicateRowCountConstraint(columns, assertion, all));
   }
@@ -269,7 +274,10 @@ export class Check<Column extends string = never, Allowed extends string = strin
     return this.hasUniqueness(columns, isOne, options);
   }
 
-  /** Asserts that the values of one or more columns identify a row. */
+  /**
+   * Asserts that the values of one or more columns identify a row, which is that they are unique.
+   * NULLs are left to {@link isComplete}.
+   */
   isPrimaryKey<C extends Allowed>(
     columns: C | readonly C[],
     options?: ConstraintOptions & RowLevelOptions,
@@ -397,7 +405,7 @@ export class Check<Column extends string = never, Allowed extends string = strin
     column: C,
     quantile: number,
     assertion: Assertion,
-    options?: ConstraintOptions,
+    options?: ApproxQuantileOptions & ConstraintOptions,
   ): CheckWithLastConstraintFilterable<Column | C, Allowed> {
     return this.#add(options, (all) =>
       approxQuantileConstraint(column, quantile, assertion, all),
@@ -759,7 +767,10 @@ export class CheckWithLastConstraintFilterable<
     this.#createReplacement = createReplacement;
   }
 
-  /** Limits the newest constraint to the rows for which an SQL condition is true. */
+  /**
+   * Limits the newest constraint to the rows for which an SQL condition is true, in addition to
+   * the `where` of its options.
+   */
   where(filter: string): Check<Column, Allowed> {
     return new Check<Column, Allowed>(this.level, this.description, [
       ...this.constraints.slice(0, -1),
@@ -773,6 +784,10 @@ function split<Options>(
 ): [assertion: Assertion, options: Options | undefined] {
   const [first, second] = rest;
   return typeof first === 'function' ? [first as Assertion, second] : [isOne, first ?? second];
+}
+
+function both(first: string | undefined, second: string): string {
+  return first === undefined ? second : `(${first}) AND (${second})`;
 }
 
 function notNull(columns: readonly string[], operator: 'AND' | 'OR'): string {

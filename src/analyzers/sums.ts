@@ -1,5 +1,5 @@
 import type { Dataset } from '../data/dataset.ts';
-import type { ColumnReference, Scope } from '../sql/expression.ts';
+import type { Expression, Scope } from '../sql/expression.ts';
 import { SumAccumulator } from '../stats/sums.ts';
 import {
   NumericColumnAnalyzer,
@@ -16,11 +16,11 @@ import { MeanState, NumMatches, RatioOfSumsState, SumState } from './state.ts';
 
 /** The sum of a column and how many numbers went into it. */
 class SumScan extends SharedScan {
-  readonly #column: ColumnReference;
+  readonly #column: Expression;
   readonly #filter: RowFilter;
   readonly accumulator: SumAccumulator;
 
-  constructor(column: ColumnReference, filter: RowFilter) {
+  constructor(column: Expression, filter: RowFilter) {
     super();
     this.#column = column;
     this.#filter = filter;

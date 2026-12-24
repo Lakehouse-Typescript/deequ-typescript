@@ -3,6 +3,7 @@ import type { Check, CheckResult, CheckStatus } from '../checks/check.ts';
 import type { ConstraintResult } from '../constraints/constraint.ts';
 import { Dataset } from '../data/dataset.ts';
 import { require } from '../errors.ts';
+import { INSPECT, inspected } from '../inspect.ts';
 import type { Metric } from '../metrics/metric.ts';
 import { writeJson } from '../repository/json.ts';
 import type { AnalyzerContext, MetricRow } from '../runners/analyzer-context.ts';
@@ -19,6 +20,11 @@ export interface CheckResultRow {
   readonly constraint_status: 'Success' | 'Failure';
   /** Why the constraint failed; empty when it did not. */
   readonly constraint_message: string;
+}
+
+/** A constraint that failed, with the check it belongs to. */
+export interface CheckFailure extends ConstraintResult {
+  readonly check: Check<any, any>;
 }
 
 /** The outcome of a verification run. */
@@ -45,10 +51,26 @@ export class VerificationResult<Row extends object = any> {
   }
 
   /** The constraints that failed, of all checks. */
-  get failures(): ConstraintResult[] {
-    return [...this.checkResults.values()].flatMap(({ constraintResults }) =>
-      constraintResults.filter(({ status }) => status === 'failure'),
+  get failures(): CheckFailure[] {
+    return [...this.checkResults.values()].flatMap(({ check, constraintResults }) =>
+      constraintResults
+        .filter(({ status }) => status === 'failure')
+        .map((result) => ({ ...result, check })),
     );
+  }
+
+  /** The status, the outcome of every constraint and the metrics as plain values. */
+  toJSON(): { status: CheckStatus; checkResults: CheckResultRow[]; metrics: unknown } {
+    return {
+      status: this.status,
+      checkResults: this.checkResultsAsRows(),
+      metrics: this.metrics.toJSON(),
+    };
+  }
+
+  /** @internal */
+  [INSPECT](_depth: number, options: object, inspect: (value: unknown) => string): string {
+    return inspected(this, options, inspect);
   }
 
   /** One row for each constraint, optionally of some checks only. */

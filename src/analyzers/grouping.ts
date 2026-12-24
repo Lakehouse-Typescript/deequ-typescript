@@ -9,12 +9,7 @@ import {
   succeeded,
 } from '../metrics/metric.ts';
 import type { RowOutcome } from '../metrics/row-level.ts';
-import {
-  type ColumnReference,
-  type Expression,
-  Scope,
-  VectorExpression,
-} from '../sql/expression.ts';
+import { type Expression, Scope, VectorExpression } from '../sql/expression.ts';
 import { BOOLEAN } from '../types/data-type.ts';
 import { BooleanVector, cellAt, type Vector } from '../vector/vector.ts';
 import {
@@ -37,19 +32,21 @@ import {
 } from './preconditions.ts';
 import { filteredOutcome } from './rows.ts';
 import { caseClass, identity, list, option } from './scala-text.ts';
-import { columnOf, RowFilter } from './scan.ts';
+import { columnOf, nameOf, RowFilter } from './scan.ts';
 
 /** Counts the combinations of values in some columns, without rows that only have NULLs. */
 class FrequencyScan extends SharedScan implements Scan<FrequenciesAndNumRows> {
-  readonly #columns: readonly ColumnReference[];
+  readonly #names: readonly string[];
+  readonly #columns: readonly Expression[];
   readonly #filter: RowFilter;
   readonly #grouper: Grouper;
   readonly #counts = new GroupTotals();
   #numRows = 0;
   #state: FrequenciesAndNumRows | undefined;
 
-  constructor(columns: readonly ColumnReference[], filter: RowFilter) {
+  constructor(names: readonly string[], columns: readonly Expression[], filter: RowFilter) {
     super();
+    this.#names = names;
     this.#columns = columns;
     this.#filter = filter;
     this.#grouper = new Grouper(columns.map((column) => column.type));
@@ -65,7 +62,7 @@ class FrequencyScan extends SharedScan implements Scan<FrequenciesAndNumRows> {
 
   result(): FrequenciesAndNumRows {
     this.#state ??= new FrequenciesAndNumRows(
-      this.#columns.map(({ name, type }) => ({ name, type, nullable: true })),
+      this.#columns.map(({ type }, i) => ({ name: this.#names[i], type, nullable: true })),
       this.#grouper.keys(),
       this.#counts.take(this.#grouper.size),
       this.#numRows,
@@ -138,11 +135,13 @@ export abstract class FrequencyBasedAnalyzer<
   }
 
   scan(data: Dataset<any>, pool: ScanPool): Scan<FrequenciesAndNumRows> {
-    const columns = this.groupingColumns(data).map((column) => columnOf(data, column));
+    const grouping = this.groupingColumns(data);
+    const columns = grouping.map((column) => columnOf(data, column));
     const filter = new RowFilter(data, this.where);
-    const names = columns.map((column) => column.key).sort();
-    const key = `frequencies ${names.join(',')} ${filter.condition?.key ?? ''}`;
-    return pool.share(key, () => new FrequencyScan(columns, filter));
+    const keys = columns.map((column) => column.key).sort();
+    const key = `frequencies ${keys.join(',')} ${filter.condition?.key ?? ''}`;
+    const names = grouping.map((column) => nameOf(data, column));
+    return pool.share(key, () => new FrequencyScan(names, columns, filter));
   }
 
   /** The metric for data with at least one row; undefined when it is not defined. */
@@ -233,6 +232,7 @@ abstract class RowLevelFrequencyAnalyzer<
     return count === 1;
   }
 
+  /** @internal */
   override rowLevelColumn(): RowOutcome {
     return {
       kind: 'outcome',

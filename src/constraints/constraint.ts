@@ -71,8 +71,7 @@ export class AnalysisBasedConstraint<Value, Asserted = Value, Column extends str
     this.name = options.name;
     this.rowLevel = options.rowLevel;
     this.#pick = options.valuePicker;
-    this.#format =
-      options.format ?? ((value) => (typeof value === 'number' ? double(value) : String(value)));
+    this.#format = options.format ?? textOf;
   }
 
   get columns(): readonly Column[] {
@@ -123,6 +122,13 @@ export class AnalysisBasedConstraint<Value, Asserted = Value, Column extends str
       )
     );
   }
+}
+
+function textOf(value: unknown): string {
+  if (value instanceof Map) {
+    return `Map(${Array.from(value, ([key, item]) => `${key} -> ${textOf(item)}`).join(', ')})`;
+  }
+  return typeof value === 'number' ? double(value) : String(value);
 }
 
 /** Whether there is no number because the `where` condition of the analyzer selects no row. */

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import { inspect } from 'node:util';
 import { Completeness, Size } from '../../src/analyzers/counts.ts';
 import { Distinctness, Uniqueness } from '../../src/analyzers/grouping.ts';
 import { Check } from '../../src/checks/check.ts';
 import { writeTextFile } from '../../src/node.ts';
+import { AnalysisRunner } from '../../src/runners/analysis-runner.ts';
 import { VerificationSuite } from '../../src/verification/suite.ts';
 import { getDfFull } from '../fixtures.ts';
 import { temporaryFolders } from '../node/files.ts';
@@ -101,6 +103,29 @@ test('the status, single metrics and failures', () => {
   assert.equal(result.metric(uniqueness)?.value, 0.25);
   assert.equal(result.metric(new Size())?.value, 4);
   assert.equal(result.metric(new Distinctness('att1')), undefined);
-  const failures = result.failures.map(({ constraint }) => String(constraint));
-  assert.deepEqual(failures, [ROWS[1].constraint, ROWS[3].constraint]);
+  const failures = result.failures.map(({ check, constraint }) => [check, String(constraint)]);
+  assert.deepEqual(failures, [
+    [checks[1], ROWS[1].constraint],
+    [checks[2], ROWS[3].constraint],
+  ]);
+});
+
+test('a result as plain values', async () => {
+  const plain = { status: 'error', checkResults: ROWS };
+  const { metrics, ...rest } = JSON.parse(JSON.stringify(result));
+  assert.deepEqual(rest, plain);
+  assert.deepEqual(sorted(metrics), sorted(METRICS));
+  assert.match(inspect(result), /^VerificationResult \{\n  status: 'error',\n  checkResults: \[/);
+  assert.match(inspect(result.metrics), /^AnalyzerContext \[\n  \{\n    entity: 'Multicolumn',/);
+
+  const analyzer = new Completeness('att3', { where: 'item > 1' });
+  const context = await AnalysisRunner.onData(getDfFull()).addAnalyzer(analyzer).run();
+  assert.deepEqual(context.toJSON(), [
+    {
+      entity: 'Column',
+      instance: 'att3',
+      name: 'Completeness (where: item > 1)',
+      error: 'Input data does not include column att3! Did you mean att1?',
+    },
+  ]);
 });

@@ -37,6 +37,11 @@ describe('applicability of checks', () => {
     await testCheck(warning().isComplete('stringCol').isNonNegative('floatCol'), [true, true]);
   });
 
+  test('conditions that select no row', async () => {
+    const strict = 'intCol = 5 AND stringCol = "x"';
+    await testCheck(check().hasMean('intCol', Boolean, { where: strict }), [true]);
+  });
+
   test('columns that do not exist', async () => {
     await testCheck(warning().isComplete('stringColasd'), [false], ['NO_SUCH_COLUMN']);
   });

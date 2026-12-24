@@ -1,3 +1,4 @@
+import { pathParts } from '../data/column-path.ts';
 import { SqlError } from '../errors.ts';
 import {
   arrayOf,
@@ -101,7 +102,9 @@ export function schemaNames(schema: Schema): Names {
     column: (parts) => {
       const index = schema.indexOf(parts[0]);
       if (index < 0) {
-        return undefined;
+        // Checks quote what they are given as a whole, which may be the path to a field.
+        const path = parts.length === 1 ? pathParts(schema, parts[0]) : parts;
+        return path.length > parts.length ? schemaNames(schema).column(path) : undefined;
       }
       const { name, type } = schema.fields[index];
       return { column: new ColumnReference(index, name, type), rest: parts.slice(1) };

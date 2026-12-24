@@ -18,7 +18,7 @@ export {
   type VerificationRunBuilder,
   VerificationSuite,
 } from './verification/suite.ts';
-export type { CheckResultRow, VerificationResult } from './verification/result.ts';
+export type { CheckFailure, CheckResultRow, VerificationResult } from './verification/result.ts';
 export type {
   AnalyzersApplicability,
   ApplicabilityFailure,
@@ -34,7 +34,11 @@ export {
   type AnalysisRunBuilder,
   AnalysisRunner,
 } from './runners/analysis-runner.ts';
-export { AnalyzerContext, type MetricRow } from './runners/analyzer-context.ts';
+export {
+  AnalyzerContext,
+  type FailedMetricRow,
+  type MetricRow,
+} from './runners/analyzer-context.ts';
 export { InMemoryStateProvider } from './states/in-memory.ts';
 export * from './repository/index.ts';
 export * from './anomaly/index.ts';

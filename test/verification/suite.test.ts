@@ -226,8 +226,8 @@ describe('allowed values', () => {
       error('4').isContainedIn('name', []),
       error('5').isContainedIn('name', ['']),
     ]);
-    const onlyEmpty = `Value: 0.125 ${unmet}`;
-    assert.deepEqual(messages, [undefined, undefined, undefined, onlyEmpty, onlyEmpty]);
+    const [none, onlyEmpty] = [`Value: 0.0 ${unmet}`, `Value: 0.125 ${unmet}`];
+    assert.deepEqual(messages, [undefined, undefined, undefined, none, onlyEmpty]);
   });
 });
 
@@ -237,7 +237,9 @@ describe('comparison with another dataset', () => {
   const renamed = data.selectExpr('id AS id_renamed', 'product', 'product_id', 'units');
   const empty = data.limit(0);
   const low = (value: number) => value < 0.5;
-  const unknown = `Value: NaN ${unmet}`;
+  const sizes = 'The row counts of the two data frames do not match.';
+  const notFound = (which: string) =>
+    `The following key columns were not found in the ${which} dataset: id2`;
   const tooLow = `Value: 0.8 ${unmet}`;
 
   test('by one column', async () => {
@@ -251,8 +253,9 @@ describe('comparison with another dataset', () => {
       error('6').doesDatasetMatch(renamed, { id: 'id_renamed' }, isOne),
       error('7').doesDatasetMatch(data, id, isOne),
     ]);
-    const expected = [undefined, `${tooLow} shouldFail`, unknown, unknown, unknown];
-    assert.deepEqual(messages, [...expected, undefined, undefined]);
+    const expected = [undefined, `${tooLow} shouldFail`, sizes];
+    const missingKeys = [notFound('second'), notFound('first')];
+    assert.deepEqual(messages, [...expected, ...missingKeys, undefined, undefined]);
   });
 
   test('by several columns', async () => {
@@ -271,7 +274,7 @@ describe('comparison with another dataset', () => {
       error('8').doesDatasetMatch(data, keys, enough, options),
       error('9').doesDatasetMatch(extended, keys, enough, options),
     ]);
-    const expected = [undefined, `${tooLow} shouldFail`, unknown, tooLow, unknown];
+    const expected = [undefined, `${tooLow} shouldFail`, sizes, tooLow, notFound('first')];
     assert.deepEqual(messages, [...expected, undefined, undefined, undefined, undefined]);
   });
 });

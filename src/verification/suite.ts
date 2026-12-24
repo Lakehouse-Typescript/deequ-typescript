@@ -2,7 +2,9 @@ import type { Analyzer, StateLoader, StatePersister } from '../analyzers/analyze
 import type { AnomalyDetectionStrategy } from '../anomaly/strategy.ts';
 import { anomalyConstraint, type HistoryOptions } from '../checks/anomaly.ts';
 import { Check, type CheckLevel, type CheckResult, type CheckStatus } from '../checks/check.ts';
-import { type ColumnName, Dataset } from '../data/dataset.ts';
+import type { HintOptions } from '../constraints/factories.ts';
+import type { ColumnPath } from '../data/column-path.ts';
+import { Dataset } from '../data/dataset.ts';
 import { require } from '../errors.ts';
 import type { DoubleMetric, Metric } from '../metrics/metric.ts';
 import type { MetricsRepository, ResultKey } from '../repository/repository.ts';
@@ -23,7 +25,8 @@ import {
 } from './applicability.ts';
 import { VerificationResult } from './result.ts';
 
-export interface AnomalyCheckConfig extends HistoryOptions {
+/** The check that {@link VerificationRunBuilder.addAnomalyCheck} adds, and its history. */
+export interface AnomalyCheckConfig extends HistoryOptions, HintOptions {
   /** Default: `'warning'`. */
   readonly level?: CheckLevel;
   readonly description?: string;
@@ -123,20 +126,20 @@ export class VerificationRunBuilder<Row extends object = any> {
   /**
    * Adds a check, or creates one: `addCheck('error', 'items', (check) => check.isComplete('id'))`.
    */
-  addCheck(check: Check<ColumnName<Row>, any>): this;
+  addCheck(check: Check<ColumnPath<Row>, any>): this;
   addCheck(
     level: CheckLevel,
     description: string,
-    build: (check: Check<never, ColumnName<Row>>) => Check<ColumnName<Row>, any>,
+    build: (check: Check<ColumnPath<Row>, ColumnPath<Row>>) => Check<ColumnPath<Row>, any>,
   ): this;
   addCheck(
     check: CheckLevel | Check<any, any>,
     description = '',
-    build?: (check: Check<never, ColumnName<Row>>) => Check<any, any>,
+    build?: (check: Check<ColumnPath<Row>, ColumnPath<Row>>) => Check<any, any>,
   ): this {
     let added: Check<any, any>;
     if (typeof check === 'string') {
-      const empty = new Check<never, ColumnName<Row>>(check, description);
+      const empty = new Check<ColumnPath<Row>, ColumnPath<Row>>(check, description);
       added = build === undefined ? empty : build(empty);
     } else {
       added = check;
@@ -145,18 +148,18 @@ export class VerificationRunBuilder<Row extends object = any> {
     return this;
   }
 
-  addChecks(checks: readonly Check<ColumnName<Row>, any>[]): this {
+  addChecks(checks: readonly Check<ColumnPath<Row>, any>[]): this {
     checks.forEach((check) => this.addCheck(check));
     return this;
   }
 
   /** Computes the metric of an analyzer in addition to those of the checks. */
-  addRequiredAnalyzer(analyzer: Analyzer<any, Metric, ColumnName<Row>>): this {
+  addRequiredAnalyzer(analyzer: Analyzer<any, Metric, ColumnPath<Row>>): this {
     this.#analyzers.push(analyzer);
     return this;
   }
 
-  addRequiredAnalyzers(analyzers: readonly Analyzer<any, Metric, ColumnName<Row>>[]): this {
+  addRequiredAnalyzers(analyzers: readonly Analyzer<any, Metric, ColumnPath<Row>>[]): this {
     this.#analyzers.push(...analyzers);
     return this;
   }
@@ -192,7 +195,7 @@ export class VerificationRunBuilder<Row extends object = any> {
   /** Checks that a metric does not stand out from its history in the repository. */
   addAnomalyCheck(
     strategy: AnomalyDetectionStrategy,
-    analyzer: Analyzer<any, DoubleMetric, ColumnName<Row>>,
+    analyzer: Analyzer<any, DoubleMetric, ColumnPath<Row>>,
     config: AnomalyCheckConfig = {},
   ): this {
     const { level = 'warning', description = `Anomaly check for ${analyzer}` } = config;

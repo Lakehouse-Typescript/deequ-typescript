@@ -118,6 +118,7 @@ abstract class ExtremeAnalyzer<
     };
   }
 
+  /** @internal */
   override rowLevelColumn(): RowValue {
     return {
       kind: 'value',

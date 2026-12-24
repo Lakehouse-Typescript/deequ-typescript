@@ -1,7 +1,8 @@
+import { fieldAt } from '../data/column-path.ts';
 import { DeequError } from '../errors.ts';
-import { unquoted } from '../sql/quote.ts';
 import { type DataType, isNumeric as isNumericType, sparkClassName } from '../types/data-type.ts';
 import type { Schema } from '../types/schema.ts';
+import { similarName } from '../types/similar.ts';
 
 export { quoted, unquoted } from '../sql/quote.ts';
 
@@ -9,22 +10,25 @@ export { quoted, unquoted } from '../sql/quote.ts';
 export type Precondition = (schema: Schema) => void;
 
 function typeOf(column: string, schema: Schema): DataType {
-  const field = schema.field(unquoted(column));
+  const field = fieldAt(schema, column);
   if (field === undefined) {
-    throw noSuchColumn(column);
+    throw noSuchColumn(column, schema);
   }
   return field.type;
 }
 
-export function noSuchColumn(column: string): DeequError {
-  return new DeequError('NO_SUCH_COLUMN', `Input data does not include column ${column}!`);
+export function noSuchColumn(column: string, schema: Schema): DeequError {
+  const message = `Input data does not include column ${column}!`;
+  const similar = similarName(column, schema.names);
+  return new DeequError(
+    'NO_SUCH_COLUMN',
+    similar === undefined ? message : `${message} Did you mean ${similar}?`,
+  );
 }
 
 export function hasColumn(column: string): Precondition {
   return (schema) => {
-    if (!schema.has(unquoted(column))) {
-      throw noSuchColumn(column);
-    }
+    typeOf(column, schema);
   };
 }
 
@@ -56,7 +60,7 @@ export function isString(column: string): Precondition {
 
 export function isNotNested(column: string): Precondition {
   return (schema) => {
-    const type = schema.field(unquoted(column))?.type;
+    const type = fieldAt(schema, column)?.type;
     if (type?.name === 'struct' || type?.name === 'map' || type?.name === 'array') {
       throw new DeequError(
         'WRONG_COLUMN_TYPE',

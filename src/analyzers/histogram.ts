@@ -10,14 +10,14 @@ import { attempt, failed } from '../metrics/metric.ts';
 import { castVector } from '../sql/cast.ts';
 import { compareCells } from '../sql/compare.ts';
 import type { TimeZone } from '../sql/datetime.ts';
-import { castTo, type ColumnReference, type Expression, type Scope } from '../sql/expression.ts';
+import { castTo, type Expression, type Scope } from '../sql/expression.ts';
 import { isAtomic, isFloating, LONG, STRING } from '../types/data-type.ts';
 import { cellAt, type NumberVector, StringVector, toDoubles, type Vector } from '../vector/vector.ts';
 import { emptyState, type Scan, ScanShareableAnalyzer, type WhereOptions } from './analyzer.ts';
 import { FrequenciesAndNumRows, GroupTotals } from './frequencies.ts';
 import { hasColumn, isCount, isNumeric, parameter, type Precondition } from './preconditions.ts';
 import { caseClass, identity, option } from './scala-text.ts';
-import { columnOf, RowFilter } from './scan.ts';
+import { columnOf, nameOf, RowFilter } from './scan.ts';
 
 /** What stands for NULL in a histogram. */
 export const NULL_VALUE = 'NullValue';
@@ -135,7 +135,7 @@ export class Histogram<Column extends string = string> extends ScanShareableAnal
       result: () => {
         const totals = values.byText(this.binningFunction);
         return new FrequenciesAndNumRows(
-          [{ name: column.name, type: STRING, nullable: true }],
+          [{ name: nameOf(data, this.column), type: STRING, nullable: true }],
           [new StringVector(STRING, [...totals.keys()])],
           Float64Array.from(totals.values()),
           this.computeFrequenciesAsRatio ? numRows : 1,
@@ -219,7 +219,7 @@ export function distributionOf(
 
 /** Adds up amounts for the values of a column, as they read when written as text. */
 class ValueTotals {
-  readonly #column: ColumnReference;
+  readonly #column: Expression;
   readonly #zone: TimeZone;
   readonly #source: Expression;
   readonly #grouper: Grouper;
@@ -227,7 +227,7 @@ class ValueTotals {
   /** What belongs to -0.0, which groups with 0.0 but reads differently. */
   #negativeZero: number | undefined;
 
-  constructor(column: ColumnReference, zone: TimeZone) {
+  constructor(column: Expression, zone: TimeZone) {
     this.#column = column;
     this.#zone = zone;
     // Grouping by the values themselves saves writing out every one of them.
