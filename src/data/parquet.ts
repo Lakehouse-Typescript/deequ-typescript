@@ -1,7 +1,8 @@
 import { DeequError, require } from '../errors.ts';
 import { type DataType, NULL, sameType, sqlTypeName } from '../types/data-type.ts';
 import { Schema } from '../types/schema.ts';
-import { type Batch, VectorBuilder } from '../vector/vector.ts';
+import type { Needed } from '../vector/batch.ts';
+import { type Batch, constantVector, type Vector, VectorBuilder } from '../vector/vector.ts';
 import { BATCH_SIZE, Dataset } from './dataset.ts';
 import { loadParquet } from './parquet-peer.ts';
 import {
@@ -47,9 +48,9 @@ export async function fromParquet(
   const schema = selectColumns(await files[0].footer(), options.columns);
   return Dataset.fromBatches(
     schema,
-    async function* () {
+    async function* (needed) {
       for (const file of files) {
-        yield* readBatches(file, schema, batchSize);
+        yield* readBatches(file, schema, needed, batchSize);
       }
     },
     { timeZone },
@@ -108,31 +109,52 @@ function lookupOf({ names, column }: ParquetFooter): (name: string) => ParquetCo
 async function* readBatches(
   { source, footer }: ParquetFile,
   schema: Schema,
+  needed: Needed,
   batchSize: number,
 ): AsyncGenerator<Batch, void, undefined> {
   const metadata = await footer();
   const found = matchColumns(metadata, schema);
-  const names = found.flatMap((column) => (column === undefined ? [] : [column.name]));
-  if (names.length === 0) {
-    yield* emptyBatches(schema, metadata.rowCount, batchSize);
+  const stored = [...needed].flatMap((i) => {
+    const column = found[i];
+    return column === undefined ? [] : [{ i, column }];
+  });
+  /** Puts the read columns in their places, next to NULLs for those that the file lacks. */
+  const batchOf = (length: number, builders: readonly VectorBuilder[]): Batch => {
+    const vectors: Vector[] = [];
+    for (const i of needed) {
+      if (found[i] === undefined) {
+        vectors[i] = constantVector(schema.fields[i].type, null, length);
+      }
+    }
+    stored.forEach(({ i }, at) => {
+      vectors[i] = builders[at].build();
+    });
+    return { length, vectors };
+  };
+  if (stored.length === 0) {
+    for (let start = 0; start < metadata.rowCount; start += batchSize) {
+      yield batchOf(Math.min(batchSize, metadata.rowCount - start), []);
+    }
     return;
   }
   const { streamParquet } = await loadParquet();
-  let builders = newBuilders(schema, batchSize);
+  const newBuilders = () => stored.map(({ column }) => new VectorBuilder(column.type, batchSize));
+  const columns = stored.map(({ column }) => column.name);
+  let builders = newBuilders();
   let length = 0;
-  for await (const row of streamParquet(source, { columns: names })) {
-    for (let i = 0; i < builders.length; i++) {
-      const column = found[i];
-      builders[i].append(column === undefined ? null : column.toCell(row[column.name]));
+  for await (const row of streamParquet(source, { columns })) {
+    for (let at = 0; at < stored.length; at++) {
+      const { column } = stored[at];
+      builders[at].append(column.toCell(row[column.name]));
     }
     if (++length === batchSize) {
-      yield { length, vectors: builders.map((builder) => builder.build()) };
-      builders = newBuilders(schema, batchSize);
+      yield batchOf(length, builders);
+      builders = newBuilders();
       length = 0;
     }
   }
   if (length > 0) {
-    yield { length, vectors: builders.map((builder) => builder.build()) };
+    yield batchOf(length, builders);
   }
 }
 
@@ -156,22 +178,4 @@ function typeMismatch(name: string, found: DataType, expected: DataType): string
     `Column ${name} has the type ${sqlTypeName(found)} in one Parquet file ` +
     `and ${sqlTypeName(expected)} in the first`
   );
-}
-
-/** Rows without any value that is stored in the file. */
-function* emptyBatches(schema: Schema, rowCount: number, batchSize: number): Generator<Batch> {
-  for (let start = 0; start < rowCount; start += batchSize) {
-    const length = Math.min(batchSize, rowCount - start);
-    const builders = newBuilders(schema, length);
-    for (const builder of builders) {
-      for (let i = 0; i < length; i++) {
-        builder.append(null);
-      }
-    }
-    yield { length, vectors: builders.map((builder) => builder.build()) };
-  }
-}
-
-function newBuilders(schema: Schema, capacity: number): VectorBuilder[] {
-  return schema.fields.map(({ type }) => new VectorBuilder(type, capacity));
 }

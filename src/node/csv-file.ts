@@ -25,8 +25,8 @@ export async function readCsvFile(
   const zone = zoneOf(options.timeZone);
   return Dataset.fromBatches(
     schema,
-    async function* () {
-      const table = new CsvTable(schema, options, options.batchSize ?? BATCH_SIZE, zone);
+    async function* (needed) {
+      const table = new CsvTable(schema, options, options.batchSize ?? BATCH_SIZE, zone, needed);
       for await (const records of readRecords(files, options)) {
         records.forEach((record) => table.add(record));
         yield* table.ready.splice(0);

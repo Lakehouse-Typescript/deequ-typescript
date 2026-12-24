@@ -1,11 +1,18 @@
+import type { Needed } from '../vector/batch.ts';
 import { SqlError } from '../errors.ts';
 import type { DataType } from '../types/data-type.ts';
 import type { Expr, JoinType, TableAlias, TableRef } from './ast.ts';
 import type { Binder } from './bind.ts';
 import { widerCommonTypeWithoutString } from './coercion.ts';
-import { castTo, ColumnReference, type Expression, VectorExpression } from './expression.ts';
+import {
+  castTo,
+  ColumnReference,
+  columnsOf,
+  type Expression,
+  VectorExpression,
+} from './expression.ts';
 import { equalSides, type JoinKind, JoinPlan, type KeyPair, type MergedColumn } from './joins.ts';
-import { columnsOf, FilterPlan, type Needed, PlacePlan, type Plan, ValuesPlan } from './plan.ts';
+import { FilterPlan, PlacePlan, type Plan, ValuesPlan } from './plan.ts';
 import { findColumn, type NamedColumn } from './scopes.ts';
 import { readsOuter } from './subqueries.ts';
 

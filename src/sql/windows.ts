@@ -8,6 +8,7 @@ import {
   sameType,
   sqlTypeName,
 } from '../types/data-type.ts';
+import { type Needed, union } from '../vector/batch.ts';
 import {
   type Batch,
   type Cell,
@@ -24,7 +25,7 @@ import { canCast } from './cast.ts';
 import { compareCells } from './compare.ts';
 import { castTo, constantValue, type Expression, Literal, type Scope } from './expression.ts';
 import { implicitCast } from './functions/library.ts';
-import { Evaluation, materialize, type Needed, Plan, union } from './plan.ts';
+import { Evaluation, materialize, Plan } from './plan.ts';
 import { keyStarts, sortRows } from './sorting.ts';
 
 /** The most rows that are gathered at once for frames that move at both ends. */

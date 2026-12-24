@@ -2,6 +2,7 @@ import type { Dataset } from '../data/dataset.ts';
 import { SqlError } from '../errors.ts';
 import { sqlTypeName } from '../types/data-type.ts';
 import { Schema } from '../types/schema.ts';
+import { allOf } from '../vector/batch.ts';
 import type { Batch } from '../vector/vector.ts';
 import { checkComparable } from './aggregates.ts';
 import type { Expr, Query, QueryBody, SortItem } from './ast.ts';
@@ -11,7 +12,6 @@ import { type TimeZone, UTC } from './datetime.ts';
 import { castTo, ColumnReference, constantValue, type Expression } from './expression.ts';
 import { parseQuery } from './parser.ts';
 import {
-  allOf,
   DistinctPlan,
   materialize,
   type Plan,

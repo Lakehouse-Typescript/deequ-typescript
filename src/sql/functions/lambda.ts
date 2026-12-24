@@ -22,8 +22,8 @@ import {
 import type { Expr } from '../ast.ts';
 import { widerTypeForTwo } from '../coercion.ts';
 import { compareCells } from '../compare.ts';
-import { castTo, ColumnReference, Expression, RowExpression, Scope } from '../expression.ts';
-import { QueryExpression, visit } from '../plan.ts';
+import { castTo, ColumnReference, Expression, RowExpression, Scope, visit } from '../expression.ts';
+import { QueryExpression } from '../plan.ts';
 import { checkOrderable, mapMaker, setKey } from './elements.ts';
 import { type FunctionContext, FunctionLibrary, type Lambda } from './library.ts';
 import { checkKey } from './maps.ts';

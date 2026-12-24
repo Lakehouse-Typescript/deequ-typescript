@@ -1,6 +1,7 @@
 import { Grouper } from '../data/grouping.ts';
 import { SqlError } from '../errors.ts';
 import { BOOLEAN, type DataType } from '../types/data-type.ts';
+import { allOf, type Needed, takeBatch, union } from '../vector/batch.ts';
 import {
   type Batch,
   type Cell,
@@ -10,7 +11,14 @@ import {
   type Vector,
   VectorBuilder,
 } from '../vector/vector.ts';
-import { booleanVector, Expression, Scope } from './expression.ts';
+import {
+  booleanVector,
+  columnsOf,
+  Expression,
+  Scope,
+  selectedRows,
+  visit,
+} from './expression.ts';
 import {
   equalSides,
   inverse,
@@ -22,20 +30,13 @@ import {
   takeNumbers,
 } from './joins.ts';
 import {
-  allOf,
   CachedPlan,
-  columnsOf,
   Evaluation,
   FilterPlan,
   filterRows,
   materialize,
-  type Needed,
   Plan,
   QueryExpression,
-  selectedRows,
-  takeBatch,
-  union,
-  visit,
 } from './plan.ts';
 import { logical, nullTest } from './bind.ts';
 

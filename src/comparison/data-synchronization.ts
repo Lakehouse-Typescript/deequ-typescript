@@ -1,9 +1,10 @@
 import { unquoted } from '../analyzers/preconditions.ts';
 import type { Dataset } from '../data/dataset.ts';
-import { Scope } from '../sql/expression.ts';
+import { columnsOf, Scope } from '../sql/expression.ts';
 import { formatDouble } from '../sql/format.ts';
 import type { KeyPair } from '../sql/joins.ts';
-import { columnsOf, materialize, ScanPlan } from '../sql/plan.ts';
+import { materialize, ScanPlan } from '../sql/plan.ts';
+import type { Needed } from '../vector/batch.ts';
 import { castPairs, type ColumnMapping, type ColumnPairs, findColumns } from './columns.ts';
 import {
   type DatasetMatchFailed,
@@ -49,7 +50,7 @@ export const DataSynchronization = {
     const { matcher } = reference;
     const counter = new KeyCounter(keys.left);
     let passedCount = 0;
-    for await (const batch of ds1.batches()) {
+    for await (const batch of ds1.batches(reference.reads)) {
       const scope = new Scope(batch);
       counter.add(scope);
       passedCount += matcher instanceof RowMatcher ? matcher.countPairs(scope) : 0;
@@ -101,9 +102,9 @@ export const DataSynchronization = {
         ? 'Empty column comparison map provided.'
         : findCompared(ds1, ds2, colKeyMap, compCols);
     const reference = await readReference(ds1, ds2, keys, compared, '<=>');
-    const { matcher } = reference;
+    const { matcher, reads } = reference;
     const counter = new KeyCounter(keys.left);
-    for await (const batch of ds1.batches()) {
+    for await (const batch of ds1.batches(reads)) {
       counter.add(new Scope(batch));
     }
     const problem = duplicateKeys(colKeyMap, counter, reference.keys) ?? problemOf(compared);
@@ -165,6 +166,8 @@ function problemOf(columns: ColumnPairs | string): string | undefined {
 
 interface Reference {
   readonly keys: KeyCounter;
+  /** What the comparison reads of the first dataset. */
+  readonly reads: Needed;
   /** Missing if the rows need not be compared, an error if they cannot be. */
   readonly matcher?: RowMatcher | Error;
 }
@@ -180,16 +183,17 @@ async function readReference(
   const pairs = comparablePairs(ds1, keys, compared, operator);
   const all = pairs instanceof Error ? [] : [...pairs.keys, ...pairs.compared];
   const needed = columnsOf([...keys.right, ...all.map((pair) => pair.right)]);
+  const reads = columnsOf([...keys.left, ...all.map((pair) => pair.left)]);
   const types = ds2.schema.fields.map((field) => field.type);
   const scope = new Scope(await materialize(new ScanPlan(ds2, types), needed));
   const counter = new KeyCounter(keys.right);
   counter.add(scope);
   if (typeof compared === 'string' || !counter.isUnique) {
-    return { keys: counter };
+    return { keys: counter, reads };
   }
   const matcher =
     pairs instanceof Error ? pairs : new RowMatcher(pairs.keys, pairs.compared, scope);
-  return { keys: counter, matcher };
+  return { keys: counter, reads, matcher };
 }
 
 /** The columns in the types in which they are compared, or the error that there are none. */

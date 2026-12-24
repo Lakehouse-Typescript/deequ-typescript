@@ -13,6 +13,7 @@ import {
   TIMESTAMP,
 } from '../types/data-type.ts';
 import { Schema, type SchemaInput } from '../types/schema.ts';
+import { allOf, type Needed } from '../vector/batch.ts';
 import { type Batch, VectorBuilder } from '../vector/vector.ts';
 
 export interface CsvOptions {
@@ -216,24 +217,38 @@ export class CsvTable {
   readonly #zone: TimeZone;
   readonly #nullValue: string | undefined;
   readonly #batchSize: number;
-  #builders: VectorBuilder[];
+  readonly #columns: readonly number[];
+  #builders: VectorBuilder[] = [];
+  #length = 0;
   readonly ready: Batch[] = [];
 
-  constructor(schema: Schema, options: CsvOptions, batchSize: number, zone: TimeZone = UTC) {
+  constructor(
+    schema: Schema,
+    options: CsvOptions,
+    batchSize: number,
+    zone: TimeZone = UTC,
+    needed: Needed = allOf(schema.fields),
+  ) {
     this.schema = schema;
+    this.#columns = [...needed];
     this.#zone = zone;
     this.#nullValue = options.nullValue;
     this.#batchSize = batchSize;
     this.#builders = this.#newBuilders();
   }
 
+  /** A builder for every needed column; the places of the others are empty. */
   #newBuilders(): VectorBuilder[] {
-    return this.schema.fields.map((field) => new VectorBuilder(field.type, this.#batchSize));
+    const builders: VectorBuilder[] = [];
+    for (const i of this.#columns) {
+      builders[i] = new VectorBuilder(this.schema.fields[i].type, this.#batchSize);
+    }
+    return builders;
   }
 
   add(record: readonly (string | null)[]): void {
     const { fields } = this.schema;
-    for (let i = 0; i < fields.length; i++) {
+    for (const i of this.#columns) {
       const text = record[i] ?? null;
       const { type } = fields[i];
       if (text === null || text === this.#nullValue) {
@@ -244,16 +259,17 @@ export class CsvTable {
         );
       }
     }
-    if (this.#builders.length > 0 && this.#builders[0].length === this.#batchSize) {
+    if (++this.#length === this.#batchSize) {
       this.flush();
     }
   }
 
   flush(): void {
-    const length = this.#builders[0]?.length ?? 0;
+    const length = this.#length;
     if (length > 0) {
       this.ready.push({ length, vectors: this.#builders.map((builder) => builder.build()) });
       this.#builders = this.#newBuilders();
+      this.#length = 0;
     }
   }
 }

@@ -2,7 +2,7 @@ import { quoted, unquoted } from '../analyzers/preconditions.ts';
 import { type ColumnPath, pathParts } from '../data/column-path.ts';
 import type { Dataset } from '../data/dataset.ts';
 import { require } from '../errors.ts';
-import { countSelected, Scope, selection } from '../sql/expression.ts';
+import { columnsOf, countSelected, Scope, selection } from '../sql/expression.ts';
 import type { Schema } from '../types/schema.ts';
 
 export interface ColumnOptions {
@@ -152,7 +152,7 @@ export const RowLevelSchemaValidator = {
     const isValid = data.resolveCondition(condition);
     let numRows = 0;
     let numValidRows = 0;
-    for await (const batch of data.batches()) {
+    for await (const batch of data.batches(columnsOf([isValid]))) {
       numRows += batch.length;
       numValidRows += countSelected(selection(new Scope(batch).evaluate(isValid)));
     }

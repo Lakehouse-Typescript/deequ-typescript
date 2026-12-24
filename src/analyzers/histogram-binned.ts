@@ -129,7 +129,8 @@ export class HistogramBinned<Column extends string = string> extends Analyzer<
     ];
   }
 
-  async computeStateFrom(data: Dataset<any>): Promise<BinnedFrequencies> {
+  async computeStateFrom(input: Dataset<any>): Promise<BinnedFrequencies> {
+    const data = input.readingUsedColumns();
     const value = castTo(columnOf(data, this.column), DOUBLE, data.timeZone);
     const filter = new RowFilter(data, this.where);
     const range = this.customEdges === undefined ? await rangeOf(data, value, filter) : undefined;

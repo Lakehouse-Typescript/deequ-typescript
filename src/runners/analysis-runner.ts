@@ -115,6 +115,7 @@ async function runScans(
   options: CalculateOptions,
   metrics: Map<Analyzer, Metric>,
 ): Promise<void> {
+  const source = data.readingUsedColumns();
   const pool = new ScanPool();
   const scans = new Map<ScanShareableAnalyzer, Scan<unknown>>();
   const attempt = (analyzer: ScanShareableAnalyzer, action: () => void) => {
@@ -126,13 +127,13 @@ async function runScans(
     }
   };
   for (const analyzer of analyzers) {
-    attempt(analyzer, () => scans.set(analyzer, analyzer.scan(data, pool)));
+    attempt(analyzer, () => scans.set(analyzer, analyzer.scan(source, pool)));
   }
   if (scans.size === 0) {
     return;
   }
   try {
-    for await (const batch of data.batches()) {
+    for await (const batch of source.batches()) {
       const scope = new Scope(batch);
       for (const [analyzer, scan] of scans) {
         attempt(analyzer, () => scan.update(scope));

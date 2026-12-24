@@ -8,6 +8,7 @@ import { widerCommonType } from '../sql/coercion.ts';
 import {
   booleanVector,
   castTo,
+  columnsOf,
   type Expression,
   Scope,
   VectorExpression,
@@ -82,7 +83,7 @@ export const ReferentialIntegrity = {
     }
     const pairs = castPairs(primary, columns, '=');
     const values = new Grouper(pairs.map((pair) => pair.right.type));
-    for await (const batch of reference.batches()) {
+    for await (const batch of reference.batches(columnsOf(pairs.map((pair) => pair.right)))) {
       const scope = new Scope(batch);
       const vectors = pairs.map((pair) => scope.evaluate(pair.right));
       values.add(vectors, batch.length, rowsWithoutNull(vectors, batch.length));
@@ -162,7 +163,7 @@ async function addValues(
   columns: readonly Expression[],
 ): Promise<number> {
   let rows = 0;
-  for await (const batch of data.batches()) {
+  for await (const batch of data.batches(columnsOf(columns))) {
     const scope = new Scope(batch);
     values.add(
       columns.map((column) => scope.evaluate(column)),

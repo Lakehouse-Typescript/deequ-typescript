@@ -311,6 +311,39 @@ export function countSelected(selected: Uint8Array): number {
   return count;
 }
 
+/** The positions of the rows whose byte is 1. */
+export function selectedRows(selected: Uint8Array): Int32Array {
+  const rows = new Int32Array(countSelected(selected));
+  let at = 0;
+  for (let i = 0; i < selected.length; i++) {
+    if (selected[i] === 1) {
+      rows[at++] = i;
+    }
+  }
+  return rows;
+}
+
 export function booleanVector(values: Uint8Array, nulls: Nulls = null): BooleanVector {
   return new BooleanVector(BOOLEAN, values, nulls);
+}
+
+/** Calls a function for an expression and everything inside it, innermost first. */
+export function visit(expression: Expression, action: (part: Expression) => void): void {
+  for (const child of expression.children) {
+    visit(child, action);
+  }
+  action(expression);
+}
+
+/** The positions of the columns that expressions read. */
+export function columnsOf(expressions: Iterable<Expression>): Set<number> {
+  const columns = new Set<number>();
+  for (const expression of expressions) {
+    visit(expression, (part) => {
+      if (part instanceof ColumnReference) {
+        columns.add(part.index);
+      }
+    });
+  }
+  return columns;
 }

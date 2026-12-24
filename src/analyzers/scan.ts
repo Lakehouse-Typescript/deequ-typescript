@@ -10,8 +10,7 @@ export function columnOf(data: Dataset<any>, column: string): ColumnReference {
   if (index < 0) {
     throw noSuchColumn(column);
   }
-  const { name, type } = data.schema.fields[index];
-  return new ColumnReference(index, name, type);
+  return data.column(index);
 }
 
 /** The rows an analyzer looks at. */

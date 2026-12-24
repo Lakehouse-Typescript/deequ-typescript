@@ -335,8 +335,9 @@ async function computeHistograms(
   if (analyzers.length === 0) {
     return AnalyzerContext.empty;
   }
-  const scans = analyzers.map((analyzer) => analyzer.scan(data));
-  for await (const batch of data.batches()) {
+  const source = data.readingUsedColumns();
+  const scans = analyzers.map((analyzer) => analyzer.scan(source));
+  for await (const batch of source.batches()) {
     const scope = new Scope(batch);
     scans.forEach((scan) => scan.update(scope));
   }

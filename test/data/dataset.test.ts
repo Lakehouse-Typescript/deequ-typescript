@@ -211,6 +211,30 @@ describe('transformations', () => {
   });
 });
 
+describe('a pass over the data', () => {
+  it('reads just the columns it uses', async () => {
+    const whole = Dataset.fromRows([{ a: 1, b: 2, c: 'x', d: true }]);
+    const batch = await whole.collect();
+    const passes: number[][] = [];
+    const data = Dataset.fromBatches(whole.schema, (needed) => {
+      passes.push([...needed].sort());
+      return [{ length: 1, vectors: batch.vectors.map((v, i) => (needed.has(i) ? v : undefined!)) }];
+    });
+    const passOf = async (action: () => Promise<unknown>) => {
+      await action();
+      return passes.splice(0);
+    };
+    assert.deepEqual(await passOf(() => data.count()), [[]]);
+    assert.deepEqual(await passOf(() => data.select('c').toRows()), [[2]]);
+    assert.deepEqual(await passOf(() => data.where('d').select('a').toRows()), [[0, 3]]);
+    assert.deepEqual(await passOf(() => data.withColumn('e', 'b + 1').select('e').toRows()), [[1]]);
+    assert.deepEqual(await passOf(() => data.toRows()), [[0, 1, 2, 3]]);
+    const analyzers = [new Size(), new Mean('b', { where: 'd' })];
+    const metrics = () => AnalysisRunner.onData(data).addAnalyzers(analyzers).run();
+    assert.deepEqual(await passOf(metrics), [[1, 3]]);
+  });
+});
+
 describe('randomSplit', () => {
   const data = Dataset.fromRows(Array.from({ length: 1000 }, (_, id) => ({ id })));
 

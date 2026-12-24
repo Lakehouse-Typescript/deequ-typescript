@@ -1,10 +1,11 @@
 import { DistinctFilter, Grouper } from '../data/grouping.ts';
 import type { DataType } from '../types/data-type.ts';
+import type { Needed } from '../vector/batch.ts';
 import { type Batch, constantVector, type Vector } from '../vector/vector.ts';
 import type { Accumulator } from './accumulators.ts';
 import type { Aggregate } from './aggregates.ts';
 import { type Expression, type Scope, selection } from './expression.ts';
-import { Evaluation, type Needed, Plan } from './plan.ts';
+import { Evaluation, Plan } from './plan.ts';
 
 /** One aggregate of a query and the column its results go to. */
 export interface AggregateColumn {

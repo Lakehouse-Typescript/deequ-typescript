@@ -4,21 +4,29 @@ import { compareCells } from '../sql/compare.ts';
 import { findTimeZone, type TimeZone, UTC } from '../sql/datetime.ts';
 import {
   ColumnReference,
-  countSelected,
+  columnsOf,
   type Expression,
   Scope,
+  selectedRows,
   selection,
 } from '../sql/expression.ts';
 import { parseExpression, parseSelectItem } from '../sql/parser.ts';
 import type { Expr } from '../sql/ast.ts';
 import { type DataType, NULL } from '../types/data-type.ts';
 import { Schema, type SchemaInput } from '../types/schema.ts';
-import { concatVectors } from '../vector/concat.ts';
+import {
+  allOf,
+  joinBatches,
+  type Needed,
+  sliceBatch,
+  splitBatch,
+  takeBatch,
+  union,
+} from '../vector/batch.ts';
 import {
   type Batch,
   type Cell,
   cellAt,
-  sliceVector,
   takeRows,
   type Vector,
   VectorBuilder,
@@ -51,7 +59,15 @@ export interface DatasetOptions {
 
 export const BATCH_SIZE = 8192;
 
-type Source = () => Iterable<Batch> | AsyncIterable<Batch>;
+/** Opens one pass over the data. Batches may leave out the columns that are not needed. */
+type Source = (needed: Needed) => Iterable<Batch> | AsyncIterable<Batch>;
+
+/** How a dataset gets its batches from those of another. */
+interface Step {
+  /** The columns it reads. */
+  readonly reads: Needed;
+  readonly compute: (scope: Scope) => Batch;
+}
 
 /**
  * A table of typed columns that is read in batches. Datasets never change; methods like
@@ -61,12 +77,20 @@ export class Dataset<Row extends object = AnyRow> {
   readonly schema: Schema;
   readonly timeZone: TimeZone;
   readonly #source: Source;
+  /** The columns that were looked up, if somebody wants to know. */
+  readonly #used: Set<number> | undefined;
   #count: Promise<number> | undefined;
 
-  private constructor(schema: Schema, source: Source, timeZone: TimeZone) {
+  private constructor(
+    schema: Schema,
+    source: Source,
+    timeZone: TimeZone,
+    used?: Set<number>,
+  ) {
     this.schema = schema;
     this.timeZone = timeZone;
     this.#source = source;
+    this.#used = used;
   }
 
   /** Creates a dataset from an array, or any other iterable, of objects. */
@@ -96,7 +120,11 @@ export class Dataset<Row extends object = AnyRow> {
     const schema = Schema.from(options.schema);
     const timeZone = zoneOf(options.timeZone);
     const size = batchSizeOf(options.batchSize);
-    return new Dataset<Row>(schema, () => streamBatches(schema, read(), size, timeZone), timeZone);
+    return new Dataset<Row>(
+      schema,
+      (needed) => streamBatches(schema, needed, read(), size, timeZone),
+      timeZone,
+    );
   }
 
   /** Creates a dataset from one array of values per column. */
@@ -171,12 +199,13 @@ export class Dataset<Row extends object = AnyRow> {
 
   /**
    * Creates a dataset that asks a function for its batches. The function is called for every pass
-   * over the data and has to give the same rows each time.
+   * over the data and has to give the same rows each time. It is told which columns are needed;
+   * the vectors of all others can be missing.
    * @internal
    */
   static fromBatches<Row extends object = AnyRow>(
     schema: SchemaInput,
-    source: () => Iterable<Batch> | AsyncIterable<Batch>,
+    source: (needed: Needed) => Iterable<Batch> | AsyncIterable<Batch>,
     options: { readonly timeZone?: string } = {},
   ): Dataset<Row> {
     return new Dataset<Row>(Schema.from(schema), source, zoneOf(options.timeZone));
@@ -193,11 +222,22 @@ export class Dataset<Row extends object = AnyRow> {
   }
 
   /**
-   * One pass over the data.
+   * The same data, of which every pass reads just the columns that were looked up before by
+   * {@link column}, {@link bind} and the like.
    * @internal
    */
-  async *batches(): AsyncGenerator<Batch, void, undefined> {
-    for await (const batch of this.#source()) {
+  readingUsedColumns(): Dataset<Row> {
+    return new Dataset<Row>(this.schema, this.#source, this.timeZone, new Set());
+  }
+
+  /**
+   * One pass over the data. Its batches may lack the vectors of columns that are not needed.
+   * @internal
+   */
+  async *batches(
+    needed: Needed = this.#used ?? this.#all(),
+  ): AsyncGenerator<Batch, void, undefined> {
+    for await (const batch of this.#source(needed)) {
       if (batch.length > 0) {
         yield batch;
       }
@@ -208,7 +248,7 @@ export class Dataset<Row extends object = AnyRow> {
   count(): Promise<number> {
     this.#count ??= (async () => {
       let count = 0;
-      for await (const batch of this.#source()) {
+      for await (const batch of this.#source(new Set())) {
         count += batch.length;
       }
       return count;
@@ -220,7 +260,7 @@ export class Dataset<Row extends object = AnyRow> {
   async toRows(): Promise<Row[]> {
     const rows: Row[] = [];
     const { fields } = this.schema;
-    for await (const batch of this.batches()) {
+    for await (const batch of this.batches(this.#all())) {
       for (let r = 0; r < batch.length; r++) {
         const row: Record<string, unknown> = {};
         for (let c = 0; c < fields.length; c++) {
@@ -246,7 +286,7 @@ export class Dataset<Row extends object = AnyRow> {
    */
   resolveCondition(condition: string): Expression {
     const binder = new Binder(schemaNames(this.schema), this.timeZone);
-    return binder.bindCondition(parseExpression(condition, this.timeZone), condition);
+    return this.#use(binder.bindCondition(parseExpression(condition, this.timeZone), condition));
   }
 
   /**
@@ -254,7 +294,27 @@ export class Dataset<Row extends object = AnyRow> {
    * @internal
    */
   bind(expression: Expr): Expression {
-    return new Binder(schemaNames(this.schema), this.timeZone).bind(expression);
+    return this.#use(new Binder(schemaNames(this.schema), this.timeZone).bind(expression));
+  }
+
+  /**
+   * The column at a position.
+   * @internal
+   */
+  column(index: number): ColumnReference {
+    const { name, type } = this.schema.fields[index];
+    return this.#use(new ColumnReference(index, name, type));
+  }
+
+  #use<T extends Expression>(expression: T): T {
+    if (this.#used !== undefined) {
+      columnsOf([expression]).forEach((column) => this.#used!.add(column));
+    }
+    return expression;
+  }
+
+  #all(): Needed {
+    return allOf(this.schema.fields);
   }
 
   /** The rows for which every given SQL condition is true. */
@@ -273,30 +333,21 @@ export class Dataset<Row extends object = AnyRow> {
    * @internal
    */
   filter(condition: Expression): Dataset<Row> {
-    return this.#derive(this.schema, (scope) => {
-      const selected = selection(scope.evaluate(condition));
-      const count = countSelected(selected);
-      if (count === scope.length) {
-        return scope.batch;
-      }
-      const rows = new Int32Array(count);
-      for (let i = 0, at = 0; at < count; i++) {
-        if (selected[i] === 1) {
-          rows[at++] = i;
-        }
-      }
-      return { length: count, vectors: scope.batch.vectors.map((v) => takeRows(v, rows)) };
-    });
+    const columns = columnsOf([condition]);
+    return this.#derive(this.schema, (needed) => ({
+      reads: union(needed, columns),
+      compute: (scope) => {
+        const rows = selectedRows(selection(scope.evaluate(condition)));
+        return rows.length === scope.length ? scope.batch : takeBatch(scope.batch, rows, needed);
+      },
+    }));
   }
 
   /** Keeps the named columns, in the given order. */
   select<Name extends ColumnName<Row>>(...names: Name[]): Dataset<Pick<Row, Name>> {
     const indexes = names.map((name) => this.#indexOf(name));
     return this.project(
-      indexes.map((i) => {
-        const { name, type } = this.schema.fields[i];
-        return { name, expression: new ColumnReference(i, name, type) };
-      }),
+      indexes.map((i) => ({ name: this.schema.names[i], expression: this.column(i) })),
     ) as unknown as Dataset<Pick<Row, Name>>;
   }
 
@@ -307,10 +358,7 @@ export class Dataset<Row extends object = AnyRow> {
       expressions.flatMap((text) => {
         const item = parseSelectItem(text, this.timeZone);
         if (item.kind === 'star' && item.qualifier.length === 0) {
-          return this.schema.fields.map(({ name, type }, i) => ({
-            name,
-            expression: new ColumnReference(i, name, type) as Expression,
-          }));
+          return this.#columns();
         }
         const expression = binder.bind(item);
         const name =
@@ -334,10 +382,24 @@ export class Dataset<Row extends object = AnyRow> {
     const schema = new Schema(
       columns.map(({ name, expression }) => ({ name, type: expression.type, nullable: true })),
     );
-    return (this as unknown as Dataset).#derive(schema, (scope) => ({
-      length: scope.length,
-      vectors: columns.map(({ expression }) => scope.evaluate(expression)),
-    }));
+    return (this as unknown as Dataset).#derive(schema, (needed) => {
+      const wanted = [...needed].map((i) => ({ i, expression: columns[i].expression }));
+      return {
+        reads: columnsOf(wanted.map(({ expression }) => expression)),
+        compute: (scope) => {
+          const vectors: Vector[] = [];
+          for (const { i, expression } of wanted) {
+            vectors[i] = scope.evaluate(expression);
+          }
+          return { length: scope.length, vectors };
+        },
+      };
+    });
+  }
+
+  /** All columns as they are. */
+  #columns(): { name: string; expression: Expression }[] {
+    return this.schema.names.map((name, i) => ({ name, expression: this.column(i) }));
   }
 
   /** Adds a column computed from SQL, or replaces the one with that name. */
@@ -356,10 +418,7 @@ export class Dataset<Row extends object = AnyRow> {
   withColumns(
     columns: readonly { readonly name: string; readonly expression: Expression }[],
   ): Dataset<Row> {
-    const result = this.schema.fields.map(({ name, type }, i) => ({
-      name,
-      expression: new ColumnReference(i, name, type) as Expression,
-    }));
+    const result: { readonly name: string; readonly expression: Expression }[] = this.#columns();
     for (const column of columns) {
       const index = this.schema.indexOf(column.name);
       if (index < 0) {
@@ -387,9 +446,9 @@ export class Dataset<Row extends object = AnyRow> {
     const sources = [this.#source, other.#source];
     return new Dataset<Row>(
       this.schema,
-      async function* () {
+      async function* (needed) {
         for (const source of sources) {
-          yield* source();
+          yield* source(needed);
         }
       },
       this.timeZone,
@@ -401,9 +460,9 @@ export class Dataset<Row extends object = AnyRow> {
     const source = this.#source;
     return new Dataset<Row>(
       this.schema,
-      async function* () {
+      async function* (needed) {
         let left = count;
-        for await (const batch of source()) {
+        for await (const batch of source(needed)) {
           if (left <= 0) {
             return;
           }
@@ -418,7 +477,7 @@ export class Dataset<Row extends object = AnyRow> {
   /** Reads the source once and keeps the result in memory. */
   async cache(): Promise<Dataset<Row>> {
     const batches: Batch[] = [];
-    for await (const batch of this.batches()) {
+    for await (const batch of this.batches(this.#all())) {
       batches.push(batch);
     }
     return new Dataset<Row>(this.schema, () => batches, this.timeZone);
@@ -459,19 +518,24 @@ export class Dataset<Row extends object = AnyRow> {
    */
   async collect(): Promise<Batch> {
     const batches: Batch[] = [];
-    for await (const batch of this.batches()) {
+    for await (const batch of this.batches(this.#all())) {
       batches.push(batch);
     }
-    return concatBatches(this.schema, batches);
+    return joinBatches(
+      batches,
+      this.schema.fields.map(({ type }) => type),
+      this.#all(),
+    );
   }
 
-  /** A dataset whose batches are computed from the ones of this dataset. */
-  #derive(schema: Schema, compute: (scope: Scope) => Batch): Dataset<Row> {
+  /** A dataset whose batches are computed from those of this one. */
+  #derive(schema: Schema, prepare: (needed: Needed) => Step): Dataset<Row> {
     const source = this.#source;
     return new Dataset<Row>(
       schema,
-      async function* () {
-        for await (const batch of source()) {
+      async function* (needed) {
+        const { reads, compute } = prepare(needed);
+        for await (const batch of source(reads)) {
           if (batch.length > 0) {
             yield compute(new Scope(batch));
           }
@@ -539,9 +603,11 @@ function buildBatches(
   const size = batchSizeOf(batchSize);
   const converters = schema.fields.map(({ type }) => cellConverter(type, timeZone));
   const readers = schema.fields.map((_, column) => reader(column));
+  const all = allOf(schema.fields);
   const batches: Batch[] = [];
   for (let start = 0; start < length; start += size) {
-    batches.push(buildBatch(schema, converters, readers, start, Math.min(length, start + size)));
+    const end = Math.min(length, start + size);
+    batches.push(buildBatch(schema, all, converters, readers, start, end));
   }
   return batches;
 }
@@ -554,13 +620,16 @@ function batchSizeOf(batchSize = BATCH_SIZE): number {
 /** Converts the rows from `start` up to `end`; `offset` only shows in messages. */
 function buildBatch(
   schema: Schema,
+  needed: Needed,
   converters: readonly ToCell[],
   readers: readonly Reader[],
   start: number,
   end: number,
   offset = 0,
 ): Batch {
-  const vectors = schema.fields.map(({ name, type }, column) => {
+  const vectors: Vector[] = [];
+  for (const column of needed) {
+    const { name, type } = schema.fields[column];
     const [read, convert] = [readers[column], converters[column]];
     const builder = new VectorBuilder(type, end - start);
     let row = start;
@@ -572,13 +641,14 @@ function buildBatch(
       const message = `Column ${name}, row ${offset + row}: ${messageOf(error)}`;
       throw new DeequError('INVALID_DATA', message, { cause: error });
     }
-    return builder.build();
-  });
+    vectors[column] = builder.build();
+  }
   return { length: end - start, vectors };
 }
 
 async function* streamBatches<Row extends object>(
   schema: Schema,
+  needed: Needed,
   rows: Iterable<Row> | AsyncIterable<Row>,
   size: number,
   timeZone: TimeZone,
@@ -588,7 +658,7 @@ async function* streamBatches<Row extends object>(
   let offset = 0;
   const flush = (): Batch => {
     const readers = schema.fields.map(({ name }) => rowReader(part, name));
-    const batch = buildBatch(schema, converters, readers, 0, part.length, offset);
+    const batch = buildBatch(schema, needed, converters, readers, 0, part.length, offset);
     offset += part.length;
     part = [];
     return batch;
@@ -601,37 +671,6 @@ async function* streamBatches<Row extends object>(
   if (part.length > 0) {
     yield flush();
   }
-}
-
-export function sliceBatch(batch: Batch, start: number, end: number): Batch {
-  return {
-    length: end - start,
-    vectors: batch.vectors.map((vector) => sliceVector(vector, start, end)),
-  };
-}
-
-export function splitBatch(batch: Batch, size: number): Batch[] {
-  const parts: Batch[] = [];
-  for (let start = 0; start < batch.length; start += size) {
-    parts.push(sliceBatch(batch, start, Math.min(batch.length, start + size)));
-  }
-  return parts;
-}
-
-/** Puts the rows of all batches into one. */
-export function concatBatches(schema: Schema, batches: readonly Batch[]): Batch {
-  if (batches.length === 1) {
-    return batches[0];
-  }
-  return {
-    length: batches.reduce((sum, batch) => sum + batch.length, 0),
-    vectors: schema.fields.map(({ type }, c) =>
-      concatVectors(
-        type,
-        batches.map((batch) => batch.vectors[c]),
-      ),
-    ),
-  };
 }
 
 /** The positions of the rows in ascending order of all columns but maps. */

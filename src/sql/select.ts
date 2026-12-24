@@ -11,7 +11,7 @@ import { type AggregateColumn, AggregatePlan, type Grouping } from './aggregatio
 import type { CallExpr, Expr, SelectBody, SortItem } from './ast.ts';
 import { Binder } from './bind.ts';
 import type { TimeZone } from './datetime.ts';
-import { ColumnReference, type Expression, Literal, RowExpression } from './expression.ts';
+import { ColumnReference, type Expression, Literal, RowExpression, visit } from './expression.ts';
 import { columnName } from './naming.ts';
 import {
   DistinctPlan,
@@ -21,7 +21,6 @@ import {
   ProjectPlan,
   SortPlan,
   ValuesPlan,
-  visit,
 } from './plan.ts';
 import {
   bindRelation,

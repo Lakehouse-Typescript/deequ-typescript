@@ -174,8 +174,9 @@ export abstract class ScanShareableAnalyzer<
   abstract scan(data: Dataset<any>, pool: ScanPool): Scan<S>;
 
   async computeStateFrom(data: Dataset<any>): Promise<S | undefined> {
-    const scan = this.scan(data, new ScanPool());
-    for await (const batch of data.batches()) {
+    const source = data.readingUsedColumns();
+    const scan = this.scan(source, new ScanPool());
+    for await (const batch of source.batches()) {
       scan.update(new Scope(batch));
     }
     return scan.result();

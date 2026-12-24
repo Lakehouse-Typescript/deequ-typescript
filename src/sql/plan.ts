@@ -1,29 +1,26 @@
 import type { Dataset } from '../data/dataset.ts';
 import { Grouper } from '../data/grouping.ts';
 import type { DataType } from '../types/data-type.ts';
-import { concatVectors } from '../vector/concat.ts';
+import { allOf, joinBatches, type Needed, sliceBatch, takeBatch, union } from '../vector/batch.ts';
 import {
   type Batch,
   type Cell,
   cellAt,
   NumberVector,
-  sliceVector,
-  takeRows,
   type Vector,
   vectorOf,
 } from '../vector/vector.ts';
 import {
-  ColumnReference,
+  columnsOf,
   countSelected,
   Expression,
   Literal,
   Scope,
+  selectedRows,
   selection,
+  visit,
 } from './expression.ts';
 import { sortRows } from './sorting.ts';
-
-/** The positions of the columns that somebody will look at. */
-export type Needed = ReadonlySet<number>;
 
 /**
  * One step of a query. Its batches have a vector for every needed column; the places of all other
@@ -61,27 +58,6 @@ export abstract class QueryExpression extends Expression {
   }
 }
 
-/** Calls a function for an expression and everything inside it, innermost first. */
-export function visit(expression: Expression, action: (part: Expression) => void): void {
-  for (const child of expression.children) {
-    visit(child, action);
-  }
-  action(expression);
-}
-
-/** The positions of the columns that expressions read. */
-export function columnsOf(expressions: Iterable<Expression>): Set<number> {
-  const columns = new Set<number>();
-  for (const expression of expressions) {
-    visit(expression, (part) => {
-      if (part instanceof ColumnReference) {
-        columns.add(part.index);
-      }
-    });
-  }
-  return columns;
-}
-
 /** Expressions that are evaluated together, with what they read. */
 export class Evaluation {
   readonly columns: Needed;
@@ -111,69 +87,9 @@ export class Evaluation {
   }
 }
 
-export function union(...sets: readonly Needed[]): Needed {
-  return new Set(sets.flatMap((set) => [...set]));
-}
-
-/** All positions of a list of columns. */
-export function allOf(types: readonly DataType[]): Needed {
-  return new Set(types.keys());
-}
-
 /** Runs a step and puts its rows into one batch. */
 export async function materialize(plan: Plan, needed: Needed): Promise<Batch> {
   return joinBatches(await collect(plan, needed), plan.types, needed);
-}
-
-export function joinBatches(
-  batches: readonly Batch[],
-  types: readonly DataType[],
-  needed: Needed,
-): Batch {
-  if (batches.length === 1) {
-    return batches[0];
-  }
-  const vectors: Vector[] = [];
-  for (const column of needed) {
-    if (types[column] !== undefined) {
-      const parts = batches.map((batch) => batch.vectors[column]);
-      vectors[column] = concatVectors(types[column], parts);
-    }
-  }
-  return { length: batches.reduce((sum, { length }) => sum + length, 0), vectors };
-}
-
-/** The given rows of a batch; -1 stands for a row of NULLs. */
-export function takeBatch(batch: Batch, rows: Int32Array, needed: Needed): Batch {
-  const vectors: Vector[] = [];
-  for (const column of needed) {
-    if (batch.vectors[column] !== undefined) {
-      vectors[column] = takeRows(batch.vectors[column], rows);
-    }
-  }
-  return { length: rows.length, vectors };
-}
-
-export function sliceRows(batch: Batch, start: number, end: number): Batch {
-  if (start === 0 && end >= batch.length) {
-    return batch;
-  }
-  const last = Math.min(end, batch.length);
-  // Unlike a loop over the entries, `map` leaves the empty places empty.
-  const vectors = batch.vectors.map((vector) => sliceVector(vector, start, last));
-  return { length: last - start, vectors };
-}
-
-/** The positions of the rows whose byte is 1. */
-export function selectedRows(selected: Uint8Array): Int32Array {
-  const rows = new Int32Array(countSelected(selected));
-  let at = 0;
-  for (let i = 0; i < selected.length; i++) {
-    if (selected[i] === 1) {
-      rows[at++] = i;
-    }
-  }
-  return rows;
 }
 
 /** The rows of a table. */
@@ -185,8 +101,8 @@ export class ScanPlan extends Plan {
     this.#dataset = dataset;
   }
 
-  run(): AsyncGenerator<Batch, void, undefined> {
-    return this.#dataset.batches();
+  run(needed: Needed): AsyncGenerator<Batch, void, undefined> {
+    return this.#dataset.batches(needed);
   }
 }
 
@@ -399,7 +315,7 @@ export class LimitPlan extends Plan {
     for await (const batch of this.inputs[0].run(needed)) {
       const [from, to] = [this.#offset - start, this.#end - start];
       if (from < batch.length) {
-        yield sliceRows(batch, Math.max(from, 0), to);
+        yield sliceBatch(batch, Math.max(from, 0), to);
       }
       start += batch.length;
       if (start >= this.#end) {

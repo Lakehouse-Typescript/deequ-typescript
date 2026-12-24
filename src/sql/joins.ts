@@ -1,18 +1,10 @@
 import { Grouper } from '../data/grouping.ts';
 import type { DataType } from '../types/data-type.ts';
+import { type Needed, takeBatch, union } from '../vector/batch.ts';
 import { type Batch, constantVector, type Vector } from '../vector/vector.ts';
-import { type Expression, VectorExpression } from './expression.ts';
+import { type Expression, selectedRows, VectorExpression } from './expression.ts';
 import { coalesce } from './predicates.ts';
-import {
-  Evaluation,
-  filterRows,
-  materialize,
-  type Needed,
-  Plan,
-  selectedRows,
-  takeBatch,
-  union,
-} from './plan.ts';
+import { Evaluation, filterRows, materialize, Plan } from './plan.ts';
 
 /** How many pairs of rows are put together at once. */
 const CHUNK = 65_536;

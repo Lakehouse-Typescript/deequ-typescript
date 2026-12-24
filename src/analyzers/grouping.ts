@@ -185,11 +185,12 @@ function countOnce(counts: Float64Array): number {
  * over the data of its own.
  */
 async function testCounts(
-  data: Dataset<any>,
+  input: Dataset<any>,
   names: readonly string[],
   where: string | undefined,
   holds: (count: number) => boolean,
 ): Promise<Expression> {
+  const data = input.readingUsedColumns();
   const columns = names.map((name) => columnOf(data, name));
   const filter = new RowFilter(data, where);
   const grouper = new Grouper(columns.map((column) => column.type));
