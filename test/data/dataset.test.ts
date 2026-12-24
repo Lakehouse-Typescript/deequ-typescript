@@ -231,7 +231,8 @@ describe('streams', () => {
     for (const open of [() => generator, () => ({ [Symbol.iterator]: () => wrapped })]) {
       const data = Dataset.fromStream(open, { schema });
       assert.deepEqual(await data.toRows(), items);
-      await assert.rejects(data.count(), fails('INVALID_DATA', /rows of Dataset.fromStream are used up/));
+      const usedUp = fails('INVALID_DATA', /rows of Dataset.fromStream are used up/);
+      await assert.rejects(data.count(), usedUp);
     }
     const array = Dataset.fromStream(() => items, { schema });
     assert.deepEqual([await array.count(), await array.toRows()], [3, items]);

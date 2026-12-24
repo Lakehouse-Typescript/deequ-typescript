@@ -197,7 +197,8 @@ export class RowStream {
   #open(): Iterable<object> | AsyncIterable<object> {
     const rows = this.#read();
     require(
-      isIterable(rows) || (typeof rows === 'object' && rows !== null && Symbol.asyncIterator in rows),
+      isIterable(rows) ||
+        (typeof rows === 'object' && rows !== null && Symbol.asyncIterator in rows),
       `The function given to Dataset.fromStream has to return rows, not ${nameOf(rows)}`,
     );
     if (typeof rows === 'object' && 'next' in rows) {

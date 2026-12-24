@@ -48,7 +48,7 @@ id INT, price DECIMAL(10,2), day DATE
 | `tinyint`, `smallint`, `int` | whole numbers that fit                  | number                               |
 | `bigint`                     | numbers and bigints                     | number, or bigint beyond 2^53        |
 | `float`, `double`            | numbers                                 | number                               |
-| `decimal(p,s)`               | text such as `'12.50'`, numbers, bigints | text with all digits: `'12.50'`      |
+| `decimal(p,s)`               | text such as `'12.50'`, number, bigint  | text with all digits: `'12.50'`      |
 | `string`                     | text; other values are written as text  | string                               |
 | `boolean`                    | booleans                                | boolean                              |
 | `date`                       | text such as `'2024-05-01'`, `Date`     | text                                 |
@@ -127,7 +127,7 @@ name STRING, age INT, joined DATE
 ```
 
 `readCsvFile` takes a file, a compressed file ending in `.gz`, or a folder as Spark writes it. It
-finds the same types as Spark by reading the whole file once. A `schema` saves this pass. The
+finds the types by the rules of Spark, reading the whole file once. A `schema` saves this pass. The
 columns of the file are matched with it by their names, in any order and regardless of case, and
 columns that it leaves out are skipped. When it is an object, it also gives the type of the rows:
 

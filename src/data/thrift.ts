@@ -3,7 +3,7 @@ import { DeequError } from '../errors.ts';
 /** A struct of Thrift: the values by the numbers of their fields. */
 export type ThriftStruct = ReadonlyMap<number, ThriftValue>;
 
-/** A value of a field; doubles are not read, as no metadata here has one that matters. */
+/** A value of a field. Doubles are skipped and given as NaN. */
 export type ThriftValue = boolean | number | Uint8Array | readonly ThriftValue[] | ThriftStruct;
 
 const TRUE = 1;

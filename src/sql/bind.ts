@@ -1,3 +1,4 @@
+import { pathParts } from '../data/column-path.ts';
 import { depthError, SqlError } from '../errors.ts';
 import {
   arrayOf,

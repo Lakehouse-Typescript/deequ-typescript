@@ -41,7 +41,8 @@ describe('Schema.from', () => {
     ] as const) {
       assert.throws(() => Schema.from(input), { code: 'INVALID_SQL', message });
     }
-    for (const input of ['id int, id string', [{ name: 'id', type: 'int' }, { name: 'id', type: 'int' }]]) {
+    const id = { name: 'id', type: 'int' };
+    for (const input of ['id int, id string', [id, id]]) {
       assert.throws(() => Schema.from(input), {
         code: 'INVALID_ARGUMENT',
         message: 'The schema has two columns named id',

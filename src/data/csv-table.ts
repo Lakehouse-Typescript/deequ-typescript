@@ -196,7 +196,8 @@ export class CsvTable {
     const shown = text.length > 60 ? `${text.slice(0, 60)}...` : text;
     return new DeequError(
       'INVALID_DATA',
-      `Line ${line} of ${file}, column ${name}: '${shown}' is no value of type ${sqlTypeName(type)}`,
+      `Line ${line} of ${file}, column ${name}: '${shown}' is no value of type ` +
+        sqlTypeName(type),
     );
   }
 

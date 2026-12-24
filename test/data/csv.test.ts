@@ -6,7 +6,9 @@ import { Dataset } from '../../src/data/dataset.ts';
 /** The records of a text that arrives in pieces of a size. */
 function records(text: string, options: CsvOptions = {}, size = Math.max(text.length, 1)) {
   const found: [line: number, ...CsvRecord][] = [];
-  const reader = new CsvReader(options, 'the text', (record, line) => found.push([line, ...record]));
+  const reader = new CsvReader(options, 'the text', (record, line) =>
+    found.push([line, ...record]),
+  );
   for (let at = 0; at < text.length; at += size) {
     reader.push(text.slice(at, at + size));
   }
@@ -163,7 +165,10 @@ describe('the values of CSV', () => {
   it('have to fit their types', () => {
     const given = { schema: 'id int, price decimal(4,2)' };
     for (const [rows, message] of [
-      ['1,2\n2,abc', "Line 3 of the CSV text, column price: 'abc' is no value of type DECIMAL(4,2)"],
+      [
+        '1,2\n2,abc',
+        "Line 3 of the CSV text, column price: 'abc' is no value of type DECIMAL(4,2)",
+      ],
       ['1,123.4', "Line 2 of the CSV text, column price: '123.4' is no value of type DECIMAL(4,2)"],
       ['1.5,2', "Line 2 of the CSV text, column id: '1.5' is no value of type INT"],
       [' 1,2', "Line 2 of the CSV text, column id: ' 1' is no value of type INT"],
