@@ -70,6 +70,6 @@ export function withOutcome<Row extends object, Outcome extends string>(
   name: Outcome,
   outcome: Expression,
 ): RowLevelSucceeded<Row, Outcome> {
-  const result = data.withColumn(name, outcome);
-  return { status: 'succeeded', data: result as RowLevelSucceeded<Row, Outcome>['data'] };
+  const result = data.withColumns([{ name, expression: outcome }]);
+  return { status: 'succeeded', data: result as unknown as RowLevelSucceeded<Row, Outcome>['data'] };
 }

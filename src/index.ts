@@ -1,0 +1,40 @@
+export { Dataset, type AnyRow, type ColumnName, type DatasetOptions } from './data/dataset.ts';
+export type { ColumnPath } from './data/column-path.ts';
+export type { CsvOptions } from './data/csv.ts';
+export {
+  fromParquet,
+  type ParquetOptions,
+  type ParquetSource,
+  type RangeSource,
+} from './data/parquet.ts';
+export { Schema, type SchemaInput } from './types/schema.ts';
+export type { DataType as ColumnType, Field } from './types/data-type.ts';
+export { DeequError, type DeequErrorCode, SqlError } from './errors.ts';
+
+export {
+  type AnomalyCheckConfig,
+  type AggregatedVerificationOptions,
+  type VerificationRunBuilder,
+  VerificationSuite,
+} from './verification/suite.ts';
+export type { CheckResultRow, VerificationResult } from './verification/result.ts';
+export type { AnalyzersApplicability, CheckApplicability } from './verification/applicability.ts';
+export * from './checks/index.ts';
+export * from './constraints/index.ts';
+export * from './analyzers/index.ts';
+export * from './metrics/index.ts';
+
+export {
+  type AggregatedStatesOptions,
+  type AnalysisRunBuilder,
+  AnalysisRunner,
+} from './runners/analysis-runner.ts';
+export { AnalyzerContext, type MetricRow } from './runners/analyzer-context.ts';
+export { InMemoryStateProvider } from './states/in-memory.ts';
+export * from './repository/index.ts';
+export * from './anomaly/index.ts';
+
+export * from './profiles/index.ts';
+export * from './suggestions/index.ts';
+export * from './comparison/index.ts';
+export * from './schema/index.ts';
