@@ -78,6 +78,9 @@ console.log((await rowLevelOutcomes.toRows())[1]);
 }
 ```
 
+`DataQualityRulesSkip` has the rules that judge the data as a whole. If the data already has columns
+with one of these four names, the outcomes replace them.
+
 ## Rules
 
 | Rules                                                                 | About                          |
@@ -88,18 +91,39 @@ console.log((await rowLevelOutcomes.toRows())[1]);
 | `IsUnique`, `Uniqueness`, `IsPrimaryKey`, `UniqueValueRatio`, `DistinctValuesCount` | uniqueness       |
 | `ColumnValues`, `ColumnLength`                                        | single values                  |
 | `Mean`, `Sum`, `StandardDeviation`, `Variance`, `Entropy`, `ColumnCorrelation` | statistics            |
+| `Range`, `InterquartileRange`, `Skewness`, `Kurtosis`, `ZerosCount`   | statistics that Glue does not have |
 | `DataFreshness`                                                       | the age of dates               |
 | `CustomSql`                                                           | a query over the table `primary` |
 | `RowCountMatch`, `SchemaMatch`, `ReferentialIntegrity`, `DatasetMatch`, `AggregateMatch` | other datasets |
 
 Rules can be combined with `and` and `or`, limited with `where "..."`, labelled with
-`labels = [...]`, and loosened with `with threshold`. Rulesets can declare variables, default labels,
-analyzers and metadata.
+`labels = [...]`, and loosened with `with threshold`. Each of the combined rules stands in
+parentheses, as in `(IsUnique "a") and (IsUnique "b")`. Rulesets can declare variables and default
+labels.
+
+**Dates.** Conditions on dates compare days: a time of the day in the data does not count, and
+`now()` is the day of the evaluation in UTC. In a list of dates, a text such as `"10:30"` means a
+time of today, so it stands for today as well. `CustomSql` can compare times.
+
+**Missing values** do not pass conditions such as `between 0 and 10`; the metric is the share of all
+rows that pass. Use `where "price is not null"` to leave them out.
+
+**Other datasets** can have any name but `primary`, which stands for the data itself.
+
+### Read, but not evaluated
+
+Every ruleset of the language can be read and written, but some parts need more than the data:
+
+- `FileFreshness`, `FileMatch`, `FileSize` and `FileUniqueness` look at files in S3.
+- `DetectAnomalies`, and functions as in `RowCount > avg(last(3))`, need the results of earlier
+  runs. [Anomaly checks](anomalies.md) do that with a repository.
+
+These rules have failed, and `failureReason` says why. The sections `Analyzers`, `Metadata` and
+`DataSources` have no effect: datasets come with `additionalDataSources`, by the names in the rules.
 
 ## Reading and writing rulesets
 
-`DQDLParser` reads every ruleset of the language, including the file and anomaly rules of Glue, and
-`String(ruleset)` writes it back:
+`DQDLParser` reads rulesets, and `String(ruleset)` writes them back:
 
 ```ts
 import { DQDLParser } from 'deequ-typescript/dqdl';
@@ -126,4 +150,41 @@ Rules = [
     ColumnValues "status" in $allowed labels=["team"="sales"],
     Completeness "price" > 0.95 where "status = 'paid'"
 ]
+```
+
+A ruleset that cannot be read throws an error with the line and the column of the problem:
+
+```ts
+try {
+  new DQDLParser().parse('Rules = [\n  RowCount > 1,\n  IsUniqe "id"\n]');
+} catch (error) {
+  console.log((error as Error).message);
+}
+```
+
+```text
+Parsing Error: line 3:2 There is no rule type 'IsUniqe'. Did you mean 'IsUnique'?
+```
+
+Rules can also be built in code. `EvaluateDataQuality` takes a `DQRuleset` or an array of rules in
+place of a text, and their text can be read again:
+
+```ts
+import { DQRule, NumberBasedCondition } from 'deequ-typescript/dqdl';
+
+const rules = ['id', 'price'].map(
+  (name) =>
+    new DQRule('Completeness', {
+      parameters: { TargetColumn: name },
+      condition: new NumberBasedCondition('>', [0.95]),
+    }),
+);
+for (const { rule, outcome } of await EvaluateDataQuality.process(orders, rules)) {
+  console.log(outcome, String(rule));
+}
+```
+
+```text
+passed Completeness "id" > 0.95
+passed Completeness "price" > 0.95
 ```

@@ -1,5 +1,5 @@
 import { DeequError } from '../../errors.ts';
-import { closest, editDistance } from '../../sql/bind.ts';
+import { similarName } from '../../types/similar.ts';
 import {
   type DQReturnType,
   type DQRuleType,
@@ -61,9 +61,8 @@ export function isRuleType(name: string): name is DQRuleTypeName {
 }
 
 function suggestion(name: string): string {
-  const [best] = closest(name, [...new Set(ruleTypes.map(({ ruleTypeName }) => ruleTypeName))]);
-  const distance = editDistance(name.toLowerCase(), best.toLowerCase());
-  return distance <= Math.min(3, best.length / 3) ? `. Did you mean '${best}'?` : '';
+  const similar = similarName(name, ruleTypes.map(({ ruleTypeName }) => ruleTypeName));
+  return similar === undefined ? '' : `. Did you mean '${similar}'?`;
 }
 
 /** How many parameters the forms of a rule type take, such as `2 or 3 parameters (…)`. */

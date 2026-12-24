@@ -14,7 +14,7 @@ async function scopeOf(data: Dataset): Promise<Scope> {
   throw new Error('There is no batch');
 }
 
-/** Looks for partners by all columns, which are compared with `=` or `<=>`. */
+/** Which rows have a partner, as letters. All columns count, compared with `=` or `<=>`. */
 async function match(left: Dataset, right: Dataset, operators: readonly ('=' | '<=>')[]) {
   const pairs = operators.flatMap((operator, i) => {
     const { name, type } = right.schema.fields[i];
@@ -24,43 +24,34 @@ async function match(left: Dataset, right: Dataset, operators: readonly ('=' | '
     };
     return castPairs(left, columns, operator);
   });
-  const matcher = new RowMatcher(pairs, await scopeOf(right));
-  const expression = matcher.hasPartner();
+  const expression = new RowMatcher(pairs, await scopeOf(right)).hasPartner();
   const rows = await left.project([{ name: 'found', expression }]).toRows();
-  return {
-    found: rows.map(({ found }) => (found ? 'T' : 'F')).join(''),
-    pairs: matcher.countPairs(await scopeOf(left)),
-  };
+  return rows.map(({ found }) => (found ? 'T' : 'F')).join('');
 }
 
 test('all columns have to be equal', async () => {
   const left = table('id INT, name STRING', [[1, 'a'], [1, 'b'], [2, 'a'], [3, 'c'], [1, 'a']]);
   const right = table('id INT, name STRING', [[1, 'a'], [1, 'a'], [1, 'c'], [2, 'b'], [3, 'c']]);
-  assert.deepEqual(await match(left, right, ['=', '=']), { found: 'TFFTT', pairs: 5 });
+  assert.equal(await match(left, right, ['=', '=']), 'TFFTT');
 });
 
 test('NULL is equal to NULL only when the comparison says so', async () => {
   const rows = [[null, 1], [2, null], [null, null], [2, 1]];
   const [left, right] = [table('a INT, b INT', rows), table('a INT, b INT', rows)];
-  assert.deepEqual(await match(left, right, ['=', '=']), { found: 'FFFT', pairs: 1 });
-  assert.deepEqual(await match(left, right, ['=', '<=>']), { found: 'FTFT', pairs: 2 });
-  assert.deepEqual(await match(left, right, ['<=>', '<=>']), { found: 'TTTT', pairs: 4 });
+  assert.equal(await match(left, right, ['=', '=']), 'FFFT');
+  assert.equal(await match(left, right, ['=', '<=>']), 'FTFT');
+  assert.equal(await match(left, right, ['<=>', '<=>']), 'TTTT');
 });
 
 test('numbers are compared as SQL does it', async () => {
   const left = table('x DOUBLE', [[NaN], [-0], [1], [1.5]]);
   const right = table('x DOUBLE', [[NaN], [0], [1]]);
-  assert.deepEqual(await match(left, right, ['=']), { found: 'TTTF', pairs: 3 });
-  assert.deepEqual(
-    await match(left, table('x INT', [[1], [0]]), ['=']),
-    { found: 'FTTF', pairs: 2 },
-  );
+  assert.equal(await match(left, right, ['=']), 'TTTF');
+  assert.equal(await match(left, table('x INT', [[1], [0]]), ['=']), 'FTTF');
 });
 
 test('many equal rows do not take longer than others', { timeout: 20_000 }, async () => {
   const rows = Array.from({ length: 100_000 }, (_, i) => [i % 2]);
   const data = table('x INT', rows, { batchSize: rows.length });
-  const { found, pairs } = await match(data, data, ['<=>']);
-  assert.equal(found, 'T'.repeat(rows.length));
-  assert.equal(pairs, 5_000_000_000);
+  assert.equal(await match(data, data, ['<=>']), 'T'.repeat(rows.length));
 });

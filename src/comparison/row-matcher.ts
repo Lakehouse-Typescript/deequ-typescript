@@ -51,8 +51,6 @@ export class KeyCounter {
 /** Finds the partners of rows among all rows of another dataset. */
 export class RowMatcher {
   readonly #index: RowIndex;
-  /** For every row of the other dataset, how many rows from there on are equal to it. */
-  readonly #sizes: Int32Array;
   /** The columns of the rows that look for partners. */
   readonly #inputs: readonly Expression[];
 
@@ -63,20 +61,7 @@ export class RowMatcher {
       pairs.map((pair) => pair.nullSafe),
       others.length,
     );
-    this.#sizes = new Int32Array(others.length);
-    for (let row = others.length - 1; row >= 0; row--) {
-      const next = this.#index.next(row);
-      this.#sizes[row] = next < 0 ? 1 : this.#sizes[next] + 1;
-    }
     this.#inputs = pairs.map((pair) => pair.left);
-  }
-
-  /** How many partners the rows of a batch have together. */
-  countPairs(scope: Scope): number {
-    const inputs = this.#inputs.map((input) => scope.evaluate(input));
-    return this.#index
-      .find(inputs, scope.length)
-      .reduce((sum, first) => (first < 0 ? sum : sum + this.#sizes[first]), 0);
   }
 
   /** Whether a row has a partner. */
