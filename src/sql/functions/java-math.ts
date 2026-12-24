@@ -4,14 +4,21 @@ const DOUBLE = new Float64Array(1);
 const WORDS = new Int32Array(DOUBLE.buffer);
 const HIGH = new Uint8Array(Uint32Array.of(1).buffer)[0] === 1 ? 1 : 0;
 
-function highWord(value: number): number {
+export function highWord(value: number): number {
   DOUBLE[0] = value;
   return WORDS[HIGH];
 }
 
-function fromWords(high: number, low: number): number {
+export function fromWords(high: number, low: number): number {
   WORDS[HIGH] = high;
   WORDS[1 - HIGH] = low;
+  return DOUBLE[0];
+}
+
+/** Multiplies by a power of two, unless the number or the result is too small for full precision. */
+export function shift(value: number, exponent: number): number {
+  DOUBLE[0] = value;
+  WORDS[HIGH] += exponent << 20;
   return DOUBLE[0];
 }
 

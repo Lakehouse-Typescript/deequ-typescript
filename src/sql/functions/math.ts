@@ -38,6 +38,7 @@ import {
 import { dayTimeMicros, negateInterval } from '../interval.ts';
 import { unify } from './conditional.ts';
 import { cbrt, hypot } from './java-math.ts';
+import { pow } from './java-pow.ts';
 import { type FunctionContext, FunctionLibrary, implicitCast } from './library.ts';
 import { type RoundingMode, roundedType, roundVector } from './rounding.ts';
 
@@ -138,7 +139,7 @@ function rint(value: number): number {
 library.define('pi', { arity: [0, 0], build: () => new Literal(DOUBLE, Math.PI) });
 library.define('e', { arity: [0, 0], build: () => new Literal(DOUBLE, Math.E) });
 
-library.scalar(['pow', 'power'], [DOUBLE, DOUBLE], DOUBLE, (base, exponent) => base ** exponent);
+library.scalar(['pow', 'power'], [DOUBLE, DOUBLE], DOUBLE, pow);
 library.scalar('atan2', [DOUBLE, DOUBLE], DOUBLE, (y: number, x: number) => {
   if (x < 0 && Number.isFinite(y) && Math.abs(y / x) >= 2 ** 61) {
     // Java adds the rounding error of half a turn, which other implementations leave out.
@@ -379,7 +380,8 @@ function integerOperation(
   return (a, b) => {
     let result: number | bigint = Number.NaN;
     if (typeof a === 'number' && typeof b === 'number') {
-      result = op === '+' ? a + b : op === '-' ? a - b : a * b;
+      // Without the addition, 0 times a negative number would be a negative zero.
+      result = op === '+' ? a + b : op === '-' ? a - b : a * b + 0;
     }
     if (!Number.isSafeInteger(result)) {
       const [x, y] = [BigInt(a), BigInt(b)];

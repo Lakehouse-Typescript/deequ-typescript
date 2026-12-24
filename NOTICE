@@ -17,3 +17,9 @@ The Apache Software Foundation (http://www.apache.org/).
 
 Breeze (https://github.com/scalanlp/breeze)
 Copyright the Breeze contributors
+
+The function for powers (src/sql/functions/java-pow.ts) is based on fdlibm, which
+has its own terms:
+Copyright (C) 2004 by Sun Microsystems, Inc. All rights reserved.
+Permission to use, copy, modify, and distribute this software is freely granted,
+provided that this notice is preserved.
