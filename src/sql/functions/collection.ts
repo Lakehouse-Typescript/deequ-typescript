@@ -372,7 +372,7 @@ library.define('sort_array', {
       throw new SqlError('The second argument of sort_array must be true or false');
     }
     const sign = order.value ? 1 : -1;
-    return new RowExpression(`sort_array:${sign}`, [array], array.type, (cells: Cells) =>
+    return new RowExpression('sort_array', [array], array.type, (cells: Cells) =>
       cells.toSorted((a, b) => sign * compareCells(a, b, element)),
     );
   },

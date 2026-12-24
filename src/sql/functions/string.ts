@@ -159,7 +159,7 @@ library.define(['substring', 'substr'], {
     const count = implicitCast('substring', length, INTEGER, 2, zone);
     if (text.type.name === 'string' && isKnown(from) && isKnown(count)) {
       const [start, size] = [constantValue(from) as number, constantValue(count) as number];
-      return new VectorExpression(`substring[${start},${size}]`, [text], STRING, ([vector]) =>
+      return new VectorExpression('substring', [text], STRING, ([vector]) =>
         mapTexts(vector, STRING, (cell) => substring(cell, start, size)),
       );
     }
@@ -428,7 +428,7 @@ for (const [name, testText, testBytes] of [
       const [text, part] = args;
       if (isKnown(part)) {
         const wanted = constantValue(part) as string;
-        return new VectorExpression(`${name}[${part.key}]`, [text], BOOLEAN, ([vector]) =>
+        return new VectorExpression(name, [text], BOOLEAN, ([vector]) =>
           testTexts(vector, (value) => testText(value, wanted)),
         );
       }

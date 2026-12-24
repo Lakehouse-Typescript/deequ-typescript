@@ -305,7 +305,7 @@ function roundToScale(
 
 function rounded(name: string, arg: Expression, scale: number, mode: RoundingMode): Expression {
   const type = roundedType(arg.type, scale);
-  return new VectorExpression(`${name}[${scale}]`, [arg], type, ([vector]) =>
+  return new VectorExpression(name, [arg], type, ([vector]) =>
     roundVector(vector, scale, mode, type),
   );
 }

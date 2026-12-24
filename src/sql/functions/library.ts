@@ -1,15 +1,19 @@
 import { SqlError } from '../../errors.ts';
 import { type DataType, sameType, sqlTypeName } from '../../types/data-type.ts';
+import type { Vector } from '../../vector/vector.ts';
 import type { ArithmeticOperator } from '../arithmetic.ts';
 import type { CallExpr, Expr } from '../ast.ts';
 import { type Expected, implicitType } from '../coercion.ts';
 import type { TimeZone } from '../datetime.ts';
 import {
   castTo,
-  type Expression,
+  Expression,
+  Literal,
   RowExpression,
   type RowKernel,
   type RowOptions,
+  type Scope,
+  VolatileExpression,
 } from '../expression.ts';
 
 /** What a function can ask for while its call is resolved. */
@@ -60,8 +64,12 @@ export class FunctionLibrary {
 
   /** Adds a function under one or more names. */
   define(names: string | readonly string[], definition: FunctionDefinition): void {
+    const { build } = definition;
+    const complete: FunctionDefinition = build
+      ? { ...definition, build: (args, context) => withConstants(build(args, context), args) }
+      : definition;
     for (const name of typeof names === 'string' ? [names] : names) {
-      this.functions.set(name, definition);
+      this.functions.set(name, complete);
     }
   }
 
@@ -98,6 +106,44 @@ export class FunctionLibrary {
       },
     });
   }
+}
+
+/** A call with constant arguments that its function has read in advance. */
+class ConstantsExpression extends Expression {
+  readonly type: DataType;
+  readonly children: readonly Expression[];
+  readonly key: string;
+  readonly #call: Expression;
+
+  constructor(call: Expression, constants: readonly Expression[]) {
+    super();
+    this.type = call.type;
+    this.children = [...call.children, ...constants];
+    this.key = `${call.key}[${constants.map((constant) => constant.key).join(',')}]`;
+    this.#call = call;
+  }
+
+  compute(scope: Scope): Vector {
+    return this.#call.compute(scope);
+  }
+}
+
+/**
+ * Makes sure that the key of a call names all of its constant arguments. Functions often leave
+ * them out of the children, and calls with equal keys are computed only once.
+ */
+function withConstants(call: Expression, args: readonly Expression[]): Expression {
+  if (call instanceof Literal || call instanceof VolatileExpression || args.includes(call)) {
+    return call;
+  }
+  const constants = new Set(args.filter((arg) => arg.foldable));
+  const search = (part: Expression): void => {
+    if (constants.size > 0 && !constants.delete(part) && !args.includes(part)) {
+      part.children.forEach(search);
+    }
+  };
+  search(call);
+  return constants.size === 0 ? call : new ConstantsExpression(call, [...constants]);
 }
 
 /** Casts arguments to what a function expects, or reports the first one that does not fit. */

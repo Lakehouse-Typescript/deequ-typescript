@@ -183,7 +183,8 @@ library.scalarFor(
 
 function structWith(names: readonly string[], values: readonly Expression[]): Expression {
   const fields = values.map(({ type }, i) => ({ name: names[i], type, nullable: true }));
-  return new RowExpression('struct', values, structOf(fields), (...cells: Cell[]) => cells, {
+  const type = structOf(fields);
+  return new RowExpression(sqlTypeName(type), values, type, (...cells: Cell[]) => cells, {
     acceptsNull: true,
   });
 }

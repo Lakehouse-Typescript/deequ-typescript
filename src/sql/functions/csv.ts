@@ -154,7 +154,7 @@ library.define('from_csv', {
         : row;
     };
     const args = implicitCasts('from_csv', [csv], [{ exactly: STRING }], zone);
-    return new RowExpression(`from_csv ${schemaText(type)}`, args, type, read);
+    return new RowExpression('from_csv', args, type, read);
   },
 });
 

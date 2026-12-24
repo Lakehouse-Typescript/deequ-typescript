@@ -207,7 +207,7 @@ for (const [name, isTry] of [
       const arg = implicitCast(name, value, STRING, 0, zone);
       return !read
         ? new Literal(BINARY, null)
-        : new RowExpression(`${name}[${given}]`, [arg], BINARY, (text: string) => {
+        : new RowExpression(name, [arg], BINARY, (text: string) => {
             const bytes = read(text);
             if (bytes === null && !isTry) {
               throw new SqlError(`'${text}' does not have the format ${given}`);

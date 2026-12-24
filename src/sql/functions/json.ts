@@ -71,7 +71,7 @@ library.define('from_json', {
     checkSchema(type);
     const options = new TextOptions(given, zone);
     const args = implicitCasts('from_json', [json], [{ exactly: STRING }], zone);
-    return new RowExpression(`from_json ${schemaText(type)}`, args, type, reader(type, options));
+    return new RowExpression('from_json', args, type, reader(type, options));
   },
 });
 
