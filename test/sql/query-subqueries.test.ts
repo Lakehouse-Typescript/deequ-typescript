@@ -245,3 +245,23 @@ describe('subqueries: aggregates for every outer row', () => {
     [['Bari'], ['Rome']],
   );
 });
+
+describe('subqueries: WITH inside', () => {
+  check(
+    `
+      SELECT city, (
+        WITH own AS (SELECT * FROM sales AS s WHERE s.shop = t.shop)
+        SELECT max(a.id) + count(*) FROM own AS a CROSS JOIN own AS b
+      ) AS n FROM shops AS t ORDER BY city
+    `,
+    [['Bari', 8], ['Kyiv', null], ['Lima', null], ['Oslo', 15], ['Rome', 8]],
+  );
+  check(
+    `
+      SELECT city FROM shops AS t WHERE EXISTS (
+        WITH own AS (SELECT id FROM sales AS s WHERE s.shop = t.shop) SELECT * FROM own WHERE id > 5
+      ) ORDER BY city
+    `,
+    [['Oslo']],
+  );
+});

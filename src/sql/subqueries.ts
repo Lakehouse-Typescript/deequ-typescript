@@ -101,6 +101,10 @@ class LookupPlan extends Plan {
     this.#keys = keys;
   }
 
+  needs(needed: Needed): readonly Needed[] {
+    return [union(needed, columnsOf(this.#keys.map((key) => key.right)))];
+  }
+
   async *run(needed: Needed): AsyncGenerator<Batch, void, undefined> {
     this.#loaded ??= this.#load(needed);
     const { rows, index } = await this.#loaded;
@@ -116,8 +120,8 @@ class LookupPlan extends Plan {
   }
 
   async #load(needed: Needed): Promise<{ rows: Batch; index: RowIndex }> {
-    const inner = this.#keys.map((key) => key.right);
-    const rows = await materialize(this.inputs[0], union(needed, columnsOf(inner)));
+    const [columns] = this.needs(needed);
+    const rows = await materialize(this.inputs[0], columns);
     return { rows, index: await indexRows(rows, this.#keys) };
   }
 }
@@ -204,11 +208,18 @@ export function holdsQuery(expression: Expression): boolean {
 /** Answers a subquery for rows with different values from outside. */
 type Solver = (values: readonly Vector[], length: number) => Promise<Vector>;
 
+/** What a subquery runs and the columns it reads of that. */
+interface QuerySource {
+  readonly plan: Plan;
+  readonly columns: Needed;
+}
+
 /** The value of a subquery for every row of the query around it. */
 class SubqueryExpression extends QueryExpression {
   readonly type: DataType;
   readonly children: readonly Expression[];
   readonly key: string;
+  readonly #query: QuerySource;
   readonly #solve: Solver;
   /** The different values from outside and the answer for each of them. */
   readonly #known: Grouper;
@@ -218,14 +229,20 @@ class SubqueryExpression extends QueryExpression {
     key: string,
     references: readonly OuterReference[],
     type: DataType,
+    query: QuerySource,
     solve: Solver,
   ) {
     super();
     this.key = `${key}(${references.map(({ source }) => source.key).join(',')})`;
     this.type = type;
     this.children = references.map((reference) => reference.source);
+    this.#query = query;
     this.#solve = solve;
     this.#known = new Grouper(references.map((reference) => reference.type));
+  }
+
+  announce(readers: number): void {
+    this.#query.plan.announce(this.#query.columns, readers);
   }
 
   async prepare(scope: Scope): Promise<void> {
@@ -333,11 +350,13 @@ export function valueSubquery(
   keyed: KeyedPlan | undefined,
 ): Expression {
   const [type] = plan.types;
-  const solve =
-    keyed === undefined
-      ? repeat(plan, references, type, singleValue)
-      : lookUp(keyed, references, type);
-  return new SubqueryExpression(key, references, type, solve);
+  if (keyed === undefined) {
+    const query = { plan, columns: new Set([0]) };
+    const solve = repeat(plan, references, type, singleValue);
+    return new SubqueryExpression(key, references, type, query, solve);
+  }
+  const query = { plan: keyed.plan, columns: allOf(keyed.plan.types) };
+  return new SubqueryExpression(key, references, type, query, lookUp(keyed, references, type));
 }
 
 function lookUp(
@@ -480,15 +499,16 @@ export function existsSubquery(
   source: RowSource,
 ): Expression {
   const { plan, conditions } = source;
+  const filtered = conditions.length === 0 ? plan : new FilterPlan(plan, conditions);
+  const query = { plan: filtered, columns: new Set<number>() };
   if (references.length === 0 || isCorrelated(plan)) {
-    const filtered = conditions.length === 0 ? plan : new FilterPlan(plan, conditions);
     const solve = repeat(filtered, references, BOOLEAN, hasRows);
-    return new SubqueryExpression(key, references, BOOLEAN, solve);
+    return new SubqueryExpression(key, references, BOOLEAN, query, solve);
   }
   let loaded: Promise<RowMatcher> | undefined;
   const load = async () =>
     RowMatcher.load(await materialize(plan, columnsOf(conditions)), references, conditions);
-  return new SubqueryExpression(key, references, BOOLEAN, async (values, length) => {
+  return new SubqueryExpression(key, references, BOOLEAN, query, async (values, length) => {
     loaded ??= load();
     return booleanVector(await (await loaded).match(values, length));
   });
@@ -506,10 +526,11 @@ export function notInSubquery(
 ): Expression {
   const { plan, conditions } = source;
   const possible = [...conditions, ...comparisons.map(isTrueOrNull)];
+  const filtered = new FilterPlan(plan, possible);
+  const query = { plan: filtered, columns: new Set<number>() };
   if (isCorrelated(plan)) {
-    const filtered = new FilterPlan(plan, possible);
     const solve = repeat(filtered, references, BOOLEAN, async (rows) => !(await hasRows(rows)));
-    return new SubqueryExpression(key, references, BOOLEAN, solve);
+    return new SubqueryExpression(key, references, BOOLEAN, query, solve);
   }
   const { keys, rest } = splitCorrelation(comparisons);
   const load = async () => {
@@ -527,7 +548,7 @@ export function notInSubquery(
     };
   };
   let loaded: ReturnType<typeof load> | undefined;
-  return new SubqueryExpression(key, references, BOOLEAN, async (values, length) => {
+  return new SubqueryExpression(key, references, BOOLEAN, query, async (values, length) => {
     loaded ??= load();
     const { equal, all, nullish } = await loaded;
     // Only values with a NULL have to be compared with every row.

@@ -23,7 +23,14 @@ import type { CallExpr, Expr, FrameBound, SortItem, WindowSpec } from './ast.ts'
 import type { Binder } from './bind.ts';
 import { canCast } from './cast.ts';
 import { compareCells } from './compare.ts';
-import { castTo, constantValue, type Expression, Literal, type Scope } from './expression.ts';
+import {
+  castTo,
+  columnsOf,
+  constantValue,
+  type Expression,
+  Literal,
+  type Scope,
+} from './expression.ts';
 import { implicitCast } from './functions/library.ts';
 import { Evaluation, materialize, Plan } from './plan.ts';
 import { keyStarts, sortRows } from './sorting.ts';
@@ -130,12 +137,21 @@ export class WindowPlan extends Plan {
     this.#windows = windows;
   }
 
-  async *run(needed: Needed): AsyncGenerator<Batch, void, undefined> {
-    const windows = this.#windows.filter(({ column }) => needed.has(column));
-    const evaluation = new Evaluation(windows.flatMap(expressionsOf));
+  needs(needed: Needed): readonly Needed[] {
     const own = new Set(this.#windows.map(({ column }) => column));
     const others = new Set([...needed].filter((column) => !own.has(column)));
-    const batch = await materialize(this.inputs[0], union(others, evaluation.columns));
+    return [union(others, columnsOf(this.#windowsFor(needed).flatMap(expressionsOf)))];
+  }
+
+  #windowsFor(needed: Needed): WindowColumn[] {
+    return this.#windows.filter(({ column }) => needed.has(column));
+  }
+
+  async *run(needed: Needed): AsyncGenerator<Batch, void, undefined> {
+    const windows = this.#windowsFor(needed);
+    const evaluation = new Evaluation(windows.flatMap(expressionsOf));
+    const [columns] = this.needs(needed);
+    const batch = await materialize(this.inputs[0], columns);
     if (batch.length === 0) {
       return;
     }

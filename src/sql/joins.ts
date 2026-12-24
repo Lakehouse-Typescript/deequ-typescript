@@ -2,7 +2,7 @@ import { Grouper } from '../data/grouping.ts';
 import type { DataType } from '../types/data-type.ts';
 import { type Needed, takeBatch, union } from '../vector/batch.ts';
 import { type Batch, constantVector, type Vector } from '../vector/vector.ts';
-import { type Expression, selectedRows, VectorExpression } from './expression.ts';
+import { columnsOf, type Expression, selectedRows, VectorExpression } from './expression.ts';
 import { coalesce } from './predicates.ts';
 import { Evaluation, filterRows, materialize, Plan } from './plan.ts';
 
@@ -206,17 +206,20 @@ export class JoinPlan extends Plan {
     this.#options = options;
   }
 
+  needs(needed: Needed): readonly Needed[] {
+    const { leftColumns, rightColumns } = this.#options;
+    const all = union(needed, columnsOf(this.expressions));
+    return [intersection(all, leftColumns), intersection(all, rightColumns)];
+  }
+
   async *run(needed: Needed): AsyncGenerator<Batch, void, undefined> {
-    const { keys, conditions, leftColumns, rightColumns, merged } = this.#options;
-    const wanted = union(
-      needed,
-      new Evaluation(merged.flatMap(({ left, right }) => [left, right])).columns,
-    );
+    const { keys, conditions, merged } = this.#options;
+    const wanted = union(needed, columnsOf(merged.flatMap(({ left, right }) => [left, right])));
+    const [leftColumns, rightColumns] = this.needs(needed);
     const checks = new Evaluation(conditions);
     const leftKeys = new Evaluation(keys.map((key) => key.left));
     const rightKeys = new Evaluation(keys.map((key) => key.right));
-    const all = union(wanted, checks.columns, leftKeys.columns, rightKeys.columns);
-    const right = await materialize(this.inputs[1], intersection(all, rightColumns));
+    const right = await materialize(this.inputs[1], rightColumns);
     let index: RowIndex | undefined;
     if (keys.length > 0) {
       const scope = await rightKeys.open(right);
@@ -227,7 +230,7 @@ export class JoinPlan extends Plan {
       );
     }
     const matcher = new Matcher(this.#options, right, index, checks, wanted, this.types);
-    for await (const batch of this.inputs[0].run(intersection(all, leftColumns))) {
+    for await (const batch of this.inputs[0].run(leftColumns)) {
       const scope = await leftKeys.open(batch);
       const vectors = keys.map((key) => scope.evaluate(key.left));
       for await (const joined of matcher.join(batch, vectors)) {

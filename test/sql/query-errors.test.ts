@@ -31,6 +31,14 @@ describe('names that cannot be resolved', () => {
   });
 });
 
+describe('tables of WITH', () => {
+  fails({
+    'WITH a AS (SELECT 1), a AS (SELECT 2) SELECT * FROM a': 'WITH defines the table a twice',
+    'WITH a AS (SELECT nope FROM sales) SELECT id FROM sales': 'Cannot resolve the column `nope`',
+    'WITH a AS (SELECT * FROM b), b AS (SELECT 1) SELECT * FROM b': 'There is no table named b',
+  });
+});
+
 describe('aggregates in the wrong place', () => {
   const ungrouped = 'is neither in GROUP BY nor inside an aggregate function';
   fails({

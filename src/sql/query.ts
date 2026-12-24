@@ -77,7 +77,9 @@ async function run(sql: string, options: QueryOptions): Promise<QueryResult> {
   );
   const { plan, columns } = new QueryBinder(tables, timeZone).bind(query);
   const schema = new Schema(columns.map(({ name, type }) => ({ name, type, nullable: true })));
-  return { schema, batch: await materialize(plan, allOf(plan.types)) };
+  const needed = allOf(plan.types);
+  plan.announce(needed);
+  return { schema, batch: await materialize(plan, needed) };
 }
 
 interface BoundQuery extends Table {
@@ -85,16 +87,13 @@ interface BoundQuery extends Table {
   readonly select?: BoundSelect;
 }
 
-interface CommonTable {
-  readonly table: () => Table;
-}
-
 type SubqueryExpr = Parameters<ScopeOptions['subquery']>[0];
 
 /** Resolves queries that see the same tables. */
 class QueryBinder {
   readonly #tables: ReadonlyMap<string, Dataset<any>>;
-  readonly #commonTables: ReadonlyMap<string, CommonTable>;
+  /** Finds the tables that WITH defines. */
+  readonly #commonTables: ReadonlyMap<string, () => Table>;
   readonly #zone: TimeZone;
   readonly #now: number;
   /** Counts the subqueries to tell them apart; shared by all binders of a query. */
@@ -103,7 +102,7 @@ class QueryBinder {
   constructor(
     tables: ReadonlyMap<string, Dataset<any>>,
     zone: TimeZone,
-    commonTables: ReadonlyMap<string, CommonTable> = new Map(),
+    commonTables: ReadonlyMap<string, () => Table> = new Map(),
     now = Date.now() * 1000,
     counter = { count: 0 },
   ) {
@@ -117,7 +116,7 @@ class QueryBinder {
   /** Resolves a query; names it does not know are looked up in the query around it. */
   bind(query: Query, outer?: OuterColumns): BoundQuery {
     if (query.with.length > 0) {
-      return this.#withCommonTables(query).bind({ ...query, with: [] }, outer);
+      return this.#withCommonTables(query, outer).bind({ ...query, with: [] }, outer);
     }
     const { body, orderBy } = query;
     const limit = this.#rowCount(query.limit, 'LIMIT');
@@ -146,29 +145,36 @@ class QueryBinder {
     return { columns, plan: arrange(plan, outputs, order, { limit, offset }) };
   }
 
-  #withCommonTables(query: Query): QueryBinder {
+  #withCommonTables(query: Query, outer: OuterColumns | undefined): QueryBinder {
     const known = new Map(this.#commonTables);
+    const names = new Set<string>();
     for (const { name, columns, query: inner } of query.with) {
+      if (names.has(name)) {
+        throw new SqlError(`WITH defines the table ${name} twice`);
+      }
+      names.add(name);
+      const key = name.toLowerCase();
       const binder = this.#withTables(new Map(known));
-      let shared: { plan: SharedPlan; columns: Table['columns'] } | undefined;
-      const table = () => {
-        if (shared === undefined) {
-          const bound = binder.bind(inner);
-          const names = renamed(bound.columns, columns, name);
-          shared = {
-            plan: new SharedPlan(bound.plan),
-            columns: bound.columns.map((column, i) => ({ ...column, name: names[i] })),
-          };
-        }
-        shared.plan.readers++;
-        return shared;
+      const bind = (): Table => {
+        const bound = binder.bind(inner, outer);
+        const renamedTo = renamed(bound.columns, columns, name);
+        return {
+          plan: bound.plan,
+          columns: bound.columns.map((column, i) => ({ ...column, name: renamedTo[i] })),
+        };
       };
-      known.set(name.toLowerCase(), { table });
+      const table = bind();
+      if (isCorrelated(table.plan)) {
+        known.set(key, bind);
+      } else {
+        const shared = { ...table, plan: new SharedPlan(table.plan) };
+        known.set(key, () => shared);
+      }
     }
     return this.#withTables(known);
   }
 
-  #withTables(commonTables: ReadonlyMap<string, CommonTable>): QueryBinder {
+  #withTables(commonTables: ReadonlyMap<string, () => Table>): QueryBinder {
     return new QueryBinder(this.#tables, this.#zone, commonTables, this.#now, this.#counter);
   }
 
@@ -176,7 +182,7 @@ class QueryBinder {
     const key = name.toLowerCase();
     const common = this.#commonTables.get(key);
     if (common) {
-      return common.table();
+      return common();
     }
     const dataset = this.#tables.get(key);
     if (!dataset) {

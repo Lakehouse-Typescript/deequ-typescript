@@ -4,7 +4,7 @@ import type { Needed } from '../vector/batch.ts';
 import { type Batch, constantVector, type Vector } from '../vector/vector.ts';
 import type { Accumulator } from './accumulators.ts';
 import type { Aggregate } from './aggregates.ts';
-import { type Expression, type Scope, selection } from './expression.ts';
+import { columnsOf, type Expression, type Scope, selection } from './expression.ts';
 import { Evaluation, Plan } from './plan.ts';
 
 /** One aggregate of a query and the column its results go to. */
@@ -29,28 +29,22 @@ export class AggregatePlan extends Plan {
   readonly #grouping: Grouping;
 
   constructor(input: Plan, grouping: Grouping, types: readonly DataType[]) {
-    super(
-      [input],
-      [
-        ...grouping.keys.map((key) => key.expression),
-        ...grouping.aggregates.flatMap(({ aggregate, filter }) =>
-          filter ? [...aggregate.args, filter] : aggregate.args,
-        ),
-      ],
-      types,
-    );
+    super([input], expressionsOf(grouping, grouping.aggregates), types);
     this.#grouping = grouping;
+  }
+
+  needs(needed: Needed): readonly Needed[] {
+    return [columnsOf(expressionsOf(this.#grouping, this.#aggregatesFor(needed)))];
+  }
+
+  #aggregatesFor(needed: Needed): AggregateColumn[] {
+    return this.#grouping.aggregates.filter(({ column }) => needed.has(column));
   }
 
   async *run(needed: Needed): AsyncGenerator<Batch, void, undefined> {
     const { keys, sets, idColumn } = this.#grouping;
-    const aggregates = this.#grouping.aggregates.filter(({ column }) => needed.has(column));
-    const evaluation = new Evaluation([
-      ...keys.map((key) => key.expression),
-      ...aggregates.flatMap(({ aggregate, filter }) =>
-        filter ? [...aggregate.args, filter] : aggregate.args,
-      ),
-    ]);
+    const aggregates = this.#aggregatesFor(needed);
+    const evaluation = new Evaluation(expressionsOf(this.#grouping, aggregates));
     const types = keys.map((key) => key.expression.type);
     const positions = sets ?? [[...keys.keys()]];
     // Without GROUP BY there is one group, even without rows.
@@ -74,6 +68,18 @@ export class AggregatePlan extends Plan {
       }
     }
   }
+}
+
+function expressionsOf(
+  { keys }: Grouping,
+  aggregates: readonly AggregateColumn[],
+): readonly Expression[] {
+  return [
+    ...keys.map((key) => key.expression),
+    ...aggregates.flatMap(({ aggregate, filter }) =>
+      filter ? [...aggregate.args, filter] : aggregate.args,
+    ),
+  ];
 }
 
 /** One bit per key, the first key highest; 1 for keys that are not part of the set. */

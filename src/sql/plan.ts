@@ -45,8 +45,24 @@ export abstract class Plan {
     this.types = types;
   }
 
+  /** The columns that this step asks every input for. */
+  abstract needs(needed: Needed): readonly Needed[];
+
   /** Runs the step from the start; it can run any number of times. */
   abstract run(needed: Needed): AsyncGenerator<Batch, void, undefined>;
+
+  /**
+   * Tells all steps below, before anything runs, for which columns they will be asked and by how
+   * many readers.
+   */
+  announce(needed: Needed, readers = 1): void {
+    for (const [i, columns] of this.needs(needed).entries()) {
+      this.inputs[i].announce(columns, readers);
+    }
+    for (const query of queriesOf(this.expressions)) {
+      query.announce(readers);
+    }
+  }
 }
 
 /** An expression whose values come from a query that has to run before. */
@@ -54,28 +70,34 @@ export abstract class QueryExpression extends Expression {
   /** Finds the values for a batch and gives them to its scope. */
   abstract prepare(scope: Scope): Promise<void>;
 
+  /** Does for the steps of the query what the same method of a step does for its inputs. */
+  abstract announce(readers: number): void;
+
   override get foldable(): boolean {
     return false;
   }
 }
 
+function queriesOf(expressions: readonly Expression[]): Set<QueryExpression> {
+  const queries = new Set<QueryExpression>();
+  for (const expression of expressions) {
+    visit(expression, (part) => {
+      if (part instanceof QueryExpression) {
+        queries.add(part);
+      }
+    });
+  }
+  return queries;
+}
+
 /** Expressions that are evaluated together, with what they read. */
 export class Evaluation {
   readonly columns: Needed;
-  readonly #queries: readonly QueryExpression[];
+  readonly #queries: ReadonlySet<QueryExpression>;
 
-  constructor(expressions: Iterable<Expression>) {
-    const queries = new Set<QueryExpression>();
-    const all = [...expressions];
-    for (const expression of all) {
-      visit(expression, (part) => {
-        if (part instanceof QueryExpression) {
-          queries.add(part);
-        }
-      });
-    }
-    this.columns = columnsOf(all);
-    this.#queries = [...queries];
+  constructor(expressions: readonly Expression[]) {
+    this.columns = columnsOf(expressions);
+    this.#queries = queriesOf(expressions);
   }
 
   /** Starts the evaluation of a batch. */
@@ -106,6 +128,10 @@ export class ScanPlan extends Plan {
     this.#dataset = dataset;
   }
 
+  needs(): readonly Needed[] {
+    return [];
+  }
+
   run(needed: Needed): AsyncGenerator<Batch, void, undefined> {
     return this.#dataset.batches(needed);
   }
@@ -131,15 +157,19 @@ export class PlacePlan extends Plan {
     this.#start = start;
   }
 
-  async *run(needed: Needed): AsyncGenerator<Batch, void, undefined> {
-    const [input] = this.inputs;
+  needs(needed: Needed): readonly Needed[] {
     const inner = new Set<number>();
     for (const column of needed) {
-      if (column >= this.#start && column - this.#start < input.types.length) {
+      if (column >= this.#start && column - this.#start < this.inputs[0].types.length) {
         inner.add(column - this.#start);
       }
     }
-    for await (const batch of input.run(inner)) {
+    return [inner];
+  }
+
+  async *run(needed: Needed): AsyncGenerator<Batch, void, undefined> {
+    const [columns] = this.needs(needed);
+    for await (const batch of this.inputs[0].run(columns)) {
       yield place(batch, this.#start);
     }
   }
@@ -152,6 +182,10 @@ export class ValuesPlan extends Plan {
   constructor(rows: readonly (readonly Expression[])[], types: readonly DataType[]) {
     super([], rows.flat(), types);
     this.#rows = rows;
+  }
+
+  needs(): readonly Needed[] {
+    return [];
   }
 
   async *run(): AsyncGenerator<Batch, void, undefined> {
@@ -182,9 +216,14 @@ export class FilterPlan extends Plan {
     super([input], conditions, input.types);
   }
 
+  needs(needed: Needed): readonly Needed[] {
+    return [union(needed, columnsOf(this.expressions))];
+  }
+
   async *run(needed: Needed): AsyncGenerator<Batch, void, undefined> {
     const conditions = new Evaluation(this.expressions);
-    for await (const batch of this.inputs[0].run(union(needed, conditions.columns))) {
+    const [columns] = this.needs(needed);
+    for await (const batch of this.inputs[0].run(columns)) {
       const scope = await conditions.open(batch);
       const kept = filterRows(scope, this.expressions);
       if (kept === undefined) {
@@ -234,6 +273,10 @@ export class ProjectPlan extends Plan {
     );
   }
 
+  needs(needed: Needed): readonly Needed[] {
+    return [columnsOf(this.expressions.filter((_, column) => needed.has(column)))];
+  }
+
   async *run(needed: Needed): AsyncGenerator<Batch, void, undefined> {
     const columns = [...needed].filter((column) => column < this.expressions.length);
     const evaluation = new Evaluation(columns.map((column) => this.expressions[column]));
@@ -252,6 +295,10 @@ export class ProjectPlan extends Plan {
 export class DistinctPlan extends Plan {
   constructor(input: Plan) {
     super([input], [], input.types);
+  }
+
+  needs(): readonly Needed[] {
+    return [allOf(this.types)];
   }
 
   async *run(needed: Needed): AsyncGenerator<Batch, void, undefined> {
@@ -302,9 +349,13 @@ export class SortPlan extends Plan {
     this.#limit = limit;
   }
 
+  needs(needed: Needed): readonly Needed[] {
+    return [union(needed, new Set(this.#order.map(({ column }) => column)))];
+  }
+
   async *run(needed: Needed): AsyncGenerator<Batch, void, undefined> {
-    const keys = new Set(this.#order.map(({ column }) => column));
-    const batch = await materialize(this.inputs[0], union(needed, keys));
+    const [columns] = this.needs(needed);
+    const batch = await materialize(this.inputs[0], columns);
     const order = this.#order.map(({ column, ...rest }) => ({
       ...rest,
       vector: batch.vectors[column],
@@ -323,6 +374,10 @@ export class LimitPlan extends Plan {
     super([input], [], input.types);
     this.#offset = offset;
     this.#end = offset + limit;
+  }
+
+  needs(needed: Needed): readonly Needed[] {
+    return [needed];
   }
 
   async *run(needed: Needed): AsyncGenerator<Batch, void, undefined> {
@@ -349,6 +404,10 @@ export class UnionPlan extends Plan {
     super(inputs, [], inputs[0].types);
   }
 
+  needs(needed: Needed): readonly Needed[] {
+    return this.inputs.map(() => needed);
+  }
+
   async *run(needed: Needed): AsyncGenerator<Batch, void, undefined> {
     for (const input of this.inputs) {
       yield* input.run(needed);
@@ -365,6 +424,10 @@ export class SetPlan extends Plan {
     super([left, right], [], left.types);
     this.#op = op;
     this.#isAll = isAll;
+  }
+
+  needs(): readonly Needed[] {
+    return this.inputs.map(() => allOf(this.types));
   }
 
   async *run(): AsyncGenerator<Batch, void, undefined> {
@@ -414,6 +477,10 @@ export class CachedPlan extends Plan {
     super([input], [], input.types);
   }
 
+  needs(needed: Needed): readonly Needed[] {
+    return [needed];
+  }
+
   async *run(needed: Needed): AsyncGenerator<Batch, void, undefined> {
     this.#batches ??= collect(this.inputs[0], needed);
     yield* await this.#batches;
@@ -424,18 +491,34 @@ export class CachedPlan extends Plan {
 export class SharedPlan extends Plan {
   #batches: Promise<Batch[]> | undefined;
   /** How many readers there are; for a single one there is no need to keep the rows. */
-  readers = 0;
+  #readers = 0;
+  /** What all readers together ask for. */
+  #columns: Needed = new Set();
 
   constructor(input: Plan) {
     super([input], [], input.types);
   }
 
+  needs(needed: Needed): readonly Needed[] {
+    return [union(this.#columns, needed)];
+  }
+
+  override announce(needed: Needed, readers = 1): void {
+    const isKnown = this.#readers > 0;
+    const [columns] = this.needs(needed);
+    if (!isKnown || columns.size > this.#columns.size) {
+      this.#columns = columns;
+      this.inputs[0].announce(columns, isKnown ? 0 : 1);
+    }
+    this.#readers += readers;
+  }
+
   async *run(needed: Needed): AsyncGenerator<Batch, void, undefined> {
-    if (this.readers === 1) {
+    if (this.#readers === 1) {
       yield* this.inputs[0].run(needed);
       return;
     }
-    this.#batches ??= collect(this.inputs[0], allOf(this.types));
+    this.#batches ??= collect(this.inputs[0], this.#columns);
     yield* await this.#batches;
   }
 }
@@ -452,6 +535,10 @@ async function collect(plan: Plan, needed: Needed): Promise<Batch[]> {
 export class EmptyPlan extends Plan {
   constructor(types: readonly DataType[]) {
     super([], [], types);
+  }
+
+  needs(): readonly Needed[] {
+    return [];
   }
 
   async *run(): AsyncGenerator<Batch, void, undefined> {}
