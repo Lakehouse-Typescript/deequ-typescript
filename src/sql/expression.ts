@@ -1,3 +1,4 @@
+import { depthError } from '../errors.ts';
 import { BOOLEAN, type DataType, isIntegral, sameType, sqlTypeName } from '../types/data-type.ts';
 import {
   type Batch,
@@ -32,7 +33,11 @@ export class Scope {
     }
     let result = this.#results.get(expression.key);
     if (result === undefined) {
-      result = expression.compute(this);
+      try {
+        result = expression.compute(this);
+      } catch (error) {
+        throw depthError(error);
+      }
       this.#results.set(expression.key, result);
     }
     return result;

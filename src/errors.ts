@@ -51,3 +51,14 @@ export function messageOf(error: unknown): string {
 export function toError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error));
 }
+
+/** Explains an overflow of the call stack; any other error stays as it is. */
+export function depthError(error: unknown): unknown {
+  // The messages of V8 and WebKit, and of Firefox.
+  const isOverflow =
+    error instanceof Error &&
+    (error.message === 'Maximum call stack size exceeded.' ||
+      error.message === 'Maximum call stack size exceeded' ||
+      error.message === 'too much recursion');
+  return isOverflow ? new SqlError('The SQL is nested too deeply', { cause: error }) : error;
+}

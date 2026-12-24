@@ -1,4 +1,4 @@
-import { SqlError } from '../errors.ts';
+import { depthError, SqlError } from '../errors.ts';
 import {
   arrayOf,
   BINARY,
@@ -119,6 +119,8 @@ class Parser {
   readonly #sql: string;
   readonly #tokens: readonly Token[];
   readonly #zone: TimeZone;
+  /** Arguments that were read already, by the place where they start. */
+  readonly #known = new Map<number, { readonly value: Expr; readonly end: number }>();
   #at = 0;
 
   constructor(sql: string, zone: TimeZone) {
@@ -249,11 +251,7 @@ class Parser {
   }
 
   #negation(): Expr {
-    if ((this.#isWord('NOT') && !this.#isSymbol('(', 1)) || this.#isSymbol('!')) {
-      this.#at++;
-      return { kind: 'unary', op: 'not', operand: this.#negation() };
-    }
-    if (this.#isWord('NOT')) {
+    if (this.#isWord('NOT') || this.#isSymbol('!')) {
       this.#at++;
       return { kind: 'unary', op: 'not', operand: this.#negation() };
     }
@@ -347,6 +345,11 @@ class Parser {
   #binary(level: number): Expr {
     if (level === BINARY_LEVELS.length) {
       return this.#unary();
+    }
+    const known = level === 0 ? this.#known.get(this.#at) : undefined;
+    if (known) {
+      this.#at = known.end;
+      return known.value;
     }
     const operators = BINARY_LEVELS[level];
     let left = this.#binary(level + 1);
@@ -442,7 +445,6 @@ class Parser {
     if (fields[0].kind === 'alias') {
       return this.#fail('An alias is not allowed here');
     }
-    // Keep `(a).b` apart from the column `a.b`.
     return fields[0];
   }
 
@@ -589,7 +591,7 @@ class Parser {
         return call('date_part', [{ kind: 'literal', type: STRING, value: field }, source]);
       }
       case 'POSITION': {
-        const part = this.#binary(0);
+        const part = this.#firstArgument();
         if (this.#takeWord('IN')) {
           const text = this.#binary(0);
           this.#expectSymbol(')');
@@ -599,7 +601,7 @@ class Parser {
       }
       case 'SUBSTR':
       case 'SUBSTRING': {
-        const text = this.expression();
+        const text = this.#firstArgument();
         if (this.#takeWord('FROM')) {
           const args = [text, this.#binary(0)];
           if (this.#takeWord('FOR')) {
@@ -620,7 +622,7 @@ class Parser {
             break;
           }
         }
-        const chars = this.#isWord('FROM') ? undefined : this.#binary(0);
+        const chars = this.#isWord('FROM') ? undefined : this.#firstArgument();
         if (this.#takeWord('FROM')) {
           const text = this.#binary(0);
           this.#expectSymbol(')');
@@ -629,7 +631,7 @@ class Parser {
         break;
       }
       case 'OVERLAY': {
-        const args = [this.#binary(0)];
+        const args = [this.#firstArgument()];
         if (this.#takeWord('PLACING')) {
           args.push(this.#binary(0));
           this.#expectWord('FROM');
@@ -653,12 +655,20 @@ class Parser {
   }
 
   /** `DATEADD(MONTH, 1, day)`; undefined for `dateadd(month, 1)`, where `month` is a column. */
+  /** Reads something that is kept, as the parser may have to go back and read it again. */
+  #firstArgument(): Expr {
+    const start = this.#at;
+    const value = this.#binary(0);
+    this.#known.set(start, { value, end: this.#at });
+    return value;
+  }
+
   #dateArithmetic(word: string): Expr | undefined {
     const start = this.#at;
     this.#at += 2;
     const unit: Expr = { kind: 'literal', type: STRING, value: this.#name().toUpperCase() };
     this.#expectSymbol(',');
-    const second = this.#binary(0);
+    const second = this.#firstArgument();
     if (!this.#takeSymbol(',')) {
       this.#at = start;
       return undefined;
@@ -1429,20 +1439,28 @@ function constantInterval(
 
 /** Parses one expression, such as `price > 0 AND name IS NOT NULL`. */
 export function parseExpression(sql: string, zone: TimeZone = UTC): Expr {
-  const parser = new Parser(sql, zone);
-  return parser.finish(parser.expression());
+  return parse(sql, zone, (parser) => parser.finish(parser.expression()));
 }
 
 /** Parses an expression that may carry an alias: `price * 2 AS double_price`. */
 export function parseSelectItem(sql: string, zone: TimeZone = UTC): Expr {
-  const parser = new Parser(sql, zone);
-  return parser.finish(parser.item());
+  return parse(sql, zone, (parser) => parser.finish(parser.item()));
 }
 
 /** Parses a SELECT statement. */
 export function parseQuery(sql: string, zone: TimeZone = UTC): Query {
+  return parse(sql, zone, (parser) => {
+    const query = parser.query();
+    parser.end();
+    return query;
+  });
+}
+
+function parse<Result>(sql: string, zone: TimeZone, read: (parser: Parser) => Result): Result {
   const parser = new Parser(sql, zone);
-  const query = parser.query();
-  parser.end();
-  return query;
+  try {
+    return read(parser);
+  } catch (error) {
+    throw depthError(error);
+  }
 }

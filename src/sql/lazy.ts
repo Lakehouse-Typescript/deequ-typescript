@@ -15,11 +15,12 @@ type Need = (before: readonly Vector[], length: number, argument: number) => Uin
 
 /**
  * A function that Spark does not compute all arguments of for every row. All are computed at once
- * as long as that works. One that fails is computed again for the rows that need it.
+ * as long as that works. One that fails is from then on computed just for the rows that need it.
  */
 class LazyExpression extends VectorExpression {
   readonly #kernel: VectorKernel;
   readonly #need: Need;
+  readonly #failed = new Set<Expression>();
 
   constructor(
     name: string,
@@ -34,28 +35,39 @@ class LazyExpression extends VectorExpression {
   }
 
   override compute(scope: Scope): Vector {
-    const vectors: Vector[] = [];
-    for (const [i, child] of this.children.entries()) {
-      try {
-        vectors.push(scope.evaluate(child));
-      } catch (error) {
-        vectors.push(computeSome(scope, child, this.#need(vectors, scope.length, i), error));
-      }
+    // The first argument is needed for every row.
+    const vectors = [scope.evaluate(this.children[0])];
+    for (let i = 1; i < this.children.length; i++) {
+      const child = this.children[i];
+      const needed = () => this.#need(vectors, scope.length, i);
+      vectors.push(
+        this.#failed.has(child)
+          ? computeSome(scope, child, needed())
+          : this.#tryAll(scope, child, needed),
+      );
     }
     return this.#kernel(vectors, scope.length, this.type);
   }
+
+  #tryAll(scope: Scope, child: Expression, needed: () => Uint8Array): Vector {
+    try {
+      return scope.evaluate(child);
+    } catch (error) {
+      this.#failed.add(child);
+      const selected = needed();
+      if (countSelected(selected) === scope.length) {
+        throw error;
+      }
+      return computeSome(scope, child, selected);
+    }
+  }
 }
 
-/** Computes an expression for some rows of a batch after it failed for all; others get NULL. */
-function computeSome(
-  scope: Scope,
-  expression: Expression,
-  selected: Uint8Array,
-  error: unknown,
-): Vector {
+/** Computes an expression for some rows of a batch; the others get NULL. */
+function computeSome(scope: Scope, expression: Expression, selected: Uint8Array): Vector {
   const count = countSelected(selected);
   if (count === scope.length) {
-    throw error;
+    return scope.evaluate(expression);
   }
   if (count === 0) {
     return constantVector(expression.type, null, scope.length);

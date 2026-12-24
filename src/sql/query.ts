@@ -1,5 +1,5 @@
 import type { Dataset } from '../data/dataset.ts';
-import { SqlError } from '../errors.ts';
+import { depthError, SqlError } from '../errors.ts';
 import { sqlTypeName } from '../types/data-type.ts';
 import { Schema } from '../types/schema.ts';
 import { allOf } from '../vector/batch.ts';
@@ -59,6 +59,14 @@ export interface QueryResult {
 
 /** Runs a SELECT statement with the results that Spark SQL gives. */
 export async function runQuery(sql: string, options: QueryOptions): Promise<QueryResult> {
+  try {
+    return await run(sql, options);
+  } catch (error) {
+    throw depthError(error);
+  }
+}
+
+async function run(sql: string, options: QueryOptions): Promise<QueryResult> {
   const { timeZone = UTC } = options;
   const query = parseQuery(sql, timeZone);
   const tables = new Map(
