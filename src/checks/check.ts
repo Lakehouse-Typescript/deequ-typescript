@@ -60,6 +60,7 @@ import type { Dataset } from '../data/dataset.ts';
 import { require } from '../errors.ts';
 import type { Distribution, DistributionBinned } from '../metrics/distribution.ts';
 import type { BucketDistribution } from '../metrics/kll.ts';
+import type { Metric } from '../metrics/metric.ts';
 import type { AnalyzerContext } from '../runners/analyzer-context.ts';
 import { quoted, sqlName } from '../sql/quote.ts';
 
@@ -122,8 +123,8 @@ export class Check<Column extends string = never, Allowed extends string = strin
   }
 
   /** The analyzers whose metrics the constraints look at. */
-  requiredAnalyzers(): Analyzer[] {
-    const analyzers = new Map<string, Analyzer>();
+  requiredAnalyzers(): Analyzer<any, Metric, Column>[] {
+    const analyzers = new Map<string, Analyzer<any, Metric, Column>>();
     for (const { analyzer } of this.constraints) {
       if (analyzer !== undefined && !analyzers.has(analyzer.key)) {
         analyzers.set(analyzer.key, analyzer);

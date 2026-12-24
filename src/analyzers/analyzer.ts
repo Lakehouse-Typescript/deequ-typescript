@@ -40,12 +40,13 @@ export interface WhereOptions {
 
 /**
  * Computes a metric in two steps: a state from the data, then the metric from the state. States of
- * several datasets can be merged between the two steps.
+ * several datasets can be merged between the two steps. `Column` is the names of the columns it
+ * reads; an `Analyzer` without type arguments fits every dataset.
  */
 export abstract class Analyzer<
   S = any,
   M extends Metric = Metric,
-  Column extends string = string,
+  Column extends string = any,
 > {
   /** The columns the analyzer reads by name. */
   abstract readonly columns: readonly Column[];
