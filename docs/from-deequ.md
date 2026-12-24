@@ -53,6 +53,8 @@ success
 | `Success(value)`, `Failure(exception)`               | `{ success: true, value }`, `{ success: false, error }` |
 | `successMetricsAsDataFrame(spark, context)`          | `context.successMetricsAsRows()`                        |
 | `VerificationResult.rowLevelResultsAsDataFrame(...)` | `result.rowLevelResultsAsDataset(data)`                 |
+| `spark.read.option("header", true).csv(path)`          | `await readCsvFile(path)`                               |
+| `spark.read.parquet(path)`                           | `await readParquetFile(path)`                           |
 | `ResultKey(time, Map("tag" -> "value"))`             | `{ dataSetDate: time, tags: { tag: 'value' } }`         |
 | `HdfsStateProvider(spark, path)`                     | `new FileSystemStateProvider(path)`                     |
 | `FileSystemMetricsRepository(spark, path)`           | `new FileSystemMetricsRepository(path)`                 |
@@ -80,8 +82,8 @@ Values, names and messages follow Deequ 2.1.0. In some places this package goes 
 - **Each constraint stands on its own.** A condition with a mistake or a column of the wrong type
   fails its own constraint, and all others are evaluated as usual.
 - **`where` works everywhere**, also when a single grouping analyzer is computed. Saved states are
-  kept apart by it, histograms and data types give shares of the selected rows, and no selected row is
-  a size of 0. A `where` in the options and a `.where()` behind it both apply.
+  kept apart by it, histograms and data types give shares of the selected rows, and no selected row
+  is a size of 0. A `where` in the options and a `.where()` behind it both apply.
 - **Profiles cover every type**, including lists, maps, structs, dates, timestamps and `tinyint`.
 - **Suggestions describe the data.** `HasMean` suggests the mean and `HasMaxLength` shows the
   length; value lists are quoted properly and hold next to NULLs. A run without rules applies
@@ -98,8 +100,11 @@ Values, names and messages follow Deequ 2.1.0. In some places this package goes 
   `>=`. A mistake in a ruleset comes with its line and column.
 - **Row-level schemas** accept NULL in a nullable column that has a minimum, keep fractions of
   seconds and take regular expressions of JavaScript.
-- **States** of a column whose type has changed keep all values, sums of `bigint` columns grow beyond
-  64 bits, and `runOnAggregatedStates` asks for a state from every provider.
+- **CSV files are read strictly.** Columns are matched with a schema by their names, and a value
+  that does not fit its type is an error with its line and column. `mode: 'permissive'` reads NULL
+  for it, as Spark does. Whole numbers beyond 64 bits keep all their digits.
+- **States** of a column whose type has changed keep all values, sums of `bigint` columns grow
+  beyond 64 bits, and `runOnAggregatedStates` asks for a state from every provider.
 - **Fields of nested objects** such as `address.city` can be checked like columns, and an unknown
   column comes with the name that was probably meant.
 - **`isContainedIn`** with an empty list allows only NULL.

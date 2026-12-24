@@ -654,7 +654,6 @@ class Parser {
     return this.#nameOrCall();
   }
 
-  /** `DATEADD(MONTH, 1, day)`; undefined for `dateadd(month, 1)`, where `month` is a column. */
   /** Reads something that is kept, as the parser may have to go back and read it again. */
   #firstArgument(): Expr {
     const start = this.#at;
@@ -663,6 +662,7 @@ class Parser {
     return value;
   }
 
+  /** `DATEADD(MONTH, 1, day)`; undefined for `dateadd(month, 1)`, where `month` is a column. */
   #dateArithmetic(word: string): Expr | undefined {
     const start = this.#at;
     this.#at += 2;
