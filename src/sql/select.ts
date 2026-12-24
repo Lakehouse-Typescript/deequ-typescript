@@ -662,7 +662,9 @@ export function planSelect(select: BoundSelect, options: PlanOptions = {}): Plan
     return arrange(plan, outputs, order, options);
   }
   plan = new DistinctPlan(new ProjectPlan(plan, outputs));
-  const columns = outputs.map(({ type }, i) => new ColumnReference(i, items[i].name, type));
+  const columns = outputs.map(
+    ({ type }, i) => new ColumnReference(i, items[i]?.name ?? 'key', type),
+  );
   return order.length === 0 ? limited(plan, options) : arrange(plan, columns, order, options);
 }
 

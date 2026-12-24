@@ -6,14 +6,16 @@ import { allOf } from '../vector/batch.ts';
 import type { Batch } from '../vector/vector.ts';
 import { checkComparable } from './aggregates.ts';
 import type { Expr, Query, QueryBody, SortItem } from './ast.ts';
-import { Binder, equality } from './bind.ts';
+import { Binder, closest, equality, logical } from './bind.ts';
 import { widerCommonType, widerTypeForTwo } from './coercion.ts';
 import { type TimeZone, UTC } from './datetime.ts';
 import { castTo, ColumnReference, constantValue, type Expression } from './expression.ts';
+import { choice } from './lazy.ts';
 import { parseQuery } from './parser.ts';
 import {
   DistinctPlan,
   materialize,
+  partition,
   type Plan,
   ProjectPlan,
   ScanPlan,
@@ -35,6 +37,7 @@ import {
 import {
   existsSubquery,
   isCorrelated,
+  isFromOutside,
   type KeyedPlan,
   notInSubquery,
   readsOuter,
@@ -369,26 +372,38 @@ function rowSource(query: BoundQuery): RowSource {
     return { plan: planSource(select.source, inside), conditions: outside };
   }
   // Like Spark, this finds no row at all, not even a count of 0, for a key that does not occur.
-  const keyed = keyedPlan(query);
+  const keyed = query.select && keyedPlan(query.select);
   return keyed
     ? { plan: keyed.plan, conditions: keyed.conditions }
     : { plan: query.plan, conditions: [] };
 }
 
 /** The same for a subquery that is used as a value, which has one row for every key. */
-function lookupPlan(query: BoundQuery): KeyedPlan | undefined {
-  return query.select?.grouping?.keys.length === 0 ? keyedPlan(query) : undefined;
+function lookupPlan({ select }: BoundQuery): KeyedPlan | undefined {
+  if (select?.grouping?.keys.length !== 0 || select.where.some(isFromOutside)) {
+    return undefined;
+  }
+  const { having, items } = select;
+  if (having.length === 0) {
+    return keyedPlan(select);
+  }
+  // A key without rows has another value than one that HAVING leaves out, which gets NULL.
+  const [{ name, expression }] = items;
+  const kept = having.reduce((a, b) => logical('and', a, b));
+  const value = choice('case', [kept], [expression], expression.type);
+  return keyedPlan({ ...select, having: [], items: [{ name, expression: value }] });
 }
 
 /**
  * Turns `(SELECT max(x) FROM t WHERE t.key = outer.key)` into one query grouped by the key.
  */
-function keyedPlan({ select }: BoundQuery): KeyedPlan | undefined {
-  if (!select?.grouping || select.grouping.sets || select.windows.length > 0) {
+function keyedPlan(select: BoundSelect): KeyedPlan | undefined {
+  if (!select.grouping || select.grouping.sets || select.windows.length > 0) {
     return undefined;
   }
   const { grouping, having, items, order } = select;
-  const { keys, rest } = splitCorrelation(select.where);
+  const [outside, where] = partition(select.where, isFromOutside);
+  const { keys, rest } = splitCorrelation(where);
   const others = [
     ...rest,
     ...having,
@@ -401,20 +416,20 @@ function keyedPlan({ select }: BoundQuery): KeyedPlan | undefined {
     ]),
   ];
   if (
-    keys.length === 0 ||
+    keys.length + outside.length === 0 ||
     others.some(readsOuter) ||
     isCorrelated(planSource(select.source, []))
   ) {
     return undefined;
   }
   const inner = keys.map(({ right }) => right);
-  const conditions = keys.map((key, i) => {
+  const equalKeys = keys.map((key, i) => {
     const column = new ColumnReference(items.length + i, 'key', key.right.type);
     return equality({ ...key, right: column });
   });
   return {
     keys,
-    conditions,
+    conditions: [...outside, ...equalKeys],
     plan: planSelect({ ...select, where: rest }, { keys: inner }),
     empty: planSelect(select, { isEmpty: true }),
   };

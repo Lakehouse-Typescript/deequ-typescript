@@ -319,7 +319,7 @@ export interface KeyedPlan {
   readonly keys: readonly KeyPair[];
   /** The columns of the subquery and the inner sides of the keys behind them. */
   readonly plan: Plan;
-  /** The conditions of the keys as they apply to the rows of `plan`. */
+  /** All conditions on values from outside as they apply to the rows of `plan`. */
   readonly conditions: readonly Expression[];
   /** The same query over no rows at all. */
   readonly empty: Plan;

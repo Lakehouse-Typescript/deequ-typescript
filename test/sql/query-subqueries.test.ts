@@ -192,3 +192,56 @@ describe('subqueries: conditions beyond equal keys', () => {
     [[7]],
   );
 });
+
+describe('subqueries: aggregates for every outer row', () => {
+  check(
+    `
+      SELECT shop, (SELECT count(*) FROM sales AS s WHERE s.shop = t.shop HAVING count(*) <> 2) AS n
+      FROM shops AS t ORDER BY city
+    `,
+    [['south', null], ['east', 0], [null, 0], ['north', 3], ['south', null]],
+  );
+  check(
+    `
+      SELECT city, (SELECT count(*) FROM sales AS s WHERE s.shop = t.shop HAVING count(*) < 1) AS n
+      FROM shops AS t ORDER BY city
+    `,
+    [['Bari', null], ['Kyiv', 0], ['Lima', 0], ['Oslo', null], ['Rome', null]],
+  );
+  check(
+    `
+      SELECT city, (SELECT max(s.id) FROM sales AS s WHERE s.shop = t.shop AND t.size > 10) AS n
+      FROM shops AS t ORDER BY city
+    `,
+    [['Bari', null], ['Kyiv', null], ['Lima', null], ['Oslo', null], ['Rome', 4]],
+  );
+  check(
+    `
+      SELECT city FROM shops AS t WHERE NOT EXISTS (
+        SELECT max(s.id) FROM sales AS s WHERE s.shop = t.shop AND t.size > 10
+      ) ORDER BY city
+    `,
+    [['Bari'], ['Kyiv'], ['Lima'], ['Oslo']],
+  );
+  check(
+    `
+      SELECT city FROM shops AS t WHERE EXISTS (SELECT max(id) FROM sales WHERE t.size > 5)
+      ORDER BY city
+    `,
+    [['Oslo'], ['Rome']],
+  );
+  check(
+    `
+      SELECT city, (SELECT DISTINCT max(s.id) FROM sales AS s WHERE s.shop = t.shop) AS last
+      FROM shops AS t ORDER BY city
+    `,
+    [['Bari', 4], ['Kyiv', null], ['Lima', null], ['Oslo', 6], ['Rome', 4]],
+  );
+  check(
+    `
+      SELECT city FROM shops AS t
+      WHERE 4 IN (SELECT DISTINCT max(s.id) FROM sales AS s WHERE s.shop = t.shop) ORDER BY city
+    `,
+    [['Bari'], ['Rome']],
+  );
+});
