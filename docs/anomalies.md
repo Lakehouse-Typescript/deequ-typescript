@@ -36,7 +36,7 @@ for (const [day, rows] of [['2024-05-01', 100], ['2024-05-02', 120], ['2024-05-0
 ```text
 2024-05-01 error Can't execute the assertion: There have to be previous results in the MetricsRepository!!
 2024-05-02 success 
-2024-05-03 error Value: 500.0 does not meet the constraint requirement!
+2024-05-03 error Value: 500.0 does not meet the constraint requirement! [RelativeRateOfChangeStrategy]: Change of 4.166666666666667 is not in bounds [0.5, 2.0]. Order=1
 ```
 
 The first run starts the history; from the second one on there is something to compare with.
@@ -53,9 +53,17 @@ The first run starts the history; from the second one on there is something to c
 | `BatchNormalStrategy({ lowerDeviationFactor, upperDeviationFactor })` | it is far from the mean of all earlier values            |
 | `HoltWinters({ metricsInterval, seriesSeasonality })`           | it is far from the forecast of a seasonal model               |
 
-With an `order` of 2 the change strategies look at the change of the change, and so on. Holt-Winters
-learns level, trend and season, and needs two full cycles of history, such as two weeks of daily
-values with a weekly rhythm.
+With an `order` of 2 `AbsoluteChangeStrategy` looks at the change of the change, and
+`RelativeRateOfChangeStrategy` compares with the value two steps back.
+
+`OnlineNormalStrategy` judges from the 11th point on, because with three standard deviations, the
+default, it takes that many to tell a jump from noise. With a factor of 2 it judges from the 6th
+point on.
+
+Holt-Winters learns level, trend and season from two full cycles of history, such as two weeks of
+daily values with a weekly rhythm. The interval and the seasonality are `hourly` and `daily`, `daily`
+and `weekly` or `monthly` and `yearly`; for other rhythms `seriesPeriodicity` takes the number of
+values in a cycle.
 
 ## Series of your own
 
@@ -78,5 +86,9 @@ for (const [time, { value, detail }] of anomalies) {
 10 35 [OnlineNormalStrategy]: Value 35.0 is not in bounds [7.363409572038442, 33.23659042796155].
 ```
 
+Without a detector, `detect(values, [start, end])` of a strategy searches the values from position
+`start` up to `end`. `BatchNormalStrategy` and `HoltWinters` learn from the values outside of this
+interval or before it.
+
 A strategy of your own is an object with a method `detect(dataSeries, searchInterval)` that returns
-pairs of an index and an anomaly.
+pairs of an index and an anomaly. The `detail` of the anomaly becomes part of the message of a check.
