@@ -26,6 +26,27 @@ export function isGroup(node: RegexNode): boolean {
   return node.kind === 'group' || node.kind === 'line-break';
 }
 
+/** The parts inside of a part of a pattern. */
+export function partsOf(node: RegexNode): readonly RegexNode[] {
+  switch (node.kind) {
+    case 'sequence':
+      return node.items;
+    case 'choice':
+      return node.options;
+    case 'group':
+    case 'repeat':
+    case 'atomic':
+    case 'look':
+      return [node.body];
+    default:
+      return [];
+  }
+}
+
+export function hasReference(node: RegexNode): boolean {
+  return node.kind === 'reference' || partsOf(node).some(hasReference);
+}
+
 export function extentOf(node: RegexNode): Extent {
   const study = new Study();
   study.add(node);

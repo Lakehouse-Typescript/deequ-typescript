@@ -93,15 +93,14 @@ class Parser {
   readonly #length: number;
   readonly #names = new Map<string, number>();
   #at = 0;
-  #flags: number;
+  #flags = 0;
   #groups = 0;
 
-  constructor(pattern: string, flags: string) {
+  constructor(pattern: string) {
     this.#pattern = pattern;
     const codes = withoutQuotes(pattern);
     this.#length = codes.length;
     this.#codes = [...codes, 0, 0];
-    this.#flags = Array.from(flags).reduce((bits, letter) => bits | this.#flag(letter), 0);
   }
 
   parse(): ParsedRegex {
@@ -114,10 +113,6 @@ class Parser {
 
   #fail(reason: string): never {
     throw new SqlError(`Invalid regular expression '${this.#pattern}': ${reason}`);
-  }
-
-  #flag(letter: string): number {
-    return FLAGS[letter] ?? this.#fail(`unknown flag '${letter}'`);
   }
 
   #has(flag: number): boolean {
@@ -705,7 +700,7 @@ class Parser {
   }
 }
 
-/** Parses a pattern of java.util.regex. `flags` holds letters as in `(?i)`. */
-export function parseJavaRegex(pattern: string, flags = ''): ParsedRegex {
-  return new Parser(pattern, flags).parse();
+/** Parses a pattern of java.util.regex. */
+export function parseJavaRegex(pattern: string): ParsedRegex {
+  return new Parser(pattern).parse();
 }

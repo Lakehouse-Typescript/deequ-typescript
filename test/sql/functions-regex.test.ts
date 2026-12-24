@@ -34,6 +34,8 @@ describe('matches', () => {
     "regexp_extract_all('a1b22', '([a-z])(\\\\d+)', 2)": '[1, 22]',
     "regexp_extract_all('a1b22', '\\\\d', 0)": '[1, 2, 2]',
     "regexp_count(text, '[a-z]+')": ['4', '3', null],
+    "regexp_count('a😀', '')": '4',
+    "size(regexp_extract_all('a😀', 'x*', 0))": '4',
     "regexp_instr(text, 'b')": ['11', '4', null],
     "regexp_substr(text, '[b-d]+')": ['c', 'b', null],
     "regexp_substr(text, 'z')": null,
@@ -58,6 +60,9 @@ describe('replacements and splits', () => {
     "split('a,b,,', ',', 0)": '[a, b, , ]',
     "split('abc', '')": '[a, b, c]',
     "split('Hello', 'l*')": '[H, e, , o, ]',
+    // Spark gives broken characters for these two.
+    "regexp_replace('a😀', '', '-')": '-a-😀-',
+    "split('a😀', 'x*')": '[a, 😀, ]',
   });
   fails([
     "regexp_replace(text, 'a', '$1')",

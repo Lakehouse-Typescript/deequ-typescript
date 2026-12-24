@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { Patterns } from '../../src/analyzers/patterns.ts';
 import { SqlError } from '../../src/errors.ts';
-import { compileJavaRegex, JavaRegex, JavaReplacement } from '../../src/sql/java-regex.ts';
+import { JavaRegex, JavaReplacement } from '../../src/sql/java-regex.ts';
 
 const { raw } = String;
 
@@ -40,7 +40,51 @@ describe('quantifiers and groups', () => {
     [raw`(?<c>.)\k<c>`, 'abba', [['bb', 'b']]],
     [raw`(a)|(b)\1`, 'bab', [['a', 'a', undefined]]],
     [raw`(a){2}+b|\1c`, 'aac', [['ac', 'a']]],
+    ['(?:a+){2}+', 'aa aab', []],
+    ['(?:a|ab){2}+c', 'abac ababc', []],
+    ['(?:a+){1,2}+b', 'aab', [['aab']]],
+    ['', 'a😀', [[''], [''], [''], ['']]],
+    ['x*|b', '😀b', [[''], [''], [''], ['']]],
   ]);
+});
+
+describe('repetitions that can divide a text in many ways', () => {
+  finds([
+    [raw`(\w+\s?)+!`, 'one two! three', [['one two!', 'two']]],
+    ['((a+)+|b)+c', 'aabac', [['aabac', 'a', 'a']]],
+    ['(?:(a)|b|)+?c', 'abc', [['abc', 'a']]],
+    ['((a|ab)(c|bcd))+$', 'acabcd', [['acabcd', 'abcd', 'a', 'bcd']]],
+    [raw`(?:(\d+)|[a-z ]+)+ from`, 'number 12 from', [['number 12 from', '12']]],
+    ['(a?){3,}(b*)*', 'aab', [['aab', '', ''], ['', '', '']]],
+    ['(?=(a+)+)a', 'aa', [['a', 'aa'], ['a', 'a']]],
+  ]);
+
+  const failing: readonly (readonly [string, string])[] = [
+    ['^(a+)+$', `${'a'.repeat(500)}!`],
+    [raw`^(\w+\s?)*$`, `${'some words '.repeat(50)}!`],
+    [raw`^(\d+,?)+$`, `${'1234567890'.repeat(50)}x`],
+    [raw`^([\w.-]+)*@`, 'a.long-name_1'.repeat(40)],
+    [raw`^(([a-z])+.)+[A-Z]([a-z])+$`, 'a'.repeat(200)],
+    ['(x+x+)+y', 'x'.repeat(200)],
+    ['(.*)*b', 'a'.repeat(500)],
+    ['^(a|aa)+$', `${'a'.repeat(500)}b`],
+    ['^(?:a|a)*$', `${'a'.repeat(500)}b`],
+    [raw`^(?:[^"\\]+|\\.)*$`, `${'text'.repeat(100)}"`],
+    ['(?:a{1,20}){1,20}b', 'a'.repeat(200)],
+    ['(a?){30}a{30}b', 'a'.repeat(100)],
+  ];
+  for (const [pattern, text] of failing) {
+    test(`${pattern} gives up in time`, () => {
+      assert.equal(new JavaRegex(pattern).test(text), false);
+    });
+  }
+
+  test('long texts', () => {
+    const words = 'some words '.repeat(2000);
+    assert.equal(new JavaRegex(raw`^(\w+\s?)*$`).test(words), true);
+    assert.equal(new JavaRegex(raw`^(\w+\s?)*$`).test(`${words}!`), false);
+    assert.equal(new JavaRegex('(?:(a)|b)*c').find('ab'.repeat(5000)), undefined);
+  });
 });
 
 describe('anchors and lines', () => {
@@ -212,7 +256,7 @@ const KINDS = {
 describe('the patterns of Deequ', () => {
   for (const kind of Object.keys(KINDS) as (keyof typeof KINDS)[]) {
     test(kind, () => {
-      const regex = compileJavaRegex(Patterns[kind]);
+      const regex = new JavaRegex(Patterns[kind]);
       const texts = KINDS[kind];
       assert.deepEqual(texts.with.filter((text) => !regex.test(text)), []);
       assert.deepEqual(texts.without.filter((text) => regex.test(text)), []);
@@ -220,13 +264,8 @@ describe('the patterns of Deequ', () => {
   }
 });
 
-test('a compiled pattern keeps no state between tests', () => {
-  const regex = compileJavaRegex('b+');
+test('a pattern keeps no state between tests', () => {
+  const regex = new JavaRegex('b+');
   const found = ['ab', 'b', 'a', 'bb'].map((text) => regex.test(text));
   assert.deepEqual(found, [true, true, false, true]);
-});
-
-test('flags as a separate argument', () => {
-  assert.equal(compileJavaRegex('^b.$', 'ims').test('a\nB\n'), true);
-  assert.equal(compileJavaRegex('^b.$').test('a\nB\n'), false);
 });

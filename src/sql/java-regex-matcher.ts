@@ -1,13 +1,35 @@
 import { toLowerCode, toUpperCode } from './java-char.ts';
-import type { Anchor, ParsedRegex, RegexNode } from './java-regex-nodes.ts';
+import { type Anchor, NO_LIMIT, type ParsedRegex, type RegexNode } from './java-regex-nodes.ts';
 import { type CaseFolding, setTest } from './java-regex-set.ts';
-import { extentOf, isGroup } from './java-regex-study.ts';
+import { extentOf, hasReference, isGroup } from './java-regex-study.ts';
 
-/** Tries to match the rest of the pattern at an index. */
-type Step = (at: number) => boolean;
+/**
+ * Tries one step of a pattern at a place in the text and gives the place where the next step
+ * starts, or FAILED.
+ */
+type Step = (at: number) => number;
 
 type Repeat = Extract<RegexNode, { kind: 'repeat' }>;
 
+/** A repetition whose rounds are counted. */
+interface Loop {
+  readonly min: number;
+  readonly max: number;
+  /** The slot with the number of rounds. */
+  readonly count: number;
+  /** The slot with the place where the current round starts. */
+  readonly start: number;
+}
+
+const FAILED = -1;
+/** The number of the step after the last one. */
+const DONE = 0;
+
+/** After this many retries, a step that has failed is not tried again in the same situation. */
+const FREE_RETRIES = 500;
+const MOST_TRIED = 2 ** 23;
+
+const LINE_BREAK = /[\n-\r\x85\u2028\u2029]/;
 const WORD = /\w/;
 const UNICODE_WORD = /[\p{Alphabetic}\p{M}\p{Nd}\p{Pc}\p{Join_Control}]/u;
 const MARK = /\p{Mn}/u;
@@ -15,342 +37,404 @@ const LETTER_OR_DIGIT = /[\p{L}\p{Nd}]/u;
 
 /**
  * Runs a pattern step by step the way java.util.regex does. It is slower than a RegExp and serves
- * patterns whose groups a RegExp would fill differently, as in `(?:(a)|b)*`.
+ * patterns whose groups a RegExp would fill differently, as in `(?:(a)|b)*`, and those that can
+ * keep a RegExp busy for years, as in `(a+)+b`.
  */
 export class JavaMatcher {
-  readonly #root: Step;
-  /** The start and end of every group; -1 for one that did not take part. */
-  readonly #groups: Int32Array;
+  readonly #steps: Step[] = [];
+  /** The loops around every step; whether it succeeds can depend on their rounds. */
+  readonly #loopsAround: (readonly Loop[])[] = [];
+  readonly #root: number;
+  readonly #hasReferences: boolean;
+  readonly #groupSlots: number;
+  /** The start and end of every group, -1 for one that did not take part, and other places. */
+  readonly #slots: number[];
+  /**
+   * How to go on when a step fails, the first way last: the number of another step and its place,
+   * or -1 minus the number of a slot and its earlier value.
+   */
+  readonly #trail: number[] = [];
+  #trailSize = 0;
+  /** The loops around the part of the pattern that is being built. */
+  #loops: readonly Loop[] = [];
   #text = '';
-  /** Where the part that was matched last on its own ends. */
-  #last = 0;
+  /** The number of the step to try next. */
+  #next = DONE;
+  #retries = 0;
+  /** Steps that have been tried, each with its place and the state of the loops. */
+  #tried: Set<number> | undefined;
   #lastMatchEnd = 0;
   #behindEnd = 0;
 
-  constructor(parsed: ParsedRegex) {
-    this.#groups = new Int32Array(2 * (parsed.groupCount + 1));
-    this.#root = this.#build(parsed.root, this.#accept);
+  constructor({ root, groupCount }: ParsedRegex) {
+    this.#hasReferences = hasReference(root);
+    this.#groupSlots = 2 * (groupCount + 1);
+    this.#slots = new Array<number>(this.#groupSlots).fill(-1);
+    this.#add(() => FAILED);
+    this.#root = this.#build(root, DONE);
   }
 
   /** The start and end of every group of the next match, or undefined if there is none. */
-  find(text: string, from: number, lastMatchEnd: number): Int32Array | undefined {
+  find(text: string, from: number, lastMatchEnd: number): readonly number[] | undefined {
     this.#text = text;
     this.#lastMatchEnd = lastMatchEnd;
-    this.#groups.fill(-1);
+    this.#slots.fill(-1);
+    this.#tried = undefined;
+    this.#retries = 0;
     for (let at = from; at <= text.length; at++) {
-      if (this.#root(at)) {
-        this.#groups[0] = at;
-        this.#groups[1] = this.#last;
-        return this.#groups.slice();
+      const end = this.#run(this.#root, at);
+      if (end !== FAILED) {
+        return [at, end, ...this.#slots.slice(2, this.#groupSlots)];
       }
     }
     return undefined;
   }
 
-  readonly #accept: Step = (at) => {
-    this.#last = at;
-    return true;
-  };
+  /** Runs from a step to the end of the pattern and gives the end of the match, or FAILED. */
+  #run(first: number, from: number): number {
+    const base = this.#trailSize;
+    this.#next = first;
+    let at = from;
+    while (this.#next !== DONE) {
+      const step = this.#next;
+      const isFutile = this.#retries > FREE_RETRIES && this.#wasTried(step, at);
+      at = isFutile ? FAILED : this.#steps[step](at);
+      if (at === FAILED) {
+        at = this.#goBack(base);
+        if (at === FAILED) {
+          return FAILED;
+        }
+      }
+    }
+    this.#trailSize = base;
+    return at;
+  }
 
-  #build(node: RegexNode, next: Step): Step {
+  /** Goes back to the latest place with another way to go on. */
+  #goBack(base: number): number {
+    const trail = this.#trail;
+    while (this.#trailSize > base) {
+      const value = trail[--this.#trailSize];
+      const target = trail[--this.#trailSize];
+      if (target >= 0) {
+        this.#retries++;
+        this.#next = target;
+        return value;
+      }
+      this.#slots[-1 - target] = value;
+    }
+    return FAILED;
+  }
+
+  /** Whether a step was tried before in the same situation, in which case it failed. */
+  #wasTried(step: number, at: number): boolean {
+    if (this.#hasReferences) {
+      // Then success also depends on what the groups hold.
+      return false;
+    }
+    let key = at;
+    for (const { min, max, count, start } of this.#loopsAround[step]) {
+      const most = max === NO_LIMIT ? min : max;
+      const isEmptyRound = this.#slots[start] === at;
+      key = 2 * (key * (most + 1) + Math.min(this.#slots[count], most)) + (isEmptyRound ? 1 : 0);
+    }
+    key = key * this.#steps.length + step;
+    this.#tried ??= new Set();
+    if (this.#tried.has(key)) {
+      return true;
+    }
+    if (key <= Number.MAX_SAFE_INTEGER && this.#tried.size < MOST_TRIED) {
+      this.#tried.add(key);
+    }
+    return false;
+  }
+
+  /** Runs a part of the pattern that is not taken back once it has matched. */
+  #runApart(first: number, at: number): number {
+    const tried = this.#tried;
+    this.#tried = undefined;
+    const end = this.#run(first, at);
+    this.#tried = tried;
+    return end;
+  }
+
+  #goTo(step: number, at: number): number {
+    this.#next = step;
+    return at;
+  }
+
+  /** Notes a step to try if what follows fails. */
+  #orElse(step: number, at: number): void {
+    this.#trail[this.#trailSize++] = step;
+    this.#trail[this.#trailSize++] = at;
+  }
+
+  #set(slot: number, value: number): void {
+    this.#orElse(-1 - slot, this.#slots[slot]);
+    this.#slots[slot] = value;
+  }
+
+  #setGroup(group: number, start: number, end: number): void {
+    this.#set(2 * group, start);
+    this.#set(2 * group + 1, end);
+  }
+
+  #newSlot(): number {
+    return this.#slots.push(-1) - 1;
+  }
+
+  #add(step: Step): number {
+    this.#loopsAround.push(this.#loops);
+    return this.#steps.push(step) - 1;
+  }
+
+  /** Adds the steps for a part of the pattern, followed by step `next`, and gives the first. */
+  #build(node: RegexNode, next: number): number {
+    switch (node.kind) {
+      case 'sequence':
+        return node.items.reduceRight((rest, item) => this.#build(item, rest), next);
+      case 'choice':
+        return node.options
+          .map((option) => this.#build(option, next))
+          .reduceRight((others, option) => this.#either(option, others));
+      case 'line-break':
+        return this.#add((at) => {
+          if (this.#text.startsWith('\r\n', at)) {
+            this.#orElse(next, at + 1);
+            return this.#goTo(next, at + 2);
+          }
+          return LINE_BREAK.test(this.#text.charAt(at)) ? this.#goTo(next, at + 1) : FAILED;
+        });
+      case 'group':
+        return this.#group(node.index, node.body, next);
+      case 'repeat':
+        return this.#repeat(node, next);
+      default: {
+        const atom = this.#atom(node);
+        return this.#add((at) => this.#goTo(next, atom(at)));
+      }
+    }
+  }
+
+  #either(first: number, second: number): number {
+    return this.#add((at) => {
+      this.#orElse(second, at);
+      return this.#goTo(first, at);
+    });
+  }
+
+  /** A part of the pattern that matches in one way at most. */
+  #atom(node: RegexNode): Step {
     switch (node.kind) {
       case 'set': {
         const test = setTest(node.set);
         return (at) => {
           const code = this.#text.codePointAt(at);
-          return code !== undefined && test(code) && next(at + (code > 0xffff ? 2 : 1));
+          return code !== undefined && test(code) ? at + (code > 0xffff ? 2 : 1) : FAILED;
         };
       }
-      case 'line-break':
-        return (at) => this.#lineBreak(at, next);
-      case 'sequence':
-        return node.items.reduceRight<Step>((rest, item) => this.#build(item, rest), next);
-      case 'choice': {
-        const options = node.options.map((option) => this.#build(option, next));
-        return (at) => options.some((option) => option(at));
-      }
-      case 'group':
-        return this.#group(node.index, node.body, next);
-      case 'atomic': {
-        const body = this.#build(node.body, this.#accept);
-        return (at) => body(at) && next(this.#last);
-      }
-      case 'look':
-        return this.#look(node, next);
+      case 'anchor':
+        return (at) => (this.#holds(node.anchor, at) === node.isNegated ? FAILED : at);
       case 'reference':
-        return this.#reference(node.group, node.folding, next);
-      case 'anchor': {
-        const { anchor, isNegated } = node;
-        return (at) => this.#holds(anchor, at) !== isNegated && next(at);
+        return (at) => this.#endOfReference(node.group, node.folding, at);
+      case 'look': {
+        const isFound = node.isBehind ? this.#behind(node.body) : this.#ahead(node.body);
+        return (at) => (isFound(at) === node.isNegated ? FAILED : at);
       }
-      default:
-        return this.#repeat(node, next);
-    }
-  }
-
-  #lineBreak(at: number, next: Step): boolean {
-    const code = this.#text.charCodeAt(at);
-    if (code === 0x0d) {
-      return (this.#text.charCodeAt(at + 1) === 0x0a && next(at + 2)) || next(at + 1);
-    }
-    const isBreak =
-      (code >= 0x0a && code <= 0x0c) || code === 0x85 || code === 0x2028 || code === 0x2029;
-    return isBreak && next(at + 1);
-  }
-
-  #group(index: number | undefined, body: RegexNode, next: Step): Step {
-    if (index === undefined) {
-      return this.#build(body, next);
-    }
-    const groups = this.#groups;
-    let start = -1;
-    const tail: Step = (at) => {
-      const [savedStart, savedEnd] = [groups[2 * index], groups[2 * index + 1]];
-      groups[2 * index] = start;
-      groups[2 * index + 1] = at;
-      if (next(at)) {
-        return true;
+      default: {
+        const first = this.#apart(node.kind === 'atomic' ? node.body : node, DONE);
+        return (at) => this.#runApart(first, at);
       }
-      groups[2 * index] = savedStart;
-      groups[2 * index + 1] = savedEnd;
-      return false;
-    };
-    const step = this.#build(body, tail);
-    return (at) => {
-      const saved = start;
-      start = at;
-      const matched = step(at);
-      start = saved;
-      return matched;
-    };
+    }
   }
 
-  #look(node: Extract<RegexNode, { kind: 'look' }>, next: Step): Step {
-    if (!node.isBehind) {
-      const body = this.#build(node.body, this.#accept);
-      return (at) => body(at) !== node.isNegated && next(at);
-    }
-    const body = this.#build(node.body, (at) => at === this.#behindEnd);
-    const { min, max } = extentOf(node.body);
+  /** Builds a part of the pattern that does not depend on the loops around it. */
+  #apart(node: RegexNode, next: number): number {
+    const loops = this.#loops;
+    this.#loops = [];
+    const first = this.#build(node, next);
+    this.#loops = loops;
+    return first;
+  }
+
+  #ahead(node: RegexNode): (at: number) => boolean {
+    const first = this.#apart(node, DONE);
+    return (at) => this.#runApart(first, at) !== FAILED;
+  }
+
+  #behind(node: RegexNode): (at: number) => boolean {
+    const isAtEnd = this.#add((at) => (at === this.#behindEnd ? this.#goTo(DONE, at) : FAILED));
+    const first = this.#apart(node, isAtEnd);
+    const { min, max } = extentOf(node);
     return (at) => {
       const saved = this.#behindEnd;
       this.#behindEnd = at;
-      const first = Math.max(0, (at - max) | 0);
-      let matched = false;
-      for (let start = at - min; !matched && start >= first; start--) {
-        matched = body(start);
+      const least = Math.max(0, (at - max) | 0);
+      let start = at - min;
+      while (start >= least && this.#runApart(first, start) === FAILED) {
+        start--;
       }
       this.#behindEnd = saved;
-      return matched !== node.isNegated && next(at);
+      return start >= least;
     };
   }
 
-  #reference(group: number, folding: CaseFolding, next: Step): Step {
-    const groups = this.#groups;
-    return (at) => {
-      const start = groups[2 * group] ?? -1;
-      if (start < 0) {
-        return false;
-      }
-      const wanted = this.#text.slice(start, groups[2 * group + 1]);
-      const found = this.#text.slice(at, at + wanted.length);
-      return (found === wanted || isSameText(found, wanted, folding)) && next(at + wanted.length);
-    };
+  #endOfReference(group: number, folding: CaseFolding, at: number): number {
+    const start = this.#slots[2 * group];
+    if (group * 2 >= this.#groupSlots || start < 0) {
+      return FAILED;
+    }
+    const wanted = this.#text.slice(start, this.#slots[2 * group + 1]);
+    const found = this.#text.slice(at, at + wanted.length);
+    return found === wanted || isSameText(found, wanted, folding) ? at + wanted.length : FAILED;
   }
 
-  #repeat(node: Repeat, next: Step): Step {
+  #group(index: number | undefined, body: RegexNode, next: number): number {
+    if (index === undefined) {
+      return this.#build(body, next);
+    }
+    const start = this.#newSlot();
+    const last = this.#add((at) => {
+      this.#setGroup(index, this.#slots[start], at);
+      return this.#goTo(next, at);
+    });
+    const first = this.#build(body, last);
+    return this.#add((at) => {
+      this.#set(start, at);
+      return this.#goTo(first, at);
+    });
+  }
+
+  #repeat(node: Repeat, next: number): number {
     const { body, min, max, mode } = node;
-    if (isGroup(body) && mode !== 'possessive') {
-      if (min === 0 && max === 1) {
-        const step = this.#build(body, next);
-        return mode === 'greedy' ? (at) => step(at) || next(at) : (at) => next(at) || step(at);
-      }
-      return body.kind === 'group' && extentOf(body).isFixed
-        ? this.#repeatFixedGroup(node, body.index, body.body, next)
-        : this.#repeatGroup(node, next);
+    if (!isGroup(body) || mode === 'possessive') {
+      return this.#repeatAtom(node, this.#atom(body), undefined, next);
     }
-    const atom = this.#build(body, this.#accept);
-    return (at) => {
-      let end = at;
+    if (min === 0 && max === 1) {
+      const first = this.#build(body, next);
+      return mode === 'greedy' ? this.#either(first, next) : this.#either(next, first);
+    }
+    return body.kind === 'group' && extentOf(body).isFixed
+      ? this.#repeatAtom(node, this.#atom(body.body), body.index, next)
+      : this.#repeatGroup(node, next);
+  }
+
+  /** Repeats what matches in one way at most; `group` is the one that every round sets. */
+  #repeatAtom(
+    { min, max, mode }: Repeat,
+    atom: Step,
+    group: number | undefined,
+    next: number,
+  ): number {
+    const setGroup = (start: number, end: number): void => {
+      if (group !== undefined) {
+        this.#setGroup(group, start, end);
+      }
+    };
+    /** The rounds that have to be there. */
+    const begin: Step = (from) => {
+      let at = from;
       for (let count = 0; count < min; count++) {
-        if (!atom(end)) {
-          return false;
+        const end = atom(at);
+        if (end === FAILED) {
+          return FAILED;
         }
-        end = this.#last;
+        setGroup(at, end);
+        at = end;
       }
-      if (mode === 'possessive') {
-        for (let count = min; count < max && atom(end) && this.#last !== end; count++) {
-          end = this.#last;
+      return at;
+    };
+    if (mode === 'lazy') {
+      return this.#repeatLazily(max - min, begin, atom, setGroup, next);
+    }
+    return this.#add((from) => {
+      let at = begin(from);
+      for (let count = min; at !== FAILED && count < max; count++) {
+        const end = atom(at);
+        if (end === FAILED || end === at) {
+          break;
         }
-        return next(end);
+        if (mode === 'greedy') {
+          this.#orElse(next, at);
+        }
+        setGroup(at, end);
+        at = end;
       }
-      return mode === 'greedy'
-        ? this.#greedy(atom, next, end, max - min)
-        : this.#lazy(atom, next, end, max - min);
-    };
+      return this.#goTo(next, at);
+    });
   }
 
-  #greedy(atom: Step, next: Step, start: number, limit: number): boolean {
-    const ends = [start];
-    let end = start;
-    while (ends.length <= limit && atom(end) && this.#last !== end) {
-      end = this.#last;
-      ends.push(end);
-    }
-    for (let i = ends.length - 1; i >= 0; i--) {
-      if (next(ends[i])) {
-        return true;
+  #repeatLazily(
+    limit: number,
+    begin: Step,
+    atom: Step,
+    setGroup: (start: number, end: number) => void,
+    next: number,
+  ): number {
+    const loop = this.#newLoop(0, limit);
+    const loops = this.#loops;
+    this.#loops = [...loops, loop];
+    const more = this.#add((at) => {
+      const count = this.#slots[loop.count];
+      const end = count < limit ? atom(at) : FAILED;
+      if (end === FAILED || end === at) {
+        return FAILED;
       }
-    }
-    return false;
+      setGroup(at, end);
+      if (limit !== NO_LIMIT) {
+        this.#set(loop.count, count + 1);
+      }
+      this.#orElse(more, end);
+      return this.#goTo(next, end);
+    });
+    this.#loops = loops;
+    return this.#add((from) => {
+      const at = begin(from);
+      if (at !== FAILED) {
+        this.#set(loop.count, 0);
+        this.#orElse(more, at);
+      }
+      return this.#goTo(next, at);
+    });
   }
 
-  #lazy(atom: Step, next: Step, start: number, limit: number): boolean {
-    let end = start;
-    for (let count = 0; ; count++) {
-      if (next(end)) {
-        return true;
-      }
-      if (count >= limit || !atom(end) || this.#last === end) {
-        return false;
-      }
-      end = this.#last;
+  /** Repeats a group with several ways to match, which are tried again for every round. */
+  #repeatGroup({ body, min, max, mode }: Repeat, next: number): number {
+    if (max === 0) {
+      return next;
     }
-  }
-
-  /** A repeated group with several ways to match, which can be taken back one by one. */
-  #repeatGroup({ body, min, max, mode }: Repeat, next: Step): Step {
-    let count = 0;
-    let start = -1;
-    const enter: Step = (at) => {
-      const saved = start;
-      start = at;
-      const matched = step(at);
-      start = saved;
-      return matched;
+    const loop = this.#newLoop(min, max);
+    const loops = this.#loops;
+    this.#loops = [...loops, loop];
+    const startRound = (at: number, count: number): number => {
+      this.#set(loop.count, count);
+      this.#set(loop.start, at);
+      return this.#goTo(first, at);
     };
-    const again = (at: number): boolean => {
-      count++;
-      const matched = enter(at);
-      if (!matched) {
-        count--;
-      }
-      return matched;
-    };
-    // An empty round ends the repetition.
-    const loop: Step = (at) => {
-      if (at === start || count >= max) {
-        return next(at);
+    const again = this.#add((at) => startRound(at, this.#slots[loop.count] + 1));
+    const last = this.#add((at) => {
+      const count = this.#slots[loop.count];
+      // An empty round ends the repetition.
+      if (at === this.#slots[loop.start] || count >= max) {
+        return this.#goTo(next, at);
       }
       if (count < min) {
-        return again(at);
+        return this.#goTo(again, at);
       }
-      return mode === 'greedy' ? again(at) || next(at) : next(at) || again(at);
-    };
-    const step = this.#build(body, loop);
-    return (at) => {
-      const saved = count;
-      count = 1;
-      let matched: boolean;
-      if (min > 0) {
-        matched = enter(at);
-      } else if (mode === 'greedy') {
-        matched = (max > 0 && enter(at)) || next(at);
-      } else {
-        matched = next(at) || (max > 0 && enter(at));
-      }
-      count = saved;
-      return matched;
-    };
+      this.#orElse(mode === 'greedy' ? next : again, at);
+      return this.#goTo(mode === 'greedy' ? again : next, at);
+    });
+    const first = this.#build(body, last);
+    this.#loops = loops;
+    const start = this.#add((at) => startRound(at, 1));
+    if (min > 0) {
+      return start;
+    }
+    return mode === 'greedy' ? this.#either(start, next) : this.#either(next, start);
   }
 
-  /** A repeated group that always matches in one way. Groups inside it are not set back. */
-  #repeatFixedGroup(
-    { min, max, mode }: Repeat,
-    index: number | undefined,
-    body: RegexNode,
-    next: Step,
-  ): Step {
-    const groups = this.#groups;
-    const atom = this.#build(body, this.#accept);
-    const set = (start: number, end: number): void => {
-      if (index !== undefined) {
-        groups[2 * index] = start;
-        groups[2 * index + 1] = end;
-      }
-    };
-    const restoring = (run: () => boolean): boolean => {
-      if (index === undefined) {
-        return run();
-      }
-      const [start, end] = [groups[2 * index], groups[2 * index + 1]];
-      if (run()) {
-        return true;
-      }
-      set(start, end);
-      return false;
-    };
-    const greedy = (from: number, done: number): boolean => {
-      const saved = index === undefined ? [] : [groups[2 * index], groups[2 * index + 1]];
-      let at = from;
-      let count = done;
-      if (count < max && atom(at)) {
-        const size = this.#last - at;
-        set(at, at + size);
-        at += size;
-        if (size > 0) {
-          count++;
-          while (count < max && atom(at)) {
-            if (this.#last !== at + size) {
-              if (greedy(at, count)) {
-                return true;
-              }
-              break;
-            }
-            set(at, at + size);
-            at += size;
-            count++;
-          }
-          for (; count > done; count--) {
-            if (next(at)) {
-              set(at - size, at);
-              return true;
-            }
-            at -= size;
-            set(at - size, at);
-          }
-        }
-      }
-      if (saved.length > 0) {
-        set(saved[0], saved[1]);
-      }
-      return next(at);
-    };
-    const lazy = (from: number, done: number): boolean => {
-      let at = from;
-      for (let count = done; ; count++) {
-        if (next(at)) {
-          return true;
-        }
-        if (count >= max || !atom(at) || this.#last === at) {
-          return false;
-        }
-        set(at, this.#last);
-        at = this.#last;
-      }
-    };
-    return (from) =>
-      restoring(() => {
-        let at = from;
-        for (let count = 0; count < min; count++) {
-          if (!atom(at)) {
-            return false;
-          }
-          set(at, this.#last);
-          at = this.#last;
-        }
-        return mode === 'greedy' ? greedy(at, min) : lazy(at, min);
-      });
+  #newLoop(min: number, max: number): Loop {
+    return { min, max, count: this.#newSlot(), start: this.#newSlot() };
   }
 
   #holds(anchor: Anchor, at: number): boolean {

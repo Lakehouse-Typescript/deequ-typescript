@@ -241,7 +241,7 @@ export function splitText(text: string, source: string, regex: JavaRegex, limit:
   }
   const parts: string[] = [];
   let from = 0;
-  for (const { start, end } of regex.matches(text, false)) {
+  for (const { start, end } of regex.matches(text, false, true)) {
     if (parts.length >= most - 1) {
       break;
     }

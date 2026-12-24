@@ -102,12 +102,19 @@ export function setSource(set: CharSet): { readonly source: string; readonly isN
 export function setTest(set: CharSet): (code: number) => boolean {
   const { source, isNested } = setSource(set);
   const regex = new RegExp(source, isNested ? 'v' : 'u');
-  const known = new Map<number, boolean>();
+  const test = (code: number): boolean => regex.test(String.fromCodePoint(code));
+  // What is known about the first characters: 0 for nothing, 1 for no and 2 for yes.
+  const known = new Uint8Array(0x100);
+  const others = new Map<number, boolean>();
   return (code) => {
-    let result = known.get(code);
+    if (code < known.length) {
+      known[code] ||= test(code) ? 2 : 1;
+      return known[code] === 2;
+    }
+    let result = others.get(code);
     if (result === undefined) {
-      result = regex.test(String.fromCodePoint(code));
-      known.set(code, result);
+      result = test(code);
+      others.set(code, result);
     }
     return result;
   };

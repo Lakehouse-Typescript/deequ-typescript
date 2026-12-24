@@ -1,7 +1,9 @@
 import { SqlError } from '../errors.ts';
+import { canExplode } from './java-regex-ambiguity.ts';
 import { JavaMatcher } from './java-regex-matcher.ts';
 import type { ParsedRegex } from './java-regex-nodes.ts';
 import { parseJavaRegex } from './java-regex-parser.ts';
+import { hasReference } from './java-regex-study.ts';
 import { type Translation, translateRegex } from './java-regex-translator.ts';
 
 /** One match; `group(n)` is undefined for a group that did not take part. */
@@ -13,7 +15,8 @@ export interface JavaMatch {
 
 /**
  * A java.util.regex pattern that gives the same matches and groups as in Java. Most patterns run
- * as a RegExp; the few that JavaScript treats differently run in a slower matcher.
+ * as a RegExp; those that JavaScript treats differently or could spend forever on run in a slower
+ * matcher.
  */
 export class JavaRegex {
   readonly source: string;
@@ -27,15 +30,18 @@ export class JavaRegex {
   readonly #groupsAreSame: boolean;
   #matcher: JavaMatcher | undefined;
 
-  /** `flags` are letters as in `(?i)`: any of `dimsuxU`. */
-  constructor(source: string, flags = '') {
+  constructor(source: string) {
     this.source = source;
-    this.#parsed = parseJavaRegex(source, flags);
-    this.groupCount = this.#parsed.groupCount;
-    this.groupNames = this.#parsed.names;
-    const translation = translateRegex(this.#parsed);
-    this.#translation = translation;
-    const { fidelity, startsAtLastMatch } = translation;
+    this.#parsed = parseJavaRegex(source);
+    const { root, groupCount, names } = this.#parsed;
+    this.groupCount = groupCount;
+    this.groupNames = names;
+    this.#translation = translateRegex(this.#parsed);
+    const translation = this.#translation;
+    const { startsAtLastMatch } = translation;
+    // With references the matcher is not faster, as it has to try everything too.
+    const isRisky = !hasReference(root) && canExplode(root);
+    const fidelity = isRisky ? 'none' : translation.fidelity;
     if (fidelity !== 'none') {
       this.#test = this.#compile(startsAtLastMatch ? `^(?:${translation.source})` : undefined);
     }
@@ -60,18 +66,14 @@ export class JavaRegex {
     return this.#test ? this.#test.test(text) : this.#findSlowly(text, 0, 0) !== undefined;
   }
 
-  /** The RegExp behind {@link test}, if there is one. */
-  get tester(): RegExp | undefined {
-    return this.#test;
-  }
-
   /**
    * The next match from an index on. `usesGroups` tells whether groups will be asked for;
    * `previousEnd` is where the match before ended, for `\G`.
    */
   find(text: string, from = 0, usesGroups = true, previousEnd = from): JavaMatch | undefined {
     const regex = this.#find;
-    if (!regex || (usesGroups && !this.#groupsAreSame && this.groupCount > 0)) {
+    const isSlow = !regex || (usesGroups && !this.#groupsAreSame && this.groupCount > 0);
+    if (isSlow || isInsidePair(text, from)) {
       return this.#findSlowly(text, from, previousEnd);
     }
     if (regex.sticky && from !== previousEnd) {
@@ -92,31 +94,23 @@ export class JavaRegex {
 
   #findSlowly(text: string, from: number, previousEnd: number): JavaMatch | undefined {
     this.#matcher ??= new JavaMatcher(this.#parsed);
-    let groups: Int32Array | undefined;
-    try {
-      groups = this.#matcher.find(text, from, previousEnd);
-    } catch (error) {
-      if (error instanceof RangeError) {
-        throw new SqlError(`A text is too long for the regular expression '${this.source}'`, {
-          cause: error,
-        });
-      }
-      throw error;
-    }
+    const groups = this.#matcher.find(text, from, previousEnd);
     if (!groups) {
       return undefined;
     }
-    const found = groups;
     return {
-      start: found[0],
-      end: found[1],
+      start: groups[0],
+      end: groups[1],
       group: (index) =>
-        found[2 * index] < 0 ? undefined : text.slice(found[2 * index], found[2 * index + 1]),
+        groups[2 * index] < 0 ? undefined : text.slice(groups[2 * index], groups[2 * index + 1]),
     };
   }
 
-  /** All matches from left to right. */
-  *matches(text: string, usesGroups = true): Generator<JavaMatch> {
+  /**
+   * All matches from left to right. Java finds an empty match even between the two halves of a
+   * character beyond 16 bits; `keepsPairs` leaves those out.
+   */
+  *matches(text: string, usesGroups = true, keepsPairs = false): Generator<JavaMatch> {
     let from = 0;
     let previousEnd = 0;
     while (from <= text.length) {
@@ -124,12 +118,12 @@ export class JavaRegex {
       if (!match) {
         return;
       }
-      yield match;
-      previousEnd = match.end;
-      from = match.end;
-      if (match.start === match.end) {
-        from += (text.codePointAt(from) ?? 0) > 0xffff ? 2 : 1;
+      const isEmpty = match.start === match.end;
+      if (!(isEmpty && keepsPairs && isInsidePair(text, match.start))) {
+        yield match;
       }
+      previousEnd = match.end;
+      from = isEmpty ? match.end + 1 : match.end;
     }
   }
 
@@ -137,12 +131,17 @@ export class JavaRegex {
   replaceAll(text: string, replacement: JavaReplacement): string {
     let result = '';
     let last = 0;
-    for (const match of this.matches(text, replacement.usesGroups)) {
+    // Java would put a replacement between the halves of a character and so destroy it.
+    for (const match of this.matches(text, replacement.usesGroups, true)) {
       result += text.slice(last, match.start) + replacement.expand(match);
       last = match.end;
     }
     return last === 0 && result === '' ? text : result + text.slice(last);
   }
+}
+
+function isInsidePair(text: string, at: number): boolean {
+  return (text.charCodeAt(at) & 0xfc00) === 0xdc00 && (text.charCodeAt(at - 1) & 0xfc00) === 0xd800;
 }
 
 /** The replacement text of `Matcher.replaceAll`, read once. */
@@ -216,16 +215,4 @@ function groupReference(
   }
   const group = Number(digits.slice(0, length));
   return group > groupCount ? `refers to group ${group}` : { group, end: at + length };
-}
-
-/**
- * Compiles a java.util.regex pattern to a RegExp for `test()`. Its groups can have other numbers
- * than in the pattern; use {@link JavaRegex} where groups, positions or replacements matter.
- */
-export function compileJavaRegex(pattern: string, flags = ''): RegExp {
-  const { tester } = new JavaRegex(pattern, flags);
-  if (!tester) {
-    throw new SqlError(`The regular expression '${pattern}' has no JavaScript form`);
-  }
-  return tester;
 }

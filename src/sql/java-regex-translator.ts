@@ -1,6 +1,6 @@
 import { type Anchor, NO_LIMIT, type ParsedRegex, type RegexNode } from './java-regex-nodes.ts';
 import { type CharSet, setSource } from './java-regex-set.ts';
-import { extentOf, isGroup } from './java-regex-study.ts';
+import { extentOf, isGroup, partsOf } from './java-regex-study.ts';
 
 /** How much of what a RegExp finds is the same as in Java. */
 export type Fidelity =
@@ -192,7 +192,8 @@ class Translator {
     if (inside.length > 0) {
       this.#limit('matches');
     }
-    if (isBehind) {
+    // Java does not take back anything from a round that has to be there; the lookahead would.
+    if (isBehind || (min > 1 && !extentOf(body).isFixed)) {
       this.#limit('none');
     }
     return helper === 0 ? `${repeated}(?!${source})` : `(?=(${repeated}))\\${helper}(?:)`;
@@ -290,37 +291,13 @@ function isReachable(body: RegexNode): boolean {
 }
 
 function groupsIn(node: RegexNode): number[] {
-  switch (node.kind) {
-    case 'group':
-      return [...(node.index === undefined ? [] : [node.index]), ...groupsIn(node.body)];
-    case 'repeat':
-    case 'atomic':
-    case 'look':
-      return groupsIn(node.body);
-    case 'sequence':
-      return node.items.flatMap(groupsIn);
-    case 'choice':
-      return node.options.flatMap(groupsIn);
-    default:
-      return [];
-  }
+  const inside = partsOf(node).flatMap(groupsIn);
+  return node.kind === 'group' && node.index !== undefined ? [node.index, ...inside] : inside;
 }
 
 function stickyGroups(node: RegexNode): number[] {
-  switch (node.kind) {
-    case 'repeat':
-    case 'atomic':
-    case 'look':
-      return groupsIn(node.body);
-    case 'group':
-      return stickyGroups(node.body);
-    case 'sequence':
-      return node.items.flatMap(stickyGroups);
-    case 'choice':
-      return node.options.flatMap(stickyGroups);
-    default:
-      return [];
-  }
+  const isApart = node.kind === 'repeat' || node.kind === 'atomic' || node.kind === 'look';
+  return isApart ? groupsIn(node.body) : partsOf(node).flatMap(stickyGroups);
 }
 
 /** Writes a Java pattern as a JavaScript one. */
