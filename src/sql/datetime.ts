@@ -208,13 +208,18 @@ function parseOffset(text: string): number | undefined {
   return match[1] === '-' ? -total : total;
 }
 
+/** The zones that were looked up; null for the end of a text that is no zone. */
 const zones = new Map<string, TimeZone | null>();
+const MAX_ZONES = 2000;
 
 /** Finds a time zone by region (`Europe/Berlin`), offset (`+02:00`) or short name (`PST`). */
 export function findTimeZone(id: string): TimeZone | undefined {
   let zone = zones.get(id);
   if (zone === undefined) {
     zone = createTimeZone(id) ?? null;
+    if (zones.size >= MAX_ZONES) {
+      zones.clear();
+    }
     zones.set(id, zone);
   }
   return zone ?? undefined;
@@ -280,8 +285,17 @@ export function fromLocalMicros(
   return joinMicros(days, micros - offset * MICROS_PER_SECOND);
 }
 
-/** Spaces and control characters, which Spark ignores around dates and numbers. */
+/** Removes spaces and control characters, which Spark ignores around dates and whole numbers. */
 export function trimAll(text: string): string {
+  return trimWhere(text, (code) => code <= 0x20 || code === 0x7f);
+}
+
+/** Removes what `String.trim` removes in Java, which Spark ignores around other numbers. */
+export function trimJava(text: string): string {
+  return trimWhere(text, (code) => code <= 0x20);
+}
+
+function trimWhere(text: string, isBlank: (code: number) => boolean): string {
   let start = 0;
   let end = text.length;
   while (start < end && isBlank(text.charCodeAt(start))) {
@@ -290,11 +304,7 @@ export function trimAll(text: string): string {
   while (end > start && isBlank(text.charCodeAt(end - 1))) {
     end--;
   }
-  return start === 0 && end === text.length ? text : text.slice(start, end);
-}
-
-function isBlank(code: number): boolean {
-  return code <= 0x20 || code === 0x7f;
+  return text.slice(start, end);
 }
 
 /** Reads `yyyy[-m[-d]]`, with anything after a space or `T` ignored. NULL if it is no date. */

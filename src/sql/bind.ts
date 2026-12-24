@@ -33,7 +33,7 @@ import {
 } from './coercion.ts';
 import { compareCells } from './compare.ts';
 import { type TimeZone, toLocalMicros, UTC } from './datetime.ts';
-import { widerDecimal } from './decimal.ts';
+import { digitCount, widerDecimal } from './decimal.ts';
 import {
   castTo,
   ColumnReference,
@@ -460,7 +460,7 @@ export class Binder implements FunctionContext {
       }
       const type =
         value instanceof Literal && value.isWritten && value.type.name !== 'byte'
-          ? { ...decimalFor(value.type), precision: digitsOf(value.value as number | bigint) }
+          ? { ...decimalFor(value.type), precision: digitCount(value.value as number | bigint) }
           : decimalFor(value.type);
       return castTo(value, type, this.zone);
     };
@@ -827,10 +827,6 @@ function mismatch(op: string, left: Expression, right: Expression): SqlError {
 
 function isNumberOrNull(type: DataType): boolean {
   return isNumeric(type) || type.name === 'null';
-}
-
-function digitsOf(value: number | bigint): number {
-  return String(value).replace('-', '').length;
 }
 
 function fieldIndex(type: StructType, name: string): number {

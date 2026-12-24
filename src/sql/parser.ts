@@ -38,7 +38,7 @@ import type {
   WindowSpec,
 } from './ast.ts';
 import { parseDate, parseTimestamp, parseTimestampNtz, type TimeZone, UTC } from './datetime.ts';
-import { fits, parseDecimal, toDecimal } from './decimal.ts';
+import { digitCount, fits, parseDecimal, toDecimal } from './decimal.ts';
 import {
   addIntervals,
   dayTimeMicros,
@@ -1374,7 +1374,7 @@ function decimalLiteral(digits: string): Expr {
     throw new SqlError(`Invalid number '${digits}'`);
   }
   const scale = Math.max(parsed.scale, 0);
-  const length = String(parsed.unscaled).replace('-', '').length + Math.max(-parsed.scale, 0);
+  const length = digitCount(parsed.unscaled) + Math.max(-parsed.scale, 0);
   const precision = Math.max(length, scale, 1);
   if (precision > 38 || !fits(parsed.unscaled, 38)) {
     throw new SqlError(`The number ${digits} has more than 38 digits`);

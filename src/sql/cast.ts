@@ -41,8 +41,9 @@ import {
   type TimeZone,
   toLocalMicros,
   trimAll,
+  trimJava,
 } from './datetime.ts';
-import { parseDecimal, rescale, toDecimal } from './decimal.ts';
+import { asciiDigits, digitCount, parseDecimal, rescale, toDecimal } from './decimal.ts';
 import { formatDecimal, formatDouble, formatFloat } from './format.ts';
 import { dayTimeMicros, parseIntervalText } from './interval.ts';
 
@@ -152,7 +153,7 @@ export function parseDouble(text: string): number | null {
       return value;
     }
   }
-  const trimmed = text.replace(/^[\0- ]+|[\0- ]+$/g, '');
+  const trimmed = trimJava(text);
   if (JAVA_DOUBLE.test(trimmed)) {
     return Number(trimmed.replace(/[fFdD]$/, ''));
   }
@@ -196,7 +197,7 @@ function truncateDecimal(value: number | bigint, scale: number): bigint {
 
 /** Spark multiplies with 34 digits here, rounding half to even. */
 function roundTo34Digits(value: bigint): bigint {
-  const extra = String(value).replace('-', '').length - 34;
+  const extra = digitCount(value) - 34;
   if (extra <= 0) {
     return value;
   }
@@ -383,7 +384,7 @@ function toDecimalCell(cell: Cell, from: DataType, to: DecimalType): number | bi
     case 'date':
       return null;
     case 'string': {
-      const parsed = parseDecimal((cell as string).replace(/^[\0- ]+|[\0- ]+$/g, ''));
+      const parsed = parseDecimal(asciiDigits(trimJava(cell as string)));
       return parsed ? toDecimal(parsed, to) : null;
     }
     case 'float':

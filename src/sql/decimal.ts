@@ -17,6 +17,11 @@ function abs(value: bigint): bigint {
   return value < 0n ? -value : value;
 }
 
+/** The number of digits without the sign. */
+export function digitCount(value: number | bigint): number {
+  return String(value).length - (value < 0 ? 1 : 0);
+}
+
 /** Divides and rounds halves away from zero. */
 export function divideHalfUp(dividend: bigint, divisor: bigint): bigint {
   const quotient = dividend / divisor;
@@ -51,6 +56,20 @@ export function rescale(
     value = divideHalfUp(value, pow10(fromScale - to.scale));
   }
   return fits(value, to.precision) ? wideCell(value) : null;
+}
+
+/** Replaces the digits of other scripts, which Java reads as well. */
+export function asciiDigits(text: string): string {
+  return text.replace(/[^\0-\x7f]/g, (char) => {
+    const isDigit = (code: number): boolean => /\p{Nd}/u.test(String.fromCharCode(code));
+    const code = char.charCodeAt(0);
+    if (!isDigit(code)) {
+      return char;
+    }
+    // The ten digits of a script start at a code that ends in 0 or 6.
+    const last = code % 16;
+    return String(last < 6 || (last < 10 && isDigit(code - last)) ? last : last - 6);
+  });
 }
 
 export interface ParsedDecimal {
