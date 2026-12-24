@@ -20,7 +20,13 @@ import type { Expected } from '../coercion.ts';
 import { tightestCommonType, widerCommonTypeWithoutString } from '../coercion.ts';
 import { compareCells } from '../compare.ts';
 import type { TimeZone } from '../datetime.ts';
-import { castTo, type Expression, Literal, RowExpression } from '../expression.ts';
+import {
+  castTo,
+  type Expression,
+  Literal,
+  RowExpression,
+  VolatileExpression,
+} from '../expression.ts';
 import { unify } from './conditional.ts';
 import { checkLength, checkOrderable, equality, setKey } from './elements.ts';
 import { FunctionLibrary, implicitCast, implicitCasts } from './library.ts';
@@ -376,9 +382,11 @@ library.define('shuffle', {
   arity: [1, 1],
   build: (given, { zone }) => {
     const [array] = implicitCasts('shuffle', given, ['array'], zone);
-    const random = new XorShiftRandom(Math.floor(Math.random() * 2 ** 53));
-    return new RowExpression('shuffle', [array], array.type, (cells: Cells) =>
-      shuffled(cells, random), { volatile: true });
+    const seed = Math.floor(Math.random() * 2 ** 53);
+    return new VolatileExpression('shuffle', [array], array.type, () => {
+      const random = new XorShiftRandom(seed);
+      return (cells: Cells) => shuffled(cells, random);
+    });
   },
 });
 

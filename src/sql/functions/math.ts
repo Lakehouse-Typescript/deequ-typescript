@@ -33,6 +33,7 @@ import {
   Literal,
   RowExpression,
   VectorExpression,
+  VolatileExpression,
 } from '../expression.ts';
 import { dayTimeMicros, negateInterval } from '../interval.ts';
 import { unify } from './conditional.ts';
@@ -395,8 +396,11 @@ for (const [names, draw] of [
   library.define(names, {
     arity: [0, 1],
     build: (args, context) => {
-      const random = new XorShiftRandom(seedOf(names[0], args[0], context));
-      return new RowExpression(names[0], [], DOUBLE, () => draw(random), { volatile: true });
+      const seed = seedOf(names[0], args[0], context);
+      return new VolatileExpression(names[0], [], DOUBLE, () => {
+        const random = new XorShiftRandom(seed);
+        return () => draw(random);
+      });
     },
   });
 }

@@ -594,9 +594,10 @@ export class Dataset<Row extends object = AnyRow> {
       schema,
       async function* (needed) {
         const { reads, compute } = prepare(needed);
+        const pass = {};
         for await (const batch of source(reads)) {
           if (batch.length > 0) {
-            yield compute(new Scope(batch));
+            yield compute(new Scope(batch, pass));
           }
         }
       },

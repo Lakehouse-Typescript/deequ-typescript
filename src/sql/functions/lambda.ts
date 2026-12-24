@@ -22,7 +22,15 @@ import {
 import type { Expr } from '../ast.ts';
 import { widerTypeForTwo } from '../coercion.ts';
 import { compareCells } from '../compare.ts';
-import { castTo, ColumnReference, Expression, RowExpression, Scope, visit } from '../expression.ts';
+import {
+  castTo,
+  ColumnReference,
+  Expression,
+  RowExpression,
+  Scope,
+  visit,
+  VolatileExpression,
+} from '../expression.ts';
 import { QueryExpression } from '../plan.ts';
 import { checkOrderable, mapMaker, setKey } from './elements.ts';
 import { type FunctionContext, FunctionLibrary, type Lambda } from './library.ts';
@@ -58,11 +66,13 @@ class LambdaBody {
       if (part instanceof QueryExpression) {
         throw new SqlError('A lambda cannot contain a subquery');
       }
-      if (part.children.length > 0 || part.foldable) {
-        return;
-      }
-      if (part instanceof RowExpression) {
+      if (
+        part instanceof VolatileExpression ||
+        (part instanceof LambdaExpression && !part.isStable)
+      ) {
         isStable = false;
+      } else if (part.children.length > 0 || part.foldable) {
+        return;
       } else if (!(part instanceof ColumnReference) || part.index < lambda.offset) {
         captured.set(part.key, part);
       }
@@ -91,7 +101,8 @@ class LambdaBody {
     for (const [i, builder] of parameters.entries()) {
       vectors[this.#offset + i] = builder.build();
     }
-    return new LambdaScope({ length: rows.length, vectors }, known).evaluate(this.#body);
+    const batch = { length: rows.length, vectors };
+    return new LambdaScope(batch, known, scope.pass).evaluate(this.#body);
   }
 }
 
@@ -99,8 +110,8 @@ class LambdaBody {
 class LambdaScope extends Scope {
   readonly #known: ReadonlyMap<string, Vector>;
 
-  constructor(batch: Batch, known: ReadonlyMap<string, Vector>) {
-    super(batch);
+  constructor(batch: Batch, known: ReadonlyMap<string, Vector>, pass: object) {
+    super(batch, pass);
     this.#known = known;
   }
 
@@ -113,7 +124,7 @@ class LambdaScope extends Scope {
     for (const [key, vector] of this.#known) {
       known.set(key, takeRows(vector, rows));
     }
-    return new LambdaScope(super.select(rows).batch, known);
+    return new LambdaScope(super.select(rows).batch, known, this.pass);
   }
 }
 
@@ -171,7 +182,8 @@ abstract class LambdaExpression extends Expression {
   readonly children: readonly Expression[];
   readonly key: string;
   readonly arguments: readonly Expression[];
-  readonly #isStable: boolean;
+  /** Whether the same arguments always give the same result. */
+  readonly isStable: boolean;
 
   constructor(
     name: string,
@@ -183,13 +195,13 @@ abstract class LambdaExpression extends Expression {
     this.type = type;
     this.arguments = args;
     this.children = [...args, ...bodies.flatMap((body) => body.captured)];
-    this.#isStable = bodies.every((body) => body.isStable);
+    this.isStable = bodies.every((body) => body.isStable);
     const parts = [...bodies, ...args].map((part) => part.key);
     this.key = `${name}(${parts.join(',')})`;
   }
 
   override get foldable(): boolean {
-    return this.#isStable && super.foldable;
+    return this.isStable && super.foldable;
   }
 
   abstract override compute(scope: Scope): Vector;

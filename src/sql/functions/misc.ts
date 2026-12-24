@@ -18,7 +18,13 @@ import {
 } from '../../types/data-type.ts';
 import { wideCell } from '../../vector/vector.ts';
 import { canCast } from '../cast.ts';
-import { castTo, type Expression, Literal, RowExpression } from '../expression.ts';
+import {
+  castTo,
+  type Expression,
+  Literal,
+  RowExpression,
+  VolatileExpression,
+} from '../expression.ts';
 import { FunctionLibrary, implicitCast } from './library.ts';
 
 /** Casts that are written as calls, checks that fail, and facts about the engine. */
@@ -72,17 +78,16 @@ for (const [name, type, value] of CONSTANTS) {
 
 library.define('monotonically_increasing_id', {
   arity: [0, 0],
-  build: () => {
-    let next = 0;
-    return new RowExpression('monotonically_increasing_id', [], LONG, () => next++, {
-      volatile: true,
-    });
-  },
+  build: () =>
+    new VolatileExpression('monotonically_increasing_id', [], LONG, () => {
+      let next = 0;
+      return () => next++;
+    }),
 });
 
 library.define('uuid', {
   arity: [0, 0],
-  build: () => new RowExpression('uuid', [], STRING, randomUuid, { volatile: true }),
+  build: () => new VolatileExpression('uuid', [], STRING, () => randomUuid),
 });
 
 /** A random UUID of version 4. */

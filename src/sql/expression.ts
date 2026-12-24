@@ -15,18 +15,24 @@ import { castVector } from './cast.ts';
 import { cellKey } from './compare.ts';
 import type { TimeZone } from './datetime.ts';
 
+/** The pass of scopes that do not name one: all of them together count as a single pass. */
+const ANY_PASS = {};
+
 /** One batch under evaluation. Equal expressions are computed once. */
 export class Scope {
   readonly batch: Batch;
   readonly length: number;
+  /** Stands for the pass over the data that the batch belongs to. */
+  readonly pass: object;
   readonly #results = new Map<string, Vector>();
   readonly #memos = new Map<string, unknown>();
   /** Values that do not follow from the batch, by the keys of their expressions. */
   readonly #given = new Map<string, Vector>();
 
-  constructor(batch: Batch) {
+  constructor(batch: Batch, pass: object = ANY_PASS) {
     this.batch = batch;
     this.length = batch.length;
+    this.pass = pass;
   }
 
   /** Sets the values of an expression that cannot be computed from the batch. */
@@ -58,11 +64,7 @@ export class Scope {
   /** A scope with some rows of this one. */
   select(rows: ArrayLike<number>): Scope {
     const vectors = this.batch.vectors.map((vector) => vector && takeRows(vector, rows));
-    const selected = new Scope({ length: rows.length, vectors });
-    for (const [key, values] of this.#given) {
-      selected.give(key, takeRows(values, rows));
-    }
-    return selected;
+    return new Scope({ length: rows.length, vectors }, this.pass);
   }
 
   /** Keeps anything else that several users of the batch need. */
@@ -214,11 +216,7 @@ export type RowKernel = (...cells: any[]) => Cell;
 export interface RowOptions {
   /** Call the function for NULL arguments too; without it any NULL gives NULL. */
   readonly acceptsNull?: boolean;
-  /** The function gives a new value on every call, as `rand()` does. */
-  readonly volatile?: boolean;
 }
-
-let volatileCount = 0;
 
 /** An expression backed by a function that is called for every row. */
 export class RowExpression extends Expression {
@@ -238,22 +236,23 @@ export class RowExpression extends Expression {
     super();
     this.type = type;
     this.children = children;
-    const suffix = options.volatile ? `@${++volatileCount}` : '';
-    this.key = keyOf(`${name}${suffix}`, children);
+    this.key = `${name}(${children.map((child) => child.key).join(',')})`;
     this.#kernel = kernel;
     this.#options = options;
   }
 
   override get foldable(): boolean {
-    return (
-      this.#options.volatile !== true &&
-      (this.children.length === 0 || this.children.every((child) => child.foldable))
-    );
+    return this.children.every((child) => child.foldable);
+  }
+
+  /** The function to call for the rows of a scope. */
+  protected kernelFor(_scope: Scope): RowKernel {
+    return this.#kernel;
   }
 
   compute(scope: Scope): Vector {
     const { length } = scope;
-    const kernel = this.#kernel;
+    const kernel = this.kernelFor(scope);
     const acceptsNull = this.#options.acceptsNull === true;
     const builder = new VectorBuilder(this.type, length);
     const count = this.children.length;
@@ -285,6 +284,40 @@ export class RowExpression extends Expression {
       builder.append(hasNull && !acceptsNull ? null : kernel(...cells));
     }
     return builder.build();
+  }
+}
+
+let volatileCount = 0;
+
+/**
+ * An expression that gives another value for every row, such as `rand()`. Each pass over the data
+ * starts with a new function, so that the same seed gives the same values again.
+ */
+export class VolatileExpression extends RowExpression {
+  readonly #start: () => RowKernel;
+  readonly #kernels = new WeakMap<object, RowKernel>();
+
+  constructor(
+    name: string,
+    children: readonly Expression[],
+    type: DataType,
+    start: () => RowKernel,
+  ) {
+    super(`${name}@${++volatileCount}`, children, type, start());
+    this.#start = start;
+  }
+
+  override get foldable(): boolean {
+    return false;
+  }
+
+  protected override kernelFor({ pass }: Scope): RowKernel {
+    let kernel = this.#kernels.get(pass);
+    if (kernel === undefined) {
+      kernel = this.#start();
+      this.#kernels.set(pass, kernel);
+    }
+    return kernel;
   }
 }
 

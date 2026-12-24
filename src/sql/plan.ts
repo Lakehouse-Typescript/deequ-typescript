@@ -100,13 +100,9 @@ export class Evaluation {
     this.#queries = queriesOf(expressions);
   }
 
-  /** Starts the evaluation of a batch. */
-  open(batch: Batch): Promise<Scope> {
-    return this.prepare(new Scope(batch));
-  }
-
-  /** Runs the queries inside the expressions, so that they can be evaluated in a scope. */
-  async prepare(scope: Scope): Promise<Scope> {
+  /** Runs the queries inside the expressions, so that they can be evaluated for a batch. */
+  async open(batch: Batch): Promise<Scope> {
+    const scope = new Scope(batch, this);
     for (const query of this.#queries) {
       await query.prepare(scope);
     }
