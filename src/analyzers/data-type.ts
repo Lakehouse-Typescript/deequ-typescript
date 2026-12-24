@@ -23,6 +23,7 @@ export const DATA_TYPE_INSTANCES = [
   'String',
 ] as const;
 
+/** What a text can look like; `Unknown` is NULL. */
 export type DataTypeInstance = (typeof DATA_TYPE_INSTANCES)[number];
 
 const FRACTIONAL = /^[-+]? ?[0-9]+(?:\.[0-9]+|(?:\.[0-9]+)?[Ee][-+]?[0-9]+)$/;

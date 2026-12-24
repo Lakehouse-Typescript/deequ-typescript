@@ -27,6 +27,7 @@ export class CustomSqlState implements DoubleValuedState<CustomSqlState> {
   }
 }
 
+/** Options of {@link CustomSql}. */
 export interface CustomSqlOptions {
   /** The instance of the metric, to tell several statements apart. Default: `*`. */
   readonly disambiguator?: string;

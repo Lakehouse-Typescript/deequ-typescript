@@ -17,6 +17,7 @@ const DEFAULT_SKETCH_SIZE = 2048;
 const DEFAULT_SHRINKING_FACTOR = 0.64;
 const MAXIMUM_BUCKETS = 100;
 
+/** The size of the sketch and of the distribution that {@link KLLSketch} reads from it. */
 export interface KLLParameters {
   /** How many numbers the first level keeps; more numbers mean a better estimate. Default: 2048. */
   readonly sketchSize?: number;

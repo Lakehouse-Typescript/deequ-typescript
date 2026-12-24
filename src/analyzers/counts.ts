@@ -124,6 +124,7 @@ function countPresent({ nulls, length }: Vector, selected: Uint8Array | undefine
   return count;
 }
 
+/** Options of {@link Compliance}. */
 export interface ComplianceOptions<Column extends string = string>
   extends WhereOptions,
     RowLevelOptions {
@@ -194,7 +195,7 @@ export class Compliance<Column extends string = never> extends StandardScanShare
 
 /**
  * The share of texts in which a pattern is found. A pattern given as a string is read as a Java
- * regular expression, the way Deequ and Spark do.
+ * regular expression, the way Deequ and Spark do. A NULL counts as a text without a match.
  */
 export class PatternMatch<Column extends string = string> extends StandardScanShareableAnalyzer<
   NumMatchesAndCount,

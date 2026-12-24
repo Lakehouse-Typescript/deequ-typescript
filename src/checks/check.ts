@@ -68,6 +68,7 @@ import { quoted, sqlName } from '../sql/quote.ts';
 /** How bad it is when a check fails. */
 export type CheckLevel = 'error' | 'warning';
 
+/** What became of a check: `success`, or its level when a constraint failed. */
 export type CheckStatus = 'success' | 'warning' | 'error';
 
 /** What became of a check and of each of its constraints. */
@@ -258,7 +259,7 @@ export class Check<Column extends string = never, Allowed extends string = strin
     return this.satisfies(condition, 'Any Completeness', assertion, { ...options, columns });
   }
 
-  /** Asserts that no value of a column occurs twice. */
+  /** Asserts that no value of a column occurs twice; there may be several NULLs. */
   isUnique<C extends Allowed>(
     column: C,
     options?: ConstraintOptions & RowLevelOptions,
@@ -266,7 +267,10 @@ export class Check<Column extends string = never, Allowed extends string = strin
     return this.hasUniqueness(column, isOne, options);
   }
 
-  /** Asserts that no combination of the values of several columns occurs twice. */
+  /**
+   * Asserts that no combination of the values of several columns occurs twice; there may be
+   * several rows with nothing but NULLs in them.
+   */
   areUnique<C extends Allowed>(
     columns: readonly C[],
     options?: ConstraintOptions & RowLevelOptions,
@@ -566,8 +570,8 @@ export class Check<Column extends string = never, Allowed extends string = strin
   }
 
   /**
-   * Asserts on the share of texts in which a regular expression is found. A string is read as a
-   * Java pattern.
+   * Asserts on the share of rows in which a regular expression is found in the text of a column.
+   * A string is read as a Java pattern.
    */
   hasPattern<C extends Allowed>(
     column: C,

@@ -64,6 +64,7 @@ export class Distribution {
   }
 }
 
+/** How often each value of a column occurs. */
 export type HistogramMetric = MetricOf<'histogram', Distribution>;
 
 export function histogramMetric(column: string, outcome: Outcome<Distribution>): HistogramMetric {
@@ -152,6 +153,7 @@ function twoDecimals(value: number): string {
   return sign + formatDecimal(cents, 2);
 }
 
+/** How many numbers of a column fall into each interval. */
 export type HistogramBinnedMetric = MetricOf<'histogram-binned', DistributionBinned>;
 
 export function histogramBinnedMetric(

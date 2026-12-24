@@ -30,6 +30,7 @@ export interface AnalysisRunOptions extends CalculateOptions {
   readonly saveOrAppendResultsWithKey?: ResultKey;
 }
 
+/** How {@link AnalysisRunner.runOnAggregatedStates} runs. */
 export interface AggregatedStatesOptions {
   /** Receives the merged states. */
   readonly saveStatesWith?: StatePersister;

@@ -9,11 +9,13 @@ export type NullBehavior = 'ignore' | 'empty-string' | 'fail';
 /** What row-level results show for rows that the `where` condition leaves out. */
 export type FilteredRowOutcome = 'true' | 'null';
 
+/** Options of analyzers that say something about single rows. */
 export interface RowLevelOptions {
   /** The row-level result of rows outside of `where`. Default: `'true'`. */
   readonly filteredRow?: FilteredRowOutcome;
 }
 
+/** Options of the analyzers of texts and of the smallest and largest number. */
 export interface AnalyzerOptions extends RowLevelOptions {
   /**
    * How NULLs are treated. Default: `'ignore'`. For the smallest and largest number it only

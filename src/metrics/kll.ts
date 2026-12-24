@@ -64,6 +64,7 @@ export class BucketDistribution {
   }
 }
 
+/** The approximate distribution of a numeric column. */
 export type KLLMetric = MetricOf<'kll', BucketDistribution>;
 
 export function kllMetric(column: string, outcome: Outcome<BucketDistribution>): KLLMetric {

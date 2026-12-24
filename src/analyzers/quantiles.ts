@@ -30,6 +30,7 @@ import {
   type StateCodec,
 } from './state.ts';
 
+/** Options of the approximate quantiles. */
 export interface ApproxQuantileOptions {
   /** How far the rank of the result may be off, as a share of all rows. Default: 0.01. */
   readonly relativeError?: number;

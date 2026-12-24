@@ -4,6 +4,7 @@ import { messageOf } from '../errors.ts';
 import type { Metric } from '../metrics/metric.ts';
 import type { AnalyzerContext } from '../runners/analyzer-context.ts';
 
+/** Whether a constraint holds. */
 export type ConstraintStatus = 'success' | 'failure';
 
 /** What became of a constraint. */
@@ -36,6 +37,7 @@ export interface Constraint<Column extends string = string> {
   toString(): string;
 }
 
+/** How an {@link AnalysisBasedConstraint} reads its metric and what it is called. */
 export interface AnalysisBasedConstraintOptions<Value, Asserted> {
   /** Picks what the assertion looks at from the value of the metric. */
   readonly valuePicker?: (value: Value) => Asserted;

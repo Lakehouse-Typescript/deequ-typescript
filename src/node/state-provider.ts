@@ -23,6 +23,7 @@ import {
 import { readParquetFile } from './parquet-file.ts';
 import { stringHash } from './scala-hash.ts';
 
+/** Options of {@link FileSystemStateProvider}. */
 export interface FileSystemStateProviderOptions {
   /** Whether states that exist are replaced; otherwise that is an error. Default: false. */
   readonly allowOverwrite?: boolean;

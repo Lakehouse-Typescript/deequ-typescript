@@ -3,12 +3,14 @@ import { DeequError, toError } from '../errors.ts';
 /** What a metric describes: the whole dataset, one column or several columns. */
 export type Entity = 'Dataset' | 'Column' | 'Multicolumn';
 
+/** A value that was computed. */
 export interface MetricSuccess<T> {
   readonly success: true;
   readonly value: T;
   readonly error?: undefined;
 }
 
+/** Why there is no value. */
 export interface MetricFailure {
   readonly success: false;
   readonly value?: undefined;
@@ -18,6 +20,7 @@ export interface MetricFailure {
 /** The value of a computation, or the reason why there is none. */
 export type Outcome<T> = MetricSuccess<T> | MetricFailure;
 
+/** What all metrics have in common. */
 export interface MetricFields<Kind extends string, T> {
   /** Which kind of value the metric has. */
   readonly kind: Kind;
@@ -47,10 +50,12 @@ export type AttributeDoubleMetric = MetricOf<'attribute-double', ReadonlyMap<str
 /** Any metric, including those of analyzers from outside this package. */
 export type Metric<T = unknown> = MetricOf<string, T>;
 
+/** The outcome of a computation that returned a value. */
 export function succeeded<T>(value: T): MetricSuccess<T> {
   return { success: true, value };
 }
 
+/** The outcome of a computation that threw. */
 export function failed(error: unknown): MetricFailure {
   return { success: false, error: metricError(error) };
 }
@@ -157,6 +162,7 @@ class DoubleMetricValue extends MetricValue<'double', number> {
   }
 }
 
+/** Creates a metric that is a single number. */
 export function doubleMetric(
   entity: Entity,
   name: string,
@@ -166,6 +172,7 @@ export function doubleMetric(
   return new DoubleMetricValue(entity, name, instance, outcome) as unknown as DoubleMetric;
 }
 
+/** Creates a metric of several numbers. */
 export function keyedDoubleMetric(
   entity: Entity,
   name: string,
@@ -179,6 +186,7 @@ export function keyedDoubleMetric(
   );
 }
 
+/** Creates a metric of several numbers of a custom aggregation. */
 export function attributeDoubleMetric(
   entity: Entity,
   name: string,

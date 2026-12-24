@@ -32,6 +32,7 @@ export type HistogramAggregate<Column extends string = string> =
   | 'count'
   | { readonly sum: Column };
 
+/** Options that both kinds of histograms take. */
 export interface HistogramBaseOptions<Column extends string = string> extends WhereOptions {
   /** Whether ratios are shares of all rows; otherwise they repeat the counts. Default: true. */
   readonly computeFrequenciesAsRatio?: boolean;
@@ -39,6 +40,7 @@ export interface HistogramBaseOptions<Column extends string = string> extends Wh
   readonly aggregate?: HistogramAggregate<Column>;
 }
 
+/** Options of {@link Histogram}. */
 export interface HistogramOptions<Column extends string = string>
   extends HistogramBaseOptions<Column> {
   /** Maps every value to the bin it belongs to. */

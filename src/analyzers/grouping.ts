@@ -250,7 +250,10 @@ abstract class RowLevelFrequencyAnalyzer<
   }
 }
 
-/** The share of rows whose combination of values occurs only once. */
+/**
+ * The share of rows whose combination of values occurs only once, among the rows with a value in
+ * at least one of the columns.
+ */
 export class Uniqueness<Column extends string = string> extends RowLevelFrequencyAnalyzer<Column> {
   constructor(columns: Column | readonly Column[], options?: WhereOptions & RowLevelOptions) {
     super('Uniqueness', columns, options);
@@ -261,7 +264,7 @@ export class Uniqueness<Column extends string = string> extends RowLevelFrequenc
   }
 }
 
-/** The share of distinct combinations of values that occur only once. */
+/** The share of distinct combinations of values that occur only once; NULLs alone are none. */
 export class UniqueValueRatio<
   Column extends string = string,
 > extends RowLevelFrequencyAnalyzer<Column> {
@@ -314,7 +317,10 @@ export class DuplicateRowCount<
   }
 }
 
-/** The number of distinct combinations of values, divided by the number of rows. */
+/**
+ * The number of distinct combinations of values, divided by the number of rows with a value in at
+ * least one of the columns.
+ */
 export class Distinctness<Column extends string = string> extends FrequencyBasedAnalyzer<Column> {
   constructor(columns: Column | readonly Column[], options?: WhereOptions) {
     super('Distinctness', columns, options);
@@ -325,7 +331,7 @@ export class Distinctness<Column extends string = string> extends FrequencyBased
   }
 }
 
-/** The number of distinct combinations of values. */
+/** The number of distinct combinations of values; NULLs alone are none. */
 export class CountDistinct<Column extends string = string> extends FrequencyBasedAnalyzer<Column> {
   constructor(columns: Column | readonly Column[]) {
     super('CountDistinct', columns);

@@ -30,6 +30,7 @@ export class DatasetMatchState implements DoubleValuedState<DatasetMatchState> {
   }
 }
 
+/** Options of {@link DatasetMatchAnalyzer}. */
 export interface DatasetMatchOptions<Column extends string = string> {
   /** The columns to compare besides the keys; see `compCols` of {@link DataSynchronization}. */
   readonly matchColumnMappings?: { readonly [Name in Column]: string };

@@ -46,11 +46,13 @@ import { AnalysisBasedConstraint, type RowLevelOutcome } from './constraint.ts';
 /** Says whether a value is fine. */
 export type Assertion<Value = number> = (value: Value) => boolean;
 
+/** An option of every constraint. */
 export interface HintOptions {
   /** Added to the message when the constraint fails, to say what it means. */
   readonly hint?: string;
 }
 
+/** Options of most constraints. */
 export interface ConstraintOptions extends WhereOptions, HintOptions {}
 
 /** Kinds of values for `dataTypeConstraint`; `numeric` stands for integral and fractional. */
@@ -103,6 +105,7 @@ const EVERY_ROW: RowLevelOutcome = { whenMissing: 'fail' };
 /** Rows are judged when there is a metric. */
 const KNOWN_ROWS: RowLevelOutcome = { whenMissing: 'skip' };
 
+/** Asserts on the number of rows. */
 export function sizeConstraint(
   assertion: Assertion,
   options?: ConstraintOptions,
@@ -110,6 +113,7 @@ export function sizeConstraint(
   return countConstraint('SizeConstraint', new Size(options), Math.trunc, assertion, options);
 }
 
+/** Asserts on the number of columns. */
 export function columnCountConstraint(
   assertion: Assertion,
   options?: HintOptions,
@@ -118,6 +122,7 @@ export function columnCountConstraint(
   return countConstraint('ColumnCountConstraint', analyzer, Math.trunc, assertion, options);
 }
 
+/** Asserts on the number of zeros in a column. */
 export function zerosCountConstraint<Column extends string>(
   column: Column,
   assertion: Assertion,
@@ -127,6 +132,7 @@ export function zerosCountConstraint<Column extends string>(
   return countConstraint('ZerosCountConstraint', analyzer, Math.trunc, assertion, options);
 }
 
+/** Asserts on the number of rows that occur more than once, by some columns or by all (`[]`). */
 export function duplicateRowCountConstraint<Column extends string>(
   columns: Column | readonly Column[],
   assertion: Assertion,
@@ -142,6 +148,7 @@ export function duplicateRowCountConstraint<Column extends string>(
   );
 }
 
+/** Asserts on how often each value of a column occurs. */
 export function histogramConstraint<Column extends string>(
   column: Column,
   assertion: Assertion<Distribution>,
@@ -152,6 +159,7 @@ export function histogramConstraint<Column extends string>(
   return new AnalysisBasedConstraint(analyzer, assertion, { name, hint: options.hint });
 }
 
+/** Asserts on the number of distinct values, where NULL counts as one. */
 export function histogramBinConstraint<Column extends string>(
   column: Column,
   assertion: Assertion,
@@ -166,6 +174,7 @@ export function histogramBinConstraint<Column extends string>(
   );
 }
 
+/** How constraints on {@link HistogramBinned} sort numbers into intervals. */
 export interface BinOptions extends ConstraintOptions {
   /** Into how many intervals of equal width the numbers are sorted. Default: 10. */
   readonly binCount?: number;
@@ -188,6 +197,7 @@ function binnedHistogram<Column extends string>(
   );
 }
 
+/** Asserts on how many numbers fall into each of several intervals. */
 export function histogramBinnedConstraint<Column extends string>(
   column: Column,
   assertion: Assertion<DistributionBinned>,
@@ -198,6 +208,7 @@ export function histogramBinnedConstraint<Column extends string>(
   return new AnalysisBasedConstraint(analyzer, assertion, { name, hint: options.hint });
 }
 
+/** Asserts on the number of intervals of a histogram. */
 export function histogramBinnedBinConstraint<Column extends string>(
   column: Column,
   assertion: Assertion,
@@ -212,6 +223,7 @@ export function histogramBinnedBinConstraint<Column extends string>(
   );
 }
 
+/** Asserts on the share of values that are not NULL. */
 export function completenessConstraint<Column extends string>(
   column: Column,
   assertion: Assertion,
@@ -221,6 +233,7 @@ export function completenessConstraint<Column extends string>(
   return numberConstraint('CompletenessConstraint', analyzer, assertion, options, EVERY_ROW);
 }
 
+/** Asserts on the share of rows with values that occur only once in the columns. */
 export function uniquenessConstraint<Column extends string>(
   columns: Column | readonly Column[],
   assertion: Assertion,
@@ -230,6 +243,7 @@ export function uniquenessConstraint<Column extends string>(
   return numberConstraint('UniquenessConstraint', analyzer, assertion, options, KNOWN_ROWS);
 }
 
+/** Asserts on the number of distinct values divided by the number of rows. */
 export function distinctnessConstraint<Column extends string>(
   columns: Column | readonly Column[],
   assertion: Assertion,
@@ -239,6 +253,7 @@ export function distinctnessConstraint<Column extends string>(
   return numberConstraint('DistinctnessConstraint', analyzer, assertion, options);
 }
 
+/** Asserts on the share of distinct values that occur only once. */
 export function uniqueValueRatioConstraint<Column extends string>(
   columns: Column | readonly Column[],
   assertion: Assertion,
@@ -264,6 +279,7 @@ export function complianceConstraint<Column extends string = never>(
   return numberConstraint('ComplianceConstraint', analyzer, assertion, options, EVERY_ROW);
 }
 
+/** Asserts on the share of texts in which a regular expression is found. */
 export function patternMatchConstraint<Column extends string>(
   column: Column,
   pattern: string | RegExp,
@@ -277,6 +293,7 @@ export function patternMatchConstraint<Column extends string>(
   });
 }
 
+/** Asserts on the entropy of a column in nats. */
 export function entropyConstraint<Column extends string>(
   column: Column,
   assertion: Assertion,
@@ -286,6 +303,7 @@ export function entropyConstraint<Column extends string>(
   return numberConstraint('EntropyConstraint', analyzer, assertion, options);
 }
 
+/** Asserts on how much one column tells about another. */
 export function mutualInformationConstraint<Column extends string>(
   columnA: Column,
   columnB: Column,
@@ -296,6 +314,7 @@ export function mutualInformationConstraint<Column extends string>(
   return numberConstraint('MutualInformationConstraint', analyzer, assertion, options);
 }
 
+/** Asserts on an approximate quantile, such as 0.5 for the median. */
 export function approxQuantileConstraint<Column extends string>(
   column: Column,
   quantile: number,
@@ -306,6 +325,7 @@ export function approxQuantileConstraint<Column extends string>(
   return numberConstraint('ApproxQuantileConstraint', analyzer, assertion, options);
 }
 
+/** Asserts on an exact quantile, such as 0.5 for the median. */
 export function exactQuantileConstraint<Column extends string>(
   column: Column,
   quantile: number,
@@ -320,6 +340,7 @@ function assertedRows(assertion: Assertion): RowLevelOutcome {
   return { ...EVERY_ROW, assertion };
 }
 
+/** Asserts on the length of the longest text. */
 export function maxLengthConstraint<Column extends string>(
   column: Column,
   assertion: Assertion,
@@ -330,6 +351,7 @@ export function maxLengthConstraint<Column extends string>(
   return numberConstraint('MaxLengthConstraint', analyzer, assertion, options, rows);
 }
 
+/** Asserts on the length of the shortest text. */
 export function minLengthConstraint<Column extends string>(
   column: Column,
   assertion: Assertion,
@@ -340,6 +362,7 @@ export function minLengthConstraint<Column extends string>(
   return numberConstraint('MinLengthConstraint', analyzer, assertion, options, rows);
 }
 
+/** Asserts on the smallest number of a column. */
 export function minConstraint<Column extends string>(
   column: Column,
   assertion: Assertion,
@@ -350,6 +373,7 @@ export function minConstraint<Column extends string>(
   return numberConstraint('MinimumConstraint', analyzer, assertion, options, rows);
 }
 
+/** Asserts on the largest number of a column. */
 export function maxConstraint<Column extends string>(
   column: Column,
   assertion: Assertion,
@@ -360,6 +384,7 @@ export function maxConstraint<Column extends string>(
   return numberConstraint('MaximumConstraint', analyzer, assertion, options, rows);
 }
 
+/** Asserts on the difference between the largest and the smallest number. */
 export function rangeConstraint<Column extends string>(
   column: Column,
   assertion: Assertion,
@@ -368,6 +393,7 @@ export function rangeConstraint<Column extends string>(
   return numberConstraint('RangeConstraint', new Range(column, options), assertion, options);
 }
 
+/** Asserts on the difference between the quantiles 0.75 and 0.25. */
 export function interquartileRangeConstraint<Column extends string>(
   column: Column,
   assertion: Assertion,
@@ -377,6 +403,7 @@ export function interquartileRangeConstraint<Column extends string>(
   return numberConstraint('InterquartileRangeConstraint', analyzer, assertion, options);
 }
 
+/** Asserts on the mean of a column. */
 export function meanConstraint<Column extends string>(
   column: Column,
   assertion: Assertion,
@@ -385,6 +412,7 @@ export function meanConstraint<Column extends string>(
   return numberConstraint('MeanConstraint', new Mean(column, options), assertion, options);
 }
 
+/** Asserts on the sum of a column. */
 export function sumConstraint<Column extends string>(
   column: Column,
   assertion: Assertion,
@@ -393,6 +421,7 @@ export function sumConstraint<Column extends string>(
   return numberConstraint('SumConstraint', new Sum(column, options), assertion, options);
 }
 
+/** Asserts that the data has a column. */
 export function columnExistsConstraint(
   column: string,
   options: HintOptions = {},
@@ -403,6 +432,7 @@ export function columnExistsConstraint(
   });
 }
 
+/** Asserts on the population standard deviation of a column. */
 export function standardDeviationConstraint<Column extends string>(
   column: Column,
   assertion: Assertion,
@@ -412,6 +442,7 @@ export function standardDeviationConstraint<Column extends string>(
   return numberConstraint('StandardDeviationConstraint', analyzer, assertion, options);
 }
 
+/** Asserts on the population variance of a column. */
 export function varianceConstraint<Column extends string>(
   column: Column,
   assertion: Assertion,
@@ -420,6 +451,7 @@ export function varianceConstraint<Column extends string>(
   return numberConstraint('VarianceConstraint', new Variance(column, options), assertion, options);
 }
 
+/** Asserts on the skewness of a column. */
 export function skewnessConstraint<Column extends string>(
   column: Column,
   assertion: Assertion,
@@ -428,6 +460,7 @@ export function skewnessConstraint<Column extends string>(
   return numberConstraint('SkewnessConstraint', new Skewness(column, options), assertion, options);
 }
 
+/** Asserts on the excess kurtosis of a column. */
 export function kurtosisConstraint<Column extends string>(
   column: Column,
   assertion: Assertion,
@@ -436,6 +469,7 @@ export function kurtosisConstraint<Column extends string>(
   return numberConstraint('KurtosisConstraint', new Kurtosis(column, options), assertion, options);
 }
 
+/** Asserts on the approximate number of distinct values. */
 export function approxCountDistinctConstraint<Column extends string>(
   column: Column,
   assertion: Assertion,
@@ -445,6 +479,7 @@ export function approxCountDistinctConstraint<Column extends string>(
   return numberConstraint('ApproxCountDistinctConstraint', analyzer, assertion, options);
 }
 
+/** Asserts on the correlation of two columns, from -1 to 1. */
 export function correlationConstraint<Column extends string>(
   columnA: Column,
   columnB: Column,

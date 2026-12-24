@@ -32,6 +32,7 @@ export interface AnomalyCheckConfig extends HistoryOptions, HintOptions {
   readonly description?: string;
 }
 
+/** How {@link VerificationSuite.runOnAggregatedStates} runs. */
 export interface AggregatedVerificationOptions extends AggregatedStatesOptions {
   /** Analyzers whose metrics are computed in addition to those of the checks. */
   readonly requiredAnalyzers?: readonly Analyzer[];
@@ -134,16 +135,10 @@ export class VerificationRunBuilder<Row extends object = any> {
   ): this;
   addCheck(
     check: CheckLevel | Check<any, any>,
-    description = '',
-    build?: (check: Check<ColumnPath<Row>, ColumnPath<Row>>) => Check<any, any>,
+    description?: string,
+    build?: (check: Check<any, any>) => Check<any, any>,
   ): this {
-    let added: Check<any, any>;
-    if (typeof check === 'string') {
-      const empty = new Check<ColumnPath<Row>, ColumnPath<Row>>(check, description);
-      added = build === undefined ? empty : build(empty);
-    } else {
-      added = check;
-    }
+    const added = typeof check === 'string' ? build!(new Check(check, description!)) : check;
     this.#checks.push(() => added);
     return this;
   }

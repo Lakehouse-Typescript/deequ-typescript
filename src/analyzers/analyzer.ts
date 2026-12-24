@@ -25,6 +25,7 @@ export interface StatePersister {
   persist<S>(analyzer: Analyzer<S>, state: S): void | Promise<void>;
 }
 
+/** Where {@link Analyzer.calculate} finds and leaves states. */
 export interface CalculateOptions {
   /** States of earlier data that the metric covers too. */
   readonly aggregateWith?: StateLoader;

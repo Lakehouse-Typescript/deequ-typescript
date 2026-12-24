@@ -8,6 +8,7 @@ import { DeequError } from '../errors.ts';
 /** The path of a file or folder, also as a `file:` URL. */
 export type PathLike = string | URL;
 
+/** What to do with a file that exists. */
 export interface WriteOptions {
   /** Whether a file that exists is replaced; otherwise that is an error. Default: false. */
   readonly overwrite?: boolean;

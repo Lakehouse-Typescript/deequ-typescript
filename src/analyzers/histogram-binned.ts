@@ -24,6 +24,7 @@ import { caseClass, double, option } from './scala-text.ts';
 import { columnOf, NumberSource, RowFilter } from './scan.ts';
 import type { State } from './state.ts';
 
+/** Options of {@link HistogramBinned}, with either `binCount` or `customEdges`. */
 export interface HistogramBinnedOptions<Column extends string = string>
   extends HistogramBaseOptions<Column> {
   /** The number of bins of equal width between the smallest and the largest number. */
