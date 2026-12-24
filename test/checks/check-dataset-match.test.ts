@@ -36,12 +36,17 @@ for (const [columns, keys] of [
     });
 
     test('of which one lacks a column', async () => {
-      assert.match(await message(renamed, keys, 0.9), /^The following key columns were not found/);
+      assert.equal(
+        await message(renamed, keys, 0.9),
+        'The following key columns were not found in the second dataset: att1',
+      );
     });
 
     test('of different sizes', async () => {
-      const text = 'The row counts of the two data frames do not match.';
-      assert.equal(await message(fewer, keys, 0.9), text);
+      assert.equal(
+        await message(fewer, keys, 0.9),
+        'The row counts of the two data frames do not match.',
+      );
     });
 
     test('of which one row differs', async () => {

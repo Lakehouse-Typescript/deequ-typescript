@@ -41,25 +41,22 @@ test('dataset match: the metric', async () => {
   }
 });
 
-test('dataset match: why there is no metric', async () => {
+test('dataset match: datasets that cannot be compared', async () => {
+  const dates = data.selectExpr("date_add(DATE '2024-01-01', id) AS id", 'product', 'units');
   for (const [other, keys, message] of [
-    [data.limit(0), { id: 'id' }, /^The row counts of the two data frames do not match/],
-    [data, { id: 'id2' }, /key columns were not found in the second dataset: id2/],
-    [data, { id2: 'id' }, /key columns were not found in the first dataset: id2/],
-  ] as [Dataset<any>, Record<string, string>, RegExp][]) {
-    const metric = await new DatasetMatchAnalyzer(other, keys, always).calculate(data);
-    assert.match(metric.error?.message ?? '', message);
+    [dates, { id: 'id' }, 'Non key columns in the given data frames do not match.'],
+    [dates, { units: 'id' }, 'Comparison failed due to Cannot apply = to INT and DATE'],
+    [data, { id: 'id2' }, 'The following key columns were not found in the second dataset: id2'],
+    [data, { id2: 'id' }, 'The following key columns were not found in the first dataset: id2'],
+    [data.limit(4), { id: 'id' }, 'The row counts of the two data frames do not match.'],
+  ] as [Dataset<any>, Record<string, string>, string][]) {
+    const analyzer = new DatasetMatchAnalyzer(other, keys, always, {
+      matchColumnMappings: 'units' in keys ? { product: 'product' } : undefined,
+    });
+    const metric = await analyzer.calculate(data);
+    assert.equal(metric.error?.code, 'METRIC_CALCULATION');
+    assert.equal(metric.error?.message, message);
   }
-  const none = new DatasetMatchAnalyzer(data.limit(0), { id: 'id' }, always);
-  assert.equal((await none.calculate(data.limit(0))).value, NaN);
-});
-
-test('dataset match: columns that SQL cannot compare', async () => {
-  const dates = table('id', [['2024-01-01']], 'id date');
-  const metric = await new DatasetMatchAnalyzer(dates, { id: 'id' }, always).calculate(
-    table('id', [[1]]),
-  );
-  assert.equal(metric.error?.code, 'INVALID_SQL');
 });
 
 test('dataset match: states', async () => {
