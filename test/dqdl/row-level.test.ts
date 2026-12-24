@@ -92,6 +92,43 @@ describe('the result', () => {
     assert.equal(await rowLevelOutcomes.count(), await data.count());
   });
 
+  test('replaces columns that have the same names', async () => {
+    const data = table('DataQualityRulesFail INT, x INT', [[1, 1], [null, 2]]);
+    const { originalData, rowLevelOutcomes } = await EvaluateDataQuality.processRows(
+      data,
+      'Rules = [ IsComplete "DataQualityRulesFail" ]',
+    );
+    assert.equal(originalData, data);
+    assert.deepEqual(rowLevelOutcomes.columns, [
+      'DataQualityRulesFail',
+      'x',
+      'DataQualityRulesPass',
+      'DataQualityRulesSkip',
+      'DataQualityEvaluationResult',
+    ]);
+    const rows = await rowLevelOutcomes.toRows();
+    assert.deepEqual(rows.map(({ DataQualityRulesFail }) => DataQualityRulesFail), [
+      [],
+      ['IsComplete "DataQualityRulesFail"'],
+    ]);
+  });
+
+  test('keeps many combinations of many rules apart', async () => {
+    const rules = Array.from({ length: 70 }, (_, i) => `ColumnValues "x" != ${i}`);
+    const data = column('x INT', Array.from({ length: 200 }, (_, i) => i % 100));
+    const { rowLevelOutcomes } = await EvaluateDataQuality.processRows(
+      data,
+      `Rules = [ ${rules.join(', ')}, IsComplete "x", RowCount > 1 ]`,
+    );
+    for (const [i, row] of (await rowLevelOutcomes.toRows()).entries()) {
+      const failing = rules.filter((_, rule) => rule === i % 100);
+      assert.deepEqual(row.DataQualityRulesFail, failing);
+      assert.equal(row.DataQualityRulesPass.length, 71 - failing.length);
+      assert.deepEqual(row.DataQualityRulesSkip, ['RowCount > 1']);
+      assert.equal(row.DataQualityEvaluationResult, i % 100 < 70 ? 'Failed' : 'Passed');
+    }
+  });
+
   test('is the same in small batches', async () => {
     const rows = Array.from({ length: 20 }, (_, i) => ({
       id: i % 3 === 0 ? null : `${i % 7}`,
@@ -126,6 +163,18 @@ describe('single rules', () => {
     assert.equal(await rowOutcomes(data, 'ColumnValues "value" in ["a", "b"]'), 'TTF');
     assert.equal(await rowOutcomes(data, 'ColumnValues "value" not in ["c"]'), 'TTF');
     assert.equal(await rowOutcomes(data, 'ColumnValues "id" != NULL'), 'TFT');
+  });
+
+  test('duplicates', async () => {
+    const rows = [['a', 1], ['b', 1], ['a', 1], [null, 2], [null, 2], ['a', 2]];
+    const data = table('name STRING, `a b` INT', rows);
+    for (const [rule, expected] of [
+      ['DuplicateRowCount "name" "a b" = 0', 'FTFFFT'],
+      ['DuplicateRowCount = 0', 'FTFFFT'],
+      ['DuplicateRowCount = 0 where "name = \'a\'"', 'FTFTTT'],
+    ]) {
+      assert.equal(await rowOutcomes(data, rule), expected, rule);
+    }
   });
 
   test('rules on the data as a whole say nothing about rows', async () => {
