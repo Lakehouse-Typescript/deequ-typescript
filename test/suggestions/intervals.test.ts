@@ -26,6 +26,8 @@ describe('Confidence intervals', () => {
     [wilson, 0.6, 100, 0.5, 0.7],
     [wilson, 0.9, 100, 0.82, 0.95],
     [wilson, 1, 100, 0.96, 1],
+    [wald, 0.1, 5, 0, 0.37],
+    [wald, 0.9, 5, 0.63, 1],
   ];
   for (const [strategy, share, numRecords, lowerBound, upperBound] of cases) {
     test(`${strategy} for ${share} of ${numRecords} rows`, () => {
@@ -36,11 +38,24 @@ describe('Confidence intervals', () => {
     });
   }
 
-  test('need shares and confidence levels from 0 to 1', () => {
+  test('cover everything when there must be no doubt', () => {
+    for (const strategy of [wald, wilson]) {
+      for (const share of [0, 0.3, 1]) {
+        assert.deepEqual(strategy.calculateTargetConfidenceInterval(share, 10, 1), {
+          lowerBound: 0,
+          upperBound: 1,
+        });
+      }
+    }
+  });
+
+  test('need shares and confidence levels from 0 to 1, and records', () => {
     for (const compute of [
       () => wald.calculateTargetConfidenceInterval(1.1, 10),
       () => wilson.calculateTargetConfidenceInterval(-0.1, 10),
       () => wald.calculateTargetConfidenceInterval(0.5, 10, 1.5),
+      () => wald.calculateTargetConfidenceInterval(0.5, 0),
+      () => wilson.calculateTargetConfidenceInterval(0.5, Number.NaN),
     ]) {
       assert.throws(compute, (error) => {
         assert.ok(error instanceof DeequError);
