@@ -1,6 +1,6 @@
 import { SqlError } from '../errors.ts';
-import { TABLE_9 } from '../stats/hll-table-9.ts';
-import { type BiasTable, DEFAULT_PRECISION, HyperLogLog } from '../stats/hyperloglog.ts';
+import { BIAS_TABLES } from '../stats/hll-tables.ts';
+import { HyperLogLog } from '../stats/hyperloglog.ts';
 import type { CoMoments, Moments } from '../stats/moments.ts';
 import {
   arrayOf,
@@ -648,27 +648,7 @@ define(['percentile_approx', 'approx_percentile'], {
 });
 
 const DEFAULT_DEVIATION = 0.05;
-/** The estimates of HyperLogLog++ up to which empty registers are counted, from precision 4. */
-const THRESHOLDS = [
-  10, 20, 40, 80, 220, 400, 900, 1800, 3100, 6500, 15_500, 20_000, 50_000, 120_000, 350_000,
-];
 const MAX_PRECISION = 24;
-
-/** The bias grows with the number of registers, so one table serves for all precisions. */
-function biasTable(precision: number): BiasTable | undefined {
-  if (precision === DEFAULT_PRECISION) {
-    return TABLE_9;
-  }
-  const threshold = THRESHOLDS[precision - 4];
-  const scale = 2 ** (precision - DEFAULT_PRECISION);
-  return threshold === undefined
-    ? undefined
-    : {
-        threshold,
-        estimates: TABLE_9.estimates.map((estimate) => estimate * scale),
-        biases: TABLE_9.biases.map((bias) => bias * scale),
-      };
-}
 
 /** The deviation given as a literal; Spark does not take any other constant. */
 function deviationOf(arg: Expression | undefined): number {
@@ -689,7 +669,7 @@ define(['approx_count_distinct'], {
     if (!(precision >= 4 && precision <= MAX_PRECISION)) {
       throw new SqlError('The deviation of approx_count_distinct must be between 0.0003 and 0.39');
     }
-    const table = biasTable(precision);
+    const table = BIAS_TABLES[precision];
     return {
       args: [arg],
       type: LONG,
