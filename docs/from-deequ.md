@@ -70,7 +70,8 @@ The two libraries read each other's files:
 - **States**: `FileSystemStateProvider` uses the binary formats and file names of
   `HdfsStateProvider`, so a job on Spark can save states of big partitions and a Node.js service can
   merge them. States of grouping analyzers are Parquet files and need `parquet-typescript`.
-- **Rulesets**: DQDL text is the same everywhere.
+- **Rulesets**: DQDL text is the same everywhere, and `Range`, `InterquartileRange`, `Skewness`,
+  `Kurtosis` and `ZerosCount` are rules as well.
 
 ## Refinements
 
@@ -94,7 +95,7 @@ Values, names and messages follow Deequ 2.1.0. In some places this package goes 
   repository and filters that select no row. Two checks with the same description are combined.
 - **DQDL rules** always have an outcome. Thresholds apply to all conditions of `ColumnValues`,
   `IsPrimaryKey` checks completeness for every column of the key, and messages use symbols such as
-  `>=`.
+  `>=`. A mistake in a ruleset comes with its line and column.
 - **Row-level schemas** accept NULL in a nullable column that has a minimum, keep fractions of
   seconds and take regular expressions of JavaScript.
 - **States** of a column whose type has changed keep all values, sums of `bigint` columns grow beyond

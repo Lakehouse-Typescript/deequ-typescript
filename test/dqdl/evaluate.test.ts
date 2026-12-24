@@ -50,7 +50,7 @@ describe('arguments', () => {
 });
 
 test('rules that this library cannot evaluate say why', async () => {
-  const history = 'needs the results of earlier runs, which this library does not keep';
+  const history = 'needs the results of earlier runs, which only anomaly checks have';
   const files = 'looks at files, but this library only sees the data';
   for (const [rule, reason] of [
     ['DetectAnomalies "RowCount"', `DetectAnomalies ${history}`],

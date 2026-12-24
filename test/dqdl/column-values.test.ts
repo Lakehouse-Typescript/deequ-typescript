@@ -196,7 +196,7 @@ describe('numbers', () => {
       [
         '>',
         [last],
-        'last(10) needs the results of earlier runs, which this library does not keep',
+        'last(10) needs the results of earlier runs, which only anomaly checks have',
       ],
     ] as [NumberBasedCondition['operator'], NumericOperand[], string][]) {
       const rule = ruleWith(new NumberBasedCondition(operator, operands));

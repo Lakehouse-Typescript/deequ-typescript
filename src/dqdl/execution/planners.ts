@@ -86,7 +86,7 @@ export function planRule(rule: DQRule, context: RuleContext): RulePlan {
   return planner(rule.resolve(context.variables), context);
 }
 
-const NEEDS_HISTORY = 'needs the results of earlier runs, which this library does not keep';
+const NEEDS_HISTORY = 'needs the results of earlier runs, which only anomaly checks have';
 
 /** All functions of DQDL compute something from the results of earlier runs. */
 function checkFunctions({ condition, thresholdCondition }: DQRule): void {
