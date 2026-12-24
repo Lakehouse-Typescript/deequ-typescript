@@ -44,18 +44,21 @@ success ComplianceConstraint(Compliance(paid orders have a price,status <> 'paid
 
 - `result.status` is `'success'`, `'warning'` or `'error'`, the worst status of all checks. A
   failed check has the status of its level.
-- `result.failures` holds the constraints that failed.
+- `result.failures` holds the constraints that failed, each with its `check`.
 - `result.checkResults` maps each check to its results.
 - `checkResultsAsRows()`, `checkResultsAsJson()`, `successMetricsAsRows()` and
   `successMetricsAsJson()` give tables in Deequ's format.
+- `console.log(result)` and `JSON.stringify(result)` show the status, every constraint and all
+  metrics.
 
 An assertion is a function of the metric that returns a boolean. Constraints like `isComplete` that
 come with an assertion of their own accept another one as well.
 
 ## Constraints
 
-Every constraint takes an options object at the end. `where` limits it to some rows, and `hint` is
-added to the message of a failure.
+Every constraint takes an options object at the end. `where` limits it to some rows, which can also
+be written behind it as in Deequ: `.isComplete('email').where("status = 'paid'")`. `hint` is added to
+the message of a failure.
 
 | Size and shape                               | Holds when                                              |
 | -------------------------------------------- | ------------------------------------------------------- |
@@ -71,15 +74,15 @@ added to the message of a failure.
 | Uniqueness                                   |                                                         |
 | -------------------------------------------- | ------------------------------------------------------- |
 | `isUnique(c)`, `areUnique(cs)`, `hasUniqueness(cs, f)` | values occur exactly once                     |
-| `isPrimaryKey(c, ...cs)`                     | values of these columns together occur exactly once     |
+| `isPrimaryKey(cs)`                           | the same; `areComplete(cs)` adds that no part is missing |
 | `hasDistinctness(cs, f)`                     | distinct values, relative to all rows                   |
 | `hasUniqueValueRatio(cs, f)`                 | values that occur once, relative to distinct values     |
-| `hasDuplicateRowCount(f, cs)`                | the number of rows that occur more than once            |
+| `hasDuplicateRowCount(cs, f)`                | the number of rows that occur more than once            |
 | `hasNumberOfDistinctValues(c, f)`, `hasApproxCountDistinct(c, f)` | exact and fast approximate counts  |
 
 | Values                                       |                                                         |
 | -------------------------------------------- | ------------------------------------------------------- |
-| `isContainedIn(c, values)`, `isContainedIn(c, { lower, upper })` | values are in a list or within bounds |
+| `isContainedIn(c, values)`, `isContainedIn(c, { lowerBound, upperBound })` | values are in a list or within bounds |
 | `isNonNegative(c)`, `isPositive(c)`          | numbers are at least, or above, zero                    |
 | `isLessThan(a, b)`, `isLessThanOrEqualTo(a, b)`, `isGreaterThan(a, b)`, `isGreaterThanOrEqualTo(a, b)` | two columns compare as stated in each row |
 | `satisfies(condition, name, f)`              | an SQL condition is true                                |
@@ -98,8 +101,12 @@ added to the message of a failure.
 
 `doesDatasetMatch` compares with another dataset; see [Comparing datasets](comparison.md).
 
-Column names can be quoted with backticks, and names such as `address.city` reach into nested
-objects in [SQL conditions](sql.md).
+Uniqueness, distinctness and entropy look at the rows with a value in at least one of the columns, and
+for patterns a NULL counts as a text without a match.
+
+A column can be a field of a nested object, such as `isComplete('address.city')`. Names with spaces,
+dots or other special characters work as they are; in [SQL conditions](sql.md) they stand in
+backticks.
 
 ## Outcomes for single rows
 
@@ -138,7 +145,7 @@ for (const { name, error } of applicability.failures) {
 ```
 
 ```text
-CompletenessConstraint(Completeness(statuss,None,None)): Input data does not include column statuss!
+CompletenessConstraint(Completeness(statuss,None,None)): Input data does not include column statuss! Did you mean status?
 MeanConstraint(Mean(email,None)): Expected type of column email to be one of (ByteType,ShortType,IntegerType,LongType,FloatType,DoubleType,DecimalType), but found StringType instead!
 ```
 
@@ -163,4 +170,23 @@ console.log(status);
 
 ```text
 success
+```
+
+`Check` without type arguments is a check of any columns, which suits functions that build checks
+from names they are given:
+
+```ts
+function complete(columns: readonly string[]): Check {
+  let check: Check = new Check('error', 'complete');
+  for (const column of columns) {
+    check = check.isComplete(column);
+  }
+  return check;
+}
+
+console.log(complete(['id', 'name']).columns);
+```
+
+```text
+[ 'id', 'name' ]
 ```

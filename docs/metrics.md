@@ -108,7 +108,8 @@ console.log(both.metric(analyzers[0])?.get(), both.metric(analyzers[1])?.get());
 
 With one provider for each partition, `AnalysisRunner.runOnAggregatedStates(schema, analyzers,
 providers)` merges all of them, and `VerificationSuite` has the same method for checks. When a
-partition changes, only its states are computed again.
+partition changes, only its states are computed again. Every provider needs states of the analyzers,
+so that a mistyped folder shows at once; `allowMissingStates: true` takes what there is.
 
 `FileSystemStateProvider` from `deequ-typescript/node` keeps states in files that Deequ on Spark
 reads and writes as well.
@@ -152,9 +153,10 @@ console.log(rows);
 ```
 
 `FileSystemMetricsRepository` from `deequ-typescript/node` keeps the results in a JSON file in
-Deequ's format. For a database, implement `MetricsRepository` with its three methods `save`,
-`loadByKey` and `load`; `serializeAnalysisResults` and `deserializeAnalysisResults` turn results
-into text and back.
+Deequ's format, which covers the metrics that Deequ stores. For a database, implement
+`MetricsRepository` with its three methods `save`, `loadByKey` and `load`; an optional `append` merges
+results in one step when several runs end at the same time. `serializeAnalysisResults` and
+`deserializeAnalysisResults` turn results into text and back.
 
 `reuseExistingResultsForKey(key)` takes metrics from the repository that are already there. The
 history of a metric is also what [anomaly detection](anomalies.md) looks at.

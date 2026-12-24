@@ -120,6 +120,6 @@ for (const condition of ['id >', 'idd > 1', "size(id) > 1"]) {
 Syntax error at line 1, position 4: Unexpected end of input
 id >
     ^
-Cannot resolve the column `idd`. Did you mean one of: id, at, user, tags?
+Cannot resolve the column `idd`. Did you mean `id`?
 Argument 1 of size cannot be of type BIGINT
 ```

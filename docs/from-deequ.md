@@ -75,18 +75,25 @@ Values, names and messages follow Deequ 2.1.0. In some places this package goes 
 
 - **Each constraint stands on its own.** A condition with a mistake or a column of the wrong type
   fails its own constraint, and all others are evaluated as usual.
-- **`where` works everywhere**, also when a single grouping analyzer is computed, and saved states
-  are kept apart by it.
+- **`where` works everywhere**, also when a single grouping analyzer is computed. Saved states are
+  kept apart by it, histograms and data types give shares of the selected rows, and no selected row is
+  a size of 0. A `where` in the options and a `.where()` behind it both apply.
 - **Suggestions describe the data.** `HasMean` suggests the mean and `HasMaxLength` shows the
   length; value lists are quoted properly and hold next to NULLs.
 - **Comparisons compare values**, as SQL does. They support columns with different names, tables
   that consist of keys only, and `subsetCheck` reports the measured ratio.
-- **Row-level results** also cover constraints that count duplicates, and two checks with the same
-  description are combined.
+- **Row-level results** also cover constraints that count duplicates, metrics that come from a
+  repository and filters that select no row. Two checks with the same description are combined.
 - **DQDL rules** always have an outcome. Thresholds apply to all conditions of `ColumnValues`,
   `IsPrimaryKey` checks completeness for every column of the key, and messages use symbols such as
   `>=`.
 - **Row-level schemas** accept NULL in a nullable column that has a minimum.
+- **States** of a column whose type has changed keep all values, sums of `bigint` columns grow beyond
+  64 bits, and `runOnAggregatedStates` asks for a state from every provider.
+- **Fields of nested objects** such as `address.city` can be checked like columns, and an unknown
+  column comes with the name that was probably meant.
+- **`doesDatasetMatch`** says why two datasets cannot be compared, and `isContainedIn` with an empty
+  list allows only NULL.
 - **`CustomSql`** can read other datasets with `tables`.
 - **Results are the same in every run**, including the order of ties and the data behind
   `isCheckApplicableToData`.
