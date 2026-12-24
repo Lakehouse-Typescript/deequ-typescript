@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import type { Dataset } from '../../src/data/dataset.ts';
+import { Dataset } from '../../src/data/dataset.ts';
 import { Distribution } from '../../src/metrics/distribution.ts';
 import type {
   ColumnProfile,
@@ -342,6 +342,25 @@ describe('FractionalCategoricalRangeRule', () => {
       `.isContainedIn("categoricalColumn", ["_b%%__", "'_[a_[]}!@'"], ` +
         `(value) => value >= 0.9, { hint: "It should be above 0.9!" })`,
     ));
+
+  test('writes the values of a numeric column as numbers', async () => {
+    const values = histogram({ 7: [50, 0.5], '-3': [47, 0.47], 12: [3, 0.03] });
+    const codeFor = (isDataTypeInferred: boolean) => {
+      const profile = profileOf({
+        column: 'n',
+        dataType: 'integral',
+        isDataTypeInferred,
+        histogram: values,
+      });
+      return rule.candidate(profile, 100).codeForConstraint;
+    };
+    const rest = `, (value) => value >= 0.93, { hint: "It should be above 0.93!" })`;
+    assert.equal(codeFor(true), `.isContainedIn("n", ["7", "-3"]${rest}`);
+    assert.equal(codeFor(false), `.isContainedIn("n", [7, -3]${rest}`);
+    const data = Dataset.fromRows([{ n: 7 }, { n: -3 }]);
+    const [result] = await resultsOf(data, checkFromCode(codeFor(false)));
+    assert.equal(result.status, 'success');
+  });
 
   test('says how it is configured', () => {
     const wide = new FractionalCategoricalRangeRule({

@@ -237,8 +237,13 @@ function valuesText(values: readonly string[]): string {
   return values.map((value) => `'${value.replaceAll("'", "''")}'`).join(', ');
 }
 
-function valueList(values: readonly string[]): string {
-  return `[${values.map((value) => JSON.stringify(value)).join(', ')}]`;
+/** The values of a column in code, without quotes for a column of numbers. */
+function valueList(profile: ColumnProfile, values: readonly string[]): string {
+  const areNumbers =
+    profile.dataType === 'integral' &&
+    !profile.isDataTypeInferred &&
+    values.every((value) => String(Number(value)) === value);
+  return `[${(areNumbers ? values : values.map((value) => JSON.stringify(value))).join(', ')}]`;
 }
 
 /** How a {@link CategoricalRangeRule} writes its suggestions. */
@@ -276,7 +281,7 @@ export class CategoricalRangeRule extends ConstraintRule {
       currentValue: 'Compliance: 1',
       description,
       suggestingRule: this,
-      codeForConstraint: call('isContainedIn', profile, valueList(values)),
+      codeForConstraint: call('isContainedIn', profile, valueList(profile, values)),
       value: values,
     };
   }
@@ -343,7 +348,7 @@ export class FractionalCategoricalRangeRule extends ConstraintRule {
       codeForConstraint: call(
         'isContainedIn',
         profile,
-        valueList(values),
+        valueList(profile, values),
         `(value) => value >= ${lowerBound}`,
         `{ hint: ${JSON.stringify(hint)} }`,
       ),
