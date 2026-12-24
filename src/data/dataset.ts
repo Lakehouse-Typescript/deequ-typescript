@@ -1,8 +1,11 @@
-import { DeequError, messageOf, require } from '../errors.ts';
+import { DeequError, require, SqlError } from '../errors.ts';
+import type { Expr } from '../sql/ast.ts';
 import { Binder, logical, schemaNames } from '../sql/bind.ts';
+import { widerTypeForTwo } from '../sql/coercion.ts';
 import { compareCells } from '../sql/compare.ts';
 import { findTimeZone, type TimeZone, UTC } from '../sql/datetime.ts';
 import {
+  castTo,
   ColumnReference,
   columnsOf,
   type Expression,
@@ -11,9 +14,9 @@ import {
   selection,
 } from '../sql/expression.ts';
 import { parseExpression, parseSelectItem } from '../sql/parser.ts';
-import type { Expr } from '../sql/ast.ts';
-import { type DataType, NULL } from '../types/data-type.ts';
-import { Schema, type SchemaInput } from '../types/schema.ts';
+import { type DataType, NULL, sqlTypeName } from '../types/data-type.ts';
+import { type RowOf, Schema, type SchemaColumns, type SchemaInput } from '../types/schema.ts';
+import { withSimilarName } from '../types/similar.ts';
 import {
   allOf,
   joinBatches,
@@ -23,31 +26,31 @@ import {
   takeBatch,
   union,
 } from '../vector/batch.ts';
-import {
-  type Batch,
-  type Cell,
-  cellAt,
-  takeRows,
-  type Vector,
-  VectorBuilder,
-} from '../vector/vector.ts';
-import { type CsvOptions, csvNames, CsvReader, CsvTable, csvType } from './csv.ts';
+import { type Batch, type Cell, cellAt, takeRows, type Vector } from '../vector/vector.ts';
+import { CsvColumns, csvSchema, CsvTable } from './csv-table.ts';
+import type { CsvOptions, CsvReader } from './csv.ts';
 import { XorShiftRandom } from './random.ts';
 import {
-  cellConverter,
-  fromCell,
-  inferType,
-  mergeTypes,
-  type ToCell,
-  withoutNullType,
-} from './values.ts';
+  appendRows,
+  BATCH_SIZE,
+  batchSizeOf,
+  buildBatches,
+  checkRow,
+  inferSchema,
+  isIterable,
+  nameOf,
+  rowReaders,
+  RowStream,
+} from './rows.ts';
+import { inferType, mergeTypes, withoutNullType } from './values.ts';
 
 /** The names of the columns of a row type; any string when the row type is not known. */
 export type ColumnName<Row> = Extract<keyof Row, string>;
 
 /** A row whose columns are not known at compile time. */
-export type AnyRow = Record<string, unknown>;
+export type AnyRow = Record<string, any>;
 
+/** How values become a dataset. */
 export interface DatasetOptions {
   /** The types of the columns; without it they are found by looking at every value. */
   readonly schema?: SchemaInput;
@@ -56,8 +59,6 @@ export interface DatasetOptions {
   /** The number of rows that are processed together. Default: 8192. */
   readonly batchSize?: number;
 }
-
-export const BATCH_SIZE = 8192;
 
 /** Opens one pass over the data. Batches may leave out the columns that are not needed. */
 type Source = (needed: Needed) => Iterable<Batch> | AsyncIterable<Batch>;
@@ -93,17 +94,22 @@ export class Dataset<Row extends object = AnyRow> {
     this.#used = used;
   }
 
-  /** Creates a dataset from an array, or any other iterable, of objects. */
+  /**
+   * Creates a dataset from an array, or any other iterable, of objects. Without a `schema`, whole
+   * numbers become BIGINT, other numbers DOUBLE, `Date` TIMESTAMP, arrays ARRAY, `Map` MAP and
+   * objects STRUCT; `undefined` and missing properties are NULL.
+   */
   static fromRows<Row extends object>(
     rows: Iterable<Row>,
     options: DatasetOptions = {},
   ): Dataset<Row> {
+    require(isIterable(rows), `Rows have to be an array or another iterable, not ${nameOf(rows)}`);
     const list = Array.isArray(rows) ? (rows as readonly Row[]) : [...rows];
+    list.forEach(checkRow);
     const schema = options.schema ? Schema.from(options.schema) : inferSchema(list);
     const timeZone = zoneOf(options.timeZone);
-    const batches = buildBatches(schema, list.length, options.batchSize, timeZone, (column) =>
-      rowReader(list, schema.fields[column].name),
-    );
+    const readers = rowReaders(list, schema.fields);
+    const batches = buildBatches(schema, list.length, options.batchSize, timeZone, readers);
     return new Dataset<Row>(schema, () => batches, timeZone);
   }
 
@@ -111,7 +117,7 @@ export class Dataset<Row extends object = AnyRow> {
    * Creates a dataset that reads its rows anew for every pass over the data, so that only one
    * batch of them is in memory at a time.
    * @param read opens the rows, for example a generator function or a database cursor; it is
-   *   called for every pass and has to give the same rows each time
+   *   called for every pass and has to open the same rows each time
    */
   static fromStream<Row extends object>(
     read: () => Iterable<Row> | AsyncIterable<Row>,
@@ -119,12 +125,8 @@ export class Dataset<Row extends object = AnyRow> {
   ): Dataset<Row> {
     const schema = Schema.from(options.schema);
     const timeZone = zoneOf(options.timeZone);
-    const size = batchSizeOf(options.batchSize);
-    return new Dataset<Row>(
-      schema,
-      (needed) => streamBatches(schema, needed, read(), size, timeZone),
-      timeZone,
-    );
+    const stream = new RowStream(read, schema, batchSizeOf(options.batchSize), timeZone);
+    return new Dataset<Row>(schema, (needed) => stream.batches(needed), timeZone);
   }
 
   /** Creates a dataset from one array of values per column. */
@@ -153,46 +155,38 @@ export class Dataset<Row extends object = AnyRow> {
           }),
         );
     const timeZone = zoneOf(options.timeZone);
-    const batches = buildBatches(schema, length, options.batchSize, timeZone, (column) => {
-      const { name } = schema.fields[column];
+    const readers = schema.names.map((name) => {
+      require(Object.hasOwn(columns, name), `There are no values for column ${name}`);
       const values = columns[name];
-      require(values !== undefined, `There are no values for column ${name}`);
-      return (row) => values[row];
+      return (row: number) => values[row];
     });
+    const batches = buildBatches(schema, length, options.batchSize, timeZone, readers);
     return new Dataset(schema, () => batches, timeZone);
   }
 
-  /** Creates a dataset from CSV text. */
-  static fromCsv(text: string, options: CsvOptions & DatasetOptions = {}): Dataset {
-    const records: (string | null)[][] = [];
-    const reader = new CsvReader(options, (record) => records.push(record));
-    reader.push(text);
-    reader.end();
-    const hasHeader = options.header ?? true;
-    const names = csvNames(records[0] ?? [], hasHeader);
-    const first = hasHeader ? 1 : 0;
+  /**
+   * Creates a dataset from CSV text. An object as `schema`, such as `{ id: 'long' }`, also gives
+   * the row type.
+   */
+  static fromCsv<const Columns extends SchemaColumns>(
+    text: string,
+    options: CsvOptions & { readonly schema: Columns },
+  ): Dataset<RowOf<Columns>>;
+  static fromCsv<Row extends object = AnyRow>(text: string, options?: CsvOptions): Dataset<Row>;
+  static fromCsv(text: string, options: CsvOptions = {}): Dataset {
+    const file = 'the CSV text';
     const timeZone = zoneOf(options.timeZone);
     let schema: Schema;
-    if (options.schema) {
-      schema = Schema.from(options.schema);
+    if (options.schema === undefined) {
+      const columns = new CsvColumns(options);
+      readCsv(text, columns.open(file));
+      schema = columns.schema;
     } else {
-      const types = names.map((): DataType => NULL);
-      if (options.inferSchema ?? true) {
-        for (let r = first; r < records.length; r++) {
-          for (let c = 0; c < names.length; c++) {
-            const value = records[r][c] ?? null;
-            types[c] = csvType(types[c], value === options.nullValue ? null : value);
-          }
-        }
-      }
-      schema = new Schema(
-        names.map((name, i) => ({ name, type: withoutNullType(types[i]), nullable: true })),
-      );
+      schema = csvSchema(options.schema);
     }
-    const table = new CsvTable(schema, options, options.batchSize ?? BATCH_SIZE, timeZone);
-    for (let r = first; r < records.length; r++) {
-      table.add(records[r]);
-    }
+    const size = batchSizeOf(options.batchSize);
+    const table = new CsvTable(schema, allOf(schema.fields), options, size, timeZone);
+    readCsv(text, table.open(file));
     table.flush();
     return new Dataset(schema, () => table.ready, timeZone);
   }
@@ -211,7 +205,7 @@ export class Dataset<Row extends object = AnyRow> {
     return new Dataset<Row>(Schema.from(schema), source, zoneOf(options.timeZone));
   }
 
-  /** Accepts a dataset as it is and turns an array of rows into one. */
+  /** Accepts a dataset as it is and turns an array of rows into one, like {@link fromRows}. */
   static from<Row extends object>(data: Dataset<Row> | Iterable<Row>): Dataset<Row> {
     return data instanceof Dataset ? data : Dataset.fromRows(data);
   }
@@ -245,31 +239,43 @@ export class Dataset<Row extends object = AnyRow> {
   }
 
   /** The number of rows. */
-  count(): Promise<number> {
-    this.#count ??= (async () => {
-      let count = 0;
-      for await (const batch of this.#source(new Set())) {
-        count += batch.length;
-      }
-      return count;
-    })();
-    return this.#count;
+  async count(): Promise<number> {
+    this.#count ??= this.#countRows();
+    try {
+      return await this.#count;
+    } catch (error) {
+      this.#count = undefined;
+      throw error;
+    }
   }
 
-  /** Reads everything into objects. */
+  async #countRows(): Promise<number> {
+    let count = 0;
+    for await (const batch of this.#source(new Set())) {
+      count += batch.length;
+    }
+    return count;
+  }
+
+  /**
+   * Reads everything into objects. NULL becomes `null`, a BIGINT a number or, beyond 2^53, a
+   * bigint, a DECIMAL and a DATE a string, a TIMESTAMP a `Date` and a MAP a `Map`.
+   */
   async toRows(): Promise<Row[]> {
     const rows: Row[] = [];
-    const { fields } = this.schema;
     for await (const batch of this.batches(this.#all())) {
-      for (let r = 0; r < batch.length; r++) {
-        const row: Record<string, unknown> = {};
-        for (let c = 0; c < fields.length; c++) {
-          row[fields[c].name] = fromCell(cellAt(batch.vectors[c], r), fields[c].type);
-        }
-        rows.push(row as Row);
-      }
+      appendRows(rows, batch, this.schema.fields);
     }
     return rows;
+  }
+
+  /** Reads one row after the other, with the values of {@link toRows}. */
+  async *[Symbol.asyncIterator](): AsyncGenerator<Row, void, undefined> {
+    for await (const batch of this.batches(this.#all())) {
+      const rows: Row[] = [];
+      appendRows(rows, batch, this.schema.fields);
+      yield* rows;
+    }
   }
 
   /**
@@ -357,8 +363,8 @@ export class Dataset<Row extends object = AnyRow> {
     return this.project(
       expressions.flatMap((text) => {
         const item = parseSelectItem(text, this.timeZone);
-        if (item.kind === 'star' && item.qualifier.length === 0) {
-          return this.#columns();
+        if (item.kind === 'star') {
+          return item.qualifier.length === 0 ? this.#columns() : this.#fields(item.qualifier);
         }
         const expression = binder.bind(item);
         const name =
@@ -397,6 +403,19 @@ export class Dataset<Row extends object = AnyRow> {
     });
   }
 
+  /** The fields of a struct as columns. */
+  #fields(parts: readonly string[]): { name: string; expression: Expression }[] {
+    const base: Expr = { kind: 'column', parts };
+    const { type } = this.bind(base);
+    if (type.name !== 'struct') {
+      throw new SqlError(`${parts.join('.')}.* needs a struct, not ${sqlTypeName(type)}`);
+    }
+    return type.fields.map(({ name }) => ({
+      name,
+      expression: this.bind({ kind: 'field', base, name }),
+    }));
+  }
+
   /** All columns as they are. */
   #columns(): { name: string; expression: Expression }[] {
     return this.schema.names.map((name, i) => ({ name, expression: this.column(i) }));
@@ -433,19 +452,35 @@ export class Dataset<Row extends object = AnyRow> {
   /** Leaves out columns; names that do not exist are ignored. */
   drop<Name extends string>(...names: Name[]): Dataset<Omit<Row, Name>> {
     const dropped = new Set(names.map((name) => this.schema.indexOf(name)));
-    const kept = this.schema.names.filter((_, i) => !dropped.has(i));
-    return this.select(...(kept as ColumnName<Row>[])) as unknown as Dataset<Omit<Row, Name>>;
+    const kept = this.#columns().filter((_, i) => !dropped.has(i));
+    return this.project(kept) as unknown as Dataset<Omit<Row, Name>>;
   }
 
-  /** The rows of this dataset followed by those of another with the same columns. */
+  /**
+   * The rows of this dataset followed by those of another, column by column. The names are the
+   * ones of this dataset; columns of different types get a type that holds the values of both.
+   */
   union(other: Dataset<Row>): Dataset<Row> {
-    const fits =
-      this.schema.length === other.schema.length &&
-      this.schema.fields.every((f, i) => f.type.name === other.schema.fields[i].type.name);
-    require(fits, `Cannot unite columns (${this.schema}) with columns (${other.schema})`);
-    const sources = [this.#source, other.#source];
+    const [left, right] = [this.schema, other.schema];
+    require(
+      left.length === right.length,
+      `Cannot unite ${left.length} columns (${left}) with ${right.length} columns (${right})`,
+    );
+    const schema = new Schema(
+      left.fields.map(({ name, type, nullable }, i) => {
+        const field = right.fields[i];
+        const common = widerTypeForTwo(type, field.type);
+        require(
+          common !== undefined,
+          `Cannot unite column ${name} of type ${sqlTypeName(type)} with column ${field.name} ` +
+            `of type ${sqlTypeName(field.type)}`,
+        );
+        return { name, type: common, nullable: nullable || field.nullable };
+      }),
+    );
+    const sources = [this.#withTypes(schema).#source, other.#withTypes(schema).#source];
     return new Dataset<Row>(
-      this.schema,
+      schema,
       async function* (needed) {
         for (const source of sources) {
           yield* source(needed);
@@ -455,19 +490,36 @@ export class Dataset<Row extends object = AnyRow> {
     );
   }
 
+  /** The same columns cast to the types of another schema. */
+  #withTypes({ fields }: Schema): Dataset<Row> {
+    const columns = this.#columns().map(({ name, expression }, i) => ({
+      name,
+      expression: castTo(expression, fields[i].type, this.timeZone),
+    }));
+    const isSame = columns.every(({ expression }) => expression instanceof ColumnReference);
+    return isSame ? this : (this.project(columns) as unknown as Dataset<Row>);
+  }
+
   /** At most the first `count` rows. */
   limit(count: number): Dataset<Row> {
+    require(
+      Number.isInteger(count) && count >= 0,
+      `The limit has to be a whole number of rows, not ${count}`,
+    );
     const source = this.#source;
     return new Dataset<Row>(
       this.schema,
       async function* (needed) {
         let left = count;
+        if (left === 0) {
+          return;
+        }
         for await (const batch of source(needed)) {
+          yield sliceBatch(batch, 0, left);
+          left -= batch.length;
           if (left <= 0) {
             return;
           }
-          yield batch.length <= left ? batch : sliceBatch(batch, 0, left);
-          left -= batch.length;
         }
       },
       this.timeZone,
@@ -492,8 +544,12 @@ export class Dataset<Row extends object = AnyRow> {
     seed: number | bigint = Math.floor(Math.random() * 2 ** 53),
   ): Promise<Dataset<Row>[]> {
     require(
-      weights.every((weight) => weight >= 0),
+      weights.every((weight) => weight >= 0 && weight < Number.POSITIVE_INFINITY),
       `Weights must be nonnegative, but got [${weights.join(',')}]`,
+    );
+    require(
+      typeof seed === 'bigint' || Number.isInteger(seed),
+      `The seed has to be a whole number, not ${seed}`,
     );
     const sum = weights.reduce((a, b) => a + b, 0);
     require(sum > 0, `Sum of weights must be positive, but got [${weights.join(',')}]`);
@@ -548,7 +604,8 @@ export class Dataset<Row extends object = AnyRow> {
   #indexOf(name: string): number {
     const index = this.schema.indexOf(name);
     if (index < 0) {
-      throw new DeequError('NO_SUCH_COLUMN', `Input data does not include column ${name}!`);
+      const message = `Input data does not include column ${name}!`;
+      throw new DeequError('NO_SUCH_COLUMN', withSimilarName(message, name, this.schema.names));
     }
     return index;
   }
@@ -563,114 +620,9 @@ export function zoneOf(id: string | undefined): TimeZone {
   return zone;
 }
 
-function inferSchema(rows: readonly object[]): Schema {
-  const types = new Map<string, DataType>();
-  for (const row of rows) {
-    for (const name in row) {
-      const found = inferType((row as Record<string, unknown>)[name]);
-      const known = types.get(name);
-      if (known === undefined || known !== found) {
-        types.set(name, known === undefined ? found : mergeTypes(known, found));
-      }
-    }
-  }
-  return new Schema(
-    [...types].map(([name, type]) => ({ name, type: withoutNullType(type), nullable: true })),
-  );
-}
-
-/** Reads a column from objects, whose keys the schema may spell in another case. */
-function rowReader(rows: readonly object[], name: string): Reader {
-  const first = rows[0] ?? {};
-  const folded = name.toLowerCase();
-  const key =
-    name in first
-      ? name
-      : (Object.keys(first).find((other) => other.toLowerCase() === folded) ?? name);
-  return (row) => (rows[row] as Record<string, unknown>)[key];
-}
-
-/** Reads the value of a row, for one column. */
-type Reader = (row: number) => unknown;
-
-function buildBatches(
-  schema: Schema,
-  length: number,
-  batchSize: number | undefined,
-  timeZone: TimeZone,
-  reader: (column: number) => Reader,
-): Batch[] {
-  const size = batchSizeOf(batchSize);
-  const converters = schema.fields.map(({ type }) => cellConverter(type, timeZone));
-  const readers = schema.fields.map((_, column) => reader(column));
-  const all = allOf(schema.fields);
-  const batches: Batch[] = [];
-  for (let start = 0; start < length; start += size) {
-    const end = Math.min(length, start + size);
-    batches.push(buildBatch(schema, all, converters, readers, start, end));
-  }
-  return batches;
-}
-
-function batchSizeOf(batchSize = BATCH_SIZE): number {
-  require(Number.isInteger(batchSize) && batchSize > 0, 'batchSize must be a positive integer');
-  return batchSize;
-}
-
-/** Converts the rows from `start` up to `end`; `offset` only shows in messages. */
-function buildBatch(
-  schema: Schema,
-  needed: Needed,
-  converters: readonly ToCell[],
-  readers: readonly Reader[],
-  start: number,
-  end: number,
-  offset = 0,
-): Batch {
-  const vectors: Vector[] = [];
-  for (const column of needed) {
-    const { name, type } = schema.fields[column];
-    const [read, convert] = [readers[column], converters[column]];
-    const builder = new VectorBuilder(type, end - start);
-    let row = start;
-    try {
-      for (; row < end; row++) {
-        builder.append(convert(read(row)));
-      }
-    } catch (error) {
-      const message = `Column ${name}, row ${offset + row}: ${messageOf(error)}`;
-      throw new DeequError('INVALID_DATA', message, { cause: error });
-    }
-    vectors[column] = builder.build();
-  }
-  return { length: end - start, vectors };
-}
-
-async function* streamBatches<Row extends object>(
-  schema: Schema,
-  needed: Needed,
-  rows: Iterable<Row> | AsyncIterable<Row>,
-  size: number,
-  timeZone: TimeZone,
-): AsyncGenerator<Batch, void, undefined> {
-  const converters = schema.fields.map(({ type }) => cellConverter(type, timeZone));
-  let part: Row[] = [];
-  let offset = 0;
-  const flush = (): Batch => {
-    const readers = schema.fields.map(({ name }) => rowReader(part, name));
-    const batch = buildBatch(schema, needed, converters, readers, 0, part.length, offset);
-    offset += part.length;
-    part = [];
-    return batch;
-  };
-  for await (const row of rows) {
-    if (part.push(row) === size) {
-      yield flush();
-    }
-  }
-  if (part.length > 0) {
-    yield flush();
-  }
+function readCsv(text: string, reader: CsvReader): void {
+  reader.push(text);
+  reader.end();
 }
 
 /** The positions of the rows in ascending order of all columns but maps. */

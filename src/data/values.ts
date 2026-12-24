@@ -253,9 +253,13 @@ function valueConverter(type: DataType, zone: TimeZone): ToCell {
   }
 }
 
-function describe(value: unknown): string {
+/** How messages show a value. */
+export function describe(value: unknown): string {
+  if (value === null || value === undefined) {
+    return String(value);
+  }
   const text = typeof value === 'string' ? `'${value}'` : textOf(value);
-  return `${text.length > 60 ? `${text.slice(0, 60)}...` : text} (${value === null ? 'null' : typeof value})`;
+  return `${text.length > 60 ? `${text.slice(0, 60)}...` : text} (${typeof value})`;
 }
 
 function textOf(value: unknown): string {

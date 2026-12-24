@@ -83,6 +83,78 @@ describe('values of a schema', () => {
   });
 });
 
+describe('rows', () => {
+  it('may spell a name in another case each', async () => {
+    const rows = [{ id: 1 }, { ID: 2 }, { Id: 3, name: 'x' }];
+    const expected = [
+      { id: 1, name: null },
+      { id: 2, name: null },
+      { id: 3, name: 'x' },
+    ];
+    const schema = 'id int, name string';
+    assert.deepEqual(await Dataset.fromRows<object>(rows, { schema }).toRows(), expected);
+    const stream = Dataset.fromStream<object>(() => rows, { schema, batchSize: 1 });
+    assert.deepEqual(await stream.toRows(), expected);
+  });
+
+  it('can have the names of what all objects inherit', async () => {
+    const schema = 'constructor string, toString string';
+    assert.deepEqual(
+      await Dataset.fromRows<object>([{ constructor: 'a' }, {}], { schema }).toRows(),
+      [
+        { constructor: 'a', toString: null },
+        { constructor: null, toString: null },
+      ],
+    );
+  });
+
+  it('can be objects of a class with getters', async () => {
+    class Order {
+      get id(): number {
+        return 7;
+      }
+    }
+    const data = Dataset.fromRows([new Order()], { schema: { id: 'int' } });
+    assert.deepEqual(await data.toRows(), [{ id: 7 }]);
+  });
+
+  it('have to be objects', async () => {
+    const shape = "but rows are objects like { id: 1, name: 'x' }";
+    for (const [rows, what] of [
+      [[1, 2], 'Row 0 is 1 (number)'],
+      [[{ id: 1 }, null], 'Row 1 is null'],
+      [[{ id: 1 }, [2]], 'Row 1 is an array'],
+      ['ab', "Row 0 is 'a' (string)"],
+    ] as const) {
+      const message = `${what}, ${shape}`;
+      assert.throws(() => Dataset.fromRows(rows as never), { code: 'INVALID_DATA', message });
+      const stream = Dataset.fromStream(() => rows as never, { schema: 'id int' });
+      await assert.rejects(stream.count(), { code: 'INVALID_DATA', message });
+    }
+  });
+
+  it('have to be in an array or another iterable', () => {
+    for (const [rows, what] of [
+      [Promise.resolve(items), 'a Promise; await it first'],
+      [{ id: 1 }, 'an object'],
+      [undefined, 'undefined'],
+    ] as const) {
+      assert.throws(() => Dataset.from(rows as never), {
+        code: 'INVALID_ARGUMENT',
+        message: `Rows have to be an array or another iterable, not ${what}`,
+      });
+    }
+  });
+
+  it('can be read one after the other', async () => {
+    const ids: number[] = [];
+    for await (const { id } of Dataset.fromRows(items, { batchSize: 2 })) {
+      ids.push(id);
+    }
+    assert.deepEqual(ids, [1, 2, 3]);
+  });
+});
+
 describe('columns', () => {
   it('can be given as arrays', async () => {
     const data = Dataset.fromColumns({ id: Int32Array.of(1, 2), name: ['a', null] });
@@ -149,7 +221,49 @@ describe('streams', () => {
   });
 
   it('with no rows are empty', async () => {
-    assert.equal(await Dataset.fromStream(() => [], { schema }).count(), 0);
+    const data = Dataset.fromStream(() => [], { schema });
+    assert.deepEqual([await data.count(), await data.toRows()], [0, []]);
+  });
+
+  it('that are used up are an error', async () => {
+    const generator = items.values();
+    const wrapped = items.values();
+    for (const open of [() => generator, () => ({ [Symbol.iterator]: () => wrapped })]) {
+      const data = Dataset.fromStream(open, { schema });
+      assert.deepEqual(await data.toRows(), items);
+      await assert.rejects(data.count(), fails('INVALID_DATA', /rows of Dataset.fromStream are used up/));
+    }
+    const array = Dataset.fromStream(() => items, { schema });
+    assert.deepEqual([await array.count(), await array.toRows()], [3, items]);
+  });
+
+  it('need a function that returns rows', async () => {
+    assert.throws(
+      () => Dataset.fromStream(items as never, { schema }),
+      fails('INVALID_ARGUMENT', /needs a function that opens the rows/),
+    );
+    const data = Dataset.fromStream((async () => items) as never, { schema });
+    await assert.rejects(data.count(), {
+      code: 'INVALID_ARGUMENT',
+      message:
+        'The function given to Dataset.fromStream has to return rows, not a Promise; await it first',
+    });
+  });
+
+  it('can be counted again after an error', async () => {
+    let passes = 0;
+    const data = Dataset.fromStream(
+      function* () {
+        passes += 1;
+        if (passes === 1) {
+          throw new Error('offline');
+        }
+        yield* items;
+      },
+      { schema },
+    );
+    await assert.rejects(data.count(), /offline/);
+    assert.deepEqual([await data.count(), await data.count(), passes], [3, 3, 2]);
   });
 });
 
@@ -165,7 +279,15 @@ describe('transformations', () => {
   it('select and drop choose columns', async () => {
     assert.deepEqual(await data.select('name').limit(1).toRows(), [{ name: 'a' }]);
     assert.deepEqual(data.drop('name', 'other').columns, ['id']);
-    assert.throws(() => data.select('nope' as 'id'), fails('NO_SUCH_COLUMN', /nope/));
+    assert.throws(() => data.select('nam' as 'id'), {
+      code: 'NO_SUCH_COLUMN',
+      message: 'Input data does not include column nam! Did you mean `name`?',
+    });
+  });
+
+  it('drop keeps columns whose names only differ in case', () => {
+    const twice = Dataset.fromRows([{ id: 1, ID: 2, name: 'x' }]);
+    assert.deepEqual(twice.drop('name').columns, ['id', 'ID']);
   });
 
   it('withColumn adds or replaces a column', async () => {
@@ -181,6 +303,19 @@ describe('transformations', () => {
     ]);
   });
 
+  it('selectExpr takes the fields of a struct', async () => {
+    const nested = Dataset.fromRows([{ id: 1, s: { a: 1, t: { b: 'x' } } }, { id: 2, s: null }]);
+    assert.deepEqual(await nested.selectExpr('id', 's.*', 's.t.*').toRows(), [
+      { id: 1, a: 1, t: { b: 'x' }, b: 'x' },
+      { id: 2, a: null, t: null, b: null },
+    ]);
+    assert.throws(() => nested.selectExpr('id.*'), {
+      code: 'INVALID_SQL',
+      message: 'id.* needs a struct, not BIGINT',
+    });
+    assert.throws(() => nested.selectExpr('x.*'), fails('INVALID_SQL', /x/));
+  });
+
   it('a star stands for all columns in functions', async () => {
     const texts = await data.selectExpr("concat_ws('-', *) AS text").toRows();
     assert.deepEqual(texts, [{ text: '1-a' }, { text: '2' }, { text: '3-c' }]);
@@ -190,14 +325,63 @@ describe('transformations', () => {
     assert.equal(await data.union(data).count(), 6);
     assert.throws(
       () => data.union(data.select('id') as never),
-      fails('INVALID_ARGUMENT', /Cannot unite/),
+      fails('INVALID_ARGUMENT', /^Cannot unite 2 columns \(.*\) with 1 columns \(id BIGINT\)$/),
     );
+  });
+
+  it('union finds a type for the values of both', async () => {
+    const one = Dataset.fromRows([{ n: 1, d: '1.5', at: '2024-01-05', s: { a: 1 }, v: null }], {
+      schema: 'n int, d decimal(3,1), at date, s struct<a: int>, v string',
+    });
+    const other = Dataset.fromRows(
+      [{ x: 2n ** 60n, y: '12.345', z: new Date(0), s: { A: 2.5 }, v: 7 }],
+      { schema: 'x bigint, y decimal(6,3), z timestamp, s struct<A: double>, v int' },
+    );
+    const both = one.union(other as never);
+    assert.equal(
+      String(both.schema),
+      'n BIGINT, d DECIMAL(6,3), at TIMESTAMP, s STRUCT<a: DOUBLE>, v STRING',
+    );
+    assert.deepEqual(await both.toRows(), [
+      { n: 1, d: '1.500', at: new Date('2024-01-05'), s: { a: 1 }, v: null },
+      { n: 2n ** 60n, d: '12.345', at: new Date(0), s: { a: 2.5 }, v: '7' },
+    ]);
+    assert.deepEqual(await both.select('v').toRows(), [{ v: null }, { v: '7' }]);
+  });
+
+  it('union needs structs with the same fields', () => {
+    const struct = (schema: string) => Dataset.fromRows([], { schema });
+    assert.throws(() => struct('s struct<a: int>').union(struct('t struct<b: int>')), {
+      code: 'INVALID_ARGUMENT',
+      message:
+        'Cannot unite column s of type STRUCT<a: INT> with column t of type STRUCT<b: INT>',
+    });
   });
 
   it('limit cuts within a batch', async () => {
     assert.deepEqual(await data.limit(3).toRows(), items);
     assert.equal(await data.limit(1).count(), 1);
     assert.equal(await data.limit(0).count(), 0);
+    assert.throws(() => data.limit(1.5), {
+      code: 'INVALID_ARGUMENT',
+      message: 'The limit has to be a whole number of rows, not 1.5',
+    });
+    assert.throws(() => data.limit(-1), fails('INVALID_ARGUMENT', /not -1/));
+  });
+
+  it('limit reads no more than it needs', async () => {
+    let read = 0;
+    const source = Dataset.fromStream(
+      function* () {
+        for (const item of items) {
+          read += 1;
+          yield item;
+        }
+      },
+      { schema: 'id int, name string', batchSize: 1 },
+    );
+    assert.equal(await source.limit(2).count(), 2);
+    assert.equal(read, 2);
   });
 
   it('cache reads the source once', async () => {
@@ -270,6 +454,11 @@ describe('randomSplit', () => {
   it('refuses impossible weights', async () => {
     await assert.rejects(data.randomSplit([-1, 2]), fails('INVALID_ARGUMENT', /nonnegative/));
     await assert.rejects(data.randomSplit([0]), fails('INVALID_ARGUMENT', /positive/));
+    await assert.rejects(data.randomSplit([1, Infinity]), fails('INVALID_ARGUMENT', /Infinity/));
+    await assert.rejects(data.randomSplit([1], 1.5), {
+      code: 'INVALID_ARGUMENT',
+      message: 'The seed has to be a whole number, not 1.5',
+    });
   });
 });
 

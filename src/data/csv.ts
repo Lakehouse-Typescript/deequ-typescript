@@ -1,22 +1,8 @@
-import { DeequError } from '../errors.ts';
-import { castCell, parseDouble } from '../sql/cast.ts';
-import { parseDate, parseTimestampText, type TimeZone, UTC } from '../sql/datetime.ts';
-import {
-  BOOLEAN,
-  type DataType,
-  DATE,
-  DOUBLE,
-  INTEGER,
-  LONG,
-  NULL,
-  STRING,
-  TIMESTAMP,
-} from '../types/data-type.ts';
-import { Schema, type SchemaInput } from '../types/schema.ts';
-import { allOf, type Needed } from '../vector/batch.ts';
-import { type Batch, VectorBuilder } from '../vector/vector.ts';
+import { DeequError, require } from '../errors.ts';
+import type { DatasetOptions } from './dataset.ts';
 
-export interface CsvOptions {
+/** How to read CSV text. */
+export interface CsvOptions extends DatasetOptions {
   /** Whether the first line holds the column names. Default: true. */
   readonly header?: boolean;
   /** The character between two values. Default: a comma. */
@@ -27,254 +13,214 @@ export interface CsvOptions {
   readonly escape?: string;
   /** The text that stands for NULL. Default: nothing between two delimiters. */
   readonly nullValue?: string;
-  /** The columns; without it the types are found by reading the values. */
-  readonly schema?: SchemaInput;
   /** Set to false to read every column as a string when there is no `schema`. Default: true. */
   readonly inferSchema?: boolean;
-  /** The time zone of timestamps without one. Default: UTC. */
-  readonly timeZone?: string;
+  /**
+   * What happens to a value that does not fit the type of its column, and to a row with too few or
+   * too many values. `'failfast'`, the default, throws an error that names the line. `'permissive'`
+   * reads NULL for the value, fills up short rows with NULL and cuts off long ones, as Spark does.
+   */
+  readonly mode?: 'failfast' | 'permissive';
 }
+
+/** The values of one row. */
+export type CsvRecord = readonly (string | null)[];
+
+const LINE_FEED = 10;
+const CARRIAGE_RETURN = 13;
+const BLANK = 32;
 
 /** Splits CSV text that arrives in pieces into records. */
 export class CsvReader {
-  readonly #delimiter: string;
+  readonly #name: string;
+  readonly #emit: (record: CsvRecord, line: number) => void;
+  readonly #delimiter: number;
+  /** Empty when there is none, as is the escape character. */
   readonly #quote: string;
   readonly #escape: string;
-  readonly #emit: (record: (string | null)[]) => void;
-  #text = '';
+  /** The end of the last piece if it cannot be read without the next one. */
+  #rest = '';
   #record: (string | null)[] = [];
+  /** The beginning of a value that goes on in the next piece. */
+  #begun = '';
+  /** The line in which the value began whose quotes are open; zero outside of quotes. */
+  #quotedSince = 0;
+  /** The line in which the record starts, and the line breaks in it so far. */
+  #line = 1;
+  #breaks = 0;
   #isFirst = true;
+  #skipsLineFeed = false;
+  /** The next escape character in the current piece, so that it is searched for only once. */
+  #escapeAt = -1;
 
-  constructor(options: CsvOptions, emit: (record: (string | null)[]) => void) {
-    this.#delimiter = options.delimiter ?? ',';
-    this.#quote = options.quote ?? '"';
-    this.#escape = options.escape ?? '\\';
+  /** `name` stands for the text in messages. */
+  constructor(
+    options: CsvOptions,
+    name: string,
+    emit: (record: CsvRecord, line: number) => void,
+  ) {
+    const { delimiter = ',', quote = '"', escape = '\\' } = options;
+    require(
+      delimiter.length === 1 && quote.length <= 1 && escape.length <= 1,
+      'The delimiter, quote and escape of a CSV file are single characters',
+    );
+    this.#name = name;
     this.#emit = emit;
-    if (this.#delimiter.length !== 1 || this.#quote.length > 1 || this.#escape.length > 1) {
+    this.#delimiter = delimiter.charCodeAt(0);
+    this.#quote = quote;
+    this.#escape = escape === quote ? '' : escape;
+  }
+
+  push(piece: string): void {
+    const text = this.#rest + piece;
+    const { length } = text;
+    if (length === 0) {
+      return;
+    }
+    let at = 0;
+    if (this.#isFirst) {
+      this.#isFirst = false;
+      at = text.charCodeAt(0) === 0xfeff ? 1 : 0;
+    } else if (this.#skipsLineFeed && text.charCodeAt(0) === LINE_FEED) {
+      at = 1;
+    }
+    this.#skipsLineFeed = false;
+    this.#rest = '';
+    this.#escapeAt = -1;
+    while (at < length) {
+      if (this.#quotedSince > 0) {
+        at = this.#quoted(text, at);
+      } else if (this.#begun === '' && text[at] === this.#quote) {
+        this.#quotedSince = this.#line + this.#breaks;
+        at = this.#quoted(text, at + 1);
+      } else {
+        at = this.#unquoted(text, at);
+      }
+    }
+  }
+
+  end(): void {
+    if (this.#record.length > 0 || this.#begun !== '' || this.#rest !== '') {
+      this.push('\n');
+    }
+    if (this.#quotedSince > 0) {
       throw new DeequError(
-        'INVALID_ARGUMENT',
-        'The delimiter, quote and escape of a CSV file are single characters',
+        'INVALID_DATA',
+        `The quote in line ${this.#quotedSince} of ${this.#name} is never closed`,
       );
     }
   }
 
-  push(text: string): void {
-    this.#text += text;
-    if (this.#isFirst && this.#text.length > 0) {
-      this.#text = this.#text.replace(/^\ufeff/, '');
-      this.#isFirst = false;
-    }
-    this.#parse(false);
-  }
-
-  end(): void {
-    this.#parse(true);
-  }
-
-  #parse(isEnd: boolean): void {
-    const text = this.#text;
+  /** Reads a value up to its end and gives the place behind the delimiter or line break. */
+  #unquoted(text: string, start: number): number {
     const { length } = text;
-    let recordStart = 0;
-    let at = 0;
-    this.#record = [];
-    while (at < length) {
-      const field = this.#field(text, at, isEnd);
-      if (field === undefined) {
+    const delimiter = this.#delimiter;
+    let end = start;
+    for (; end < length; end++) {
+      const code = text.charCodeAt(end);
+      if (code === delimiter || code === LINE_FEED || code === CARRIAGE_RETURN) {
         break;
       }
-      this.#record.push(field.value);
-      at = field.end;
-      if (at < length && text[at] === this.#delimiter) {
-        at++;
-        if (at === length) {
-          if (!isEnd) {
-            break;
-          }
-          this.#record.push(null);
-        } else {
-          continue;
-        }
-      } else if (at < length) {
-        if (text[at] === '\r') {
-          if (at + 1 === length && !isEnd) {
-            break;
-          }
-          at += text[at + 1] === '\n' ? 2 : 1;
-        } else {
-          at++;
-        }
-      } else if (!isEnd) {
-        break;
+    }
+    if (end === length) {
+      this.#begun += text.slice(start);
+      return length;
+    }
+    if (this.#begun !== '') {
+      this.#record.push(this.#begun + text.slice(start, end));
+      this.#begun = '';
+    } else {
+      this.#record.push(end === start ? null : text.slice(start, end));
+    }
+    return this.#next(text, end);
+  }
+
+  /** Goes on in quotes. A value whose quotes end before it does keeps them, as in Spark. */
+  #quoted(text: string, start: number): number {
+    const { length } = text;
+    let value = this.#begun;
+    let from = start;
+    let at = start;
+    let quoteAt = -1;
+    for (;;) {
+      if (quoteAt < at) {
+        quoteAt = find(this.#quote, text, at);
       }
-      this.#finish();
-      recordStart = at;
-    }
-    this.#text = text.slice(recordStart);
-    if (isEnd) {
-      this.#text = '';
-    }
-  }
-
-  #finish(): void {
-    const record = this.#record;
-    this.#record = [];
-    if (record.length > 1 || record[0] !== null) {
-      this.#emit(record);
-    }
-  }
-
-  /** Reads one value; undefined when its end has not arrived yet. */
-  #field(
-    text: string,
-    start: number,
-    isEnd: boolean,
-  ): { value: string | null; end: number } | undefined {
-    const isEndOfField = (at: number) =>
-      at >= text.length || text[at] === this.#delimiter || text[at] === '\n' || text[at] === '\r';
-    if (this.#quote === '' || text[start] !== this.#quote) {
-      let end = start;
-      while (!isEndOfField(end)) {
-        end++;
+      if (this.#escapeAt < at) {
+        this.#escapeAt = find(this.#escape, text, at);
       }
-      return end === text.length && !isEnd
-        ? undefined
-        : { value: end === start ? null : text.slice(start, end), end };
-    }
-    let value = '';
-    let from = start + 1;
-    for (let at = start + 1; at < text.length; at++) {
-      const char = text[at];
-      if (char === this.#quote) {
-        if (text[at + 1] === this.#quote) {
-          value += text.slice(from, at + 1);
-          at++;
-          from = at + 1;
-        } else if (at + 1 === text.length && !isEnd) {
-          return undefined;
-        } else {
-          value += text.slice(from, at);
-          let end = at + 1;
-          while (!isEndOfField(end)) {
-            end++;
-          }
-          return { value: value + text.slice(at + 1, end), end };
-        }
-      } else if (char === this.#escape && text[at + 1] === this.#quote) {
-        value += text.slice(from, at) + this.#quote;
-        at++;
-        from = at + 1;
+      const found = Math.min(quoteAt, this.#escapeAt);
+      if (found + 1 >= length) {
+        this.#begun = value + this.#countBreaks(text.slice(from, found));
+        this.#rest = text.slice(found);
+        return length;
       }
-    }
-    if (!isEnd) {
-      return undefined;
-    }
-    throw new DeequError('INVALID_DATA', 'The CSV text ends inside a quoted value');
-  }
-}
-
-const TYPE_ORDER = [NULL, INTEGER, LONG, DOUBLE] as const;
-
-/** The type of one CSV value, given the type of the values before it. */
-export function csvType(known: DataType, text: string | null): DataType {
-  if (text === null || known === STRING) {
-    return known;
-  }
-  const found = csvValueType(text);
-  if (known === NULL || known === found) {
-    return found;
-  }
-  const [a, b] = [TYPE_ORDER.indexOf(known as never), TYPE_ORDER.indexOf(found as never)];
-  if (a > 0 && b > 0) {
-    return TYPE_ORDER[Math.max(a, b)];
-  }
-  const isTime = (type: DataType) => type === DATE || type === TIMESTAMP;
-  return isTime(known) && isTime(found) ? TIMESTAMP : STRING;
-}
-
-function csvValueType(text: string): DataType {
-  if (/^[+-]?\d+$/.test(text)) {
-    const value = BigInt(text);
-    if (BigInt.asIntN(32, value) === value) {
-      return INTEGER;
-    }
-    return BigInt.asIntN(64, value) === value ? LONG : DOUBLE;
-  }
-  if (parseDouble(text) !== null && text.trim() === text) {
-    return DOUBLE;
-  }
-  if (/^\d{4}-\d{2}-\d{2}$/.test(text) && parseDate(text) !== null) {
-    return DATE;
-  }
-  if (/^\d{4}-\d{2}-\d{2}[ T]/.test(text) && parseTimestampText(text) !== null) {
-    return TIMESTAMP;
-  }
-  return /^(true|false)$/i.test(text) ? BOOLEAN : STRING;
-}
-
-/** Turns CSV records into batches, once the columns are known. */
-export class CsvTable {
-  readonly schema: Schema;
-  readonly #zone: TimeZone;
-  readonly #nullValue: string | undefined;
-  readonly #batchSize: number;
-  readonly #columns: readonly number[];
-  #builders: VectorBuilder[] = [];
-  #length = 0;
-  readonly ready: Batch[] = [];
-
-  constructor(
-    schema: Schema,
-    options: CsvOptions,
-    batchSize: number,
-    zone: TimeZone = UTC,
-    needed: Needed = allOf(schema.fields),
-  ) {
-    this.schema = schema;
-    this.#columns = [...needed];
-    this.#zone = zone;
-    this.#nullValue = options.nullValue;
-    this.#batchSize = batchSize;
-    this.#builders = this.#newBuilders();
-  }
-
-  /** A builder for every needed column; the places of the others are empty. */
-  #newBuilders(): VectorBuilder[] {
-    const builders: VectorBuilder[] = [];
-    for (const i of this.#columns) {
-      builders[i] = new VectorBuilder(this.schema.fields[i].type, this.#batchSize);
-    }
-    return builders;
-  }
-
-  add(record: readonly (string | null)[]): void {
-    const { fields } = this.schema;
-    for (const i of this.#columns) {
-      const text = record[i] ?? null;
-      const { type } = fields[i];
-      if (text === null || text === this.#nullValue) {
-        this.#builders[i].append(null);
+      const next = text[found + 1];
+      if (next === this.#quote || (found < quoteAt && next === this.#escape)) {
+        value += this.#countBreaks(text.slice(from, found)) + next;
+        at = found + 2;
+        from = at;
+      } else if (found < quoteAt) {
+        at = found + 1;
       } else {
-        this.#builders[i].append(
-          type.name === 'string' ? text : castCell(text, STRING, type, this.#zone),
-        );
+        break;
       }
     }
-    if (++this.#length === this.#batchSize) {
-      this.flush();
+    let end = quoteAt + 1;
+    while (end < length && text.charCodeAt(end) <= BLANK && !this.#isEnd(text.charCodeAt(end))) {
+      end++;
     }
+    value += this.#countBreaks(text.slice(from, quoteAt));
+    if (end === length) {
+      this.#begun = value;
+      this.#rest = text.slice(quoteAt);
+      return length;
+    }
+    this.#quotedSince = 0;
+    if (this.#isEnd(text.charCodeAt(end))) {
+      this.#begun = '';
+      this.#record.push(value);
+      return this.#next(text, end);
+    }
+    this.#begun = this.#quote + value + this.#quote;
+    return quoteAt + 1;
   }
 
-  flush(): void {
-    const length = this.#length;
-    if (length > 0) {
-      this.ready.push({ length, vectors: this.#builders.map((builder) => builder.build()) });
-      this.#builders = this.#newBuilders();
-      this.#length = 0;
+  #countBreaks(text: string): string {
+    for (let at = text.indexOf('\n'); at >= 0; at = text.indexOf('\n', at + 1)) {
+      this.#breaks++;
     }
+    return text;
+  }
+
+  #isEnd(code: number): boolean {
+    return code === this.#delimiter || code === LINE_FEED || code === CARRIAGE_RETURN;
+  }
+
+  /** Goes past the delimiter or line break behind a value. */
+  #next(text: string, end: number): number {
+    const code = text.charCodeAt(end);
+    if (code === this.#delimiter) {
+      return end + 1;
+    }
+    const record = this.#record;
+    const line = this.#line;
+    this.#record = [];
+    this.#line += 1 + this.#breaks;
+    this.#breaks = 0;
+    if (record.length > 1 || record[0] !== null) {
+      this.#emit(record, line);
+    }
+    if (code === LINE_FEED) {
+      return end + 1;
+    }
+    this.#skipsLineFeed = end + 1 === text.length;
+    return text.charCodeAt(end + 1) === LINE_FEED ? end + 2 : end + 1;
   }
 }
 
-/** The names of the columns: from the header, or `_c0`, `_c1` and so on. */
-export function csvNames(record: readonly (string | null)[], hasHeader: boolean): string[] {
-  return record.map((name, i) => (hasHeader && name !== null && name !== '' ? name : `_c${i}`));
+/** The next place of a character, or the end of the text. */
+function find(char: string, text: string, from: number): number {
+  const found = char === '' ? -1 : text.indexOf(char, from);
+  return found < 0 ? text.length : found;
 }
