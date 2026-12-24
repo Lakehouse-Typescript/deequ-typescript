@@ -37,9 +37,32 @@ describe('ColumnProfilerRunner', () => {
     const run = new ColumnProfilerRunner().onData(getDfWithNumericValues());
     const plain = await run.run();
     const sketched = await run.withKLLProfiling().run();
+    const coarse = await run.withKLLProfiling({ sketchSize: 16, numberOfBuckets: 2 }).run();
     for (const name of ['att1', 'att2', 'att3']) {
       assert.equal((plain.get(name) as NumericColumnProfile).kll, undefined);
-      assert.ok((sketched.get(name) as NumericColumnProfile).kll);
+      assert.deepEqual((sketched.get(name) as NumericColumnProfile).kll?.parameters, [0.64, 2048]);
+      const { kll } = coarse.get(name) as NumericColumnProfile;
+      assert.deepEqual(kll?.parameters, [0.64, 16]);
+      assert.equal(kll.buckets.length, 2);
+    }
+  });
+
+  test('checks the parameters of sketches', () => {
+    const run = new ColumnProfilerRunner().onData(getDfWithNumericValues());
+    for (const [parameters, message] of [
+      [{ sketchSize: 0 }, 'The sketch size has to be a positive integer, but is 0'],
+      [{ sketchSize: 1.5 }, 'The sketch size has to be a positive integer, but is 1.5'],
+      [
+        { shrinkingFactor: 1.1 },
+        'The shrinking factor has to be above 0 and at most 1, but is 1.1',
+      ],
+      [
+        { numberOfBuckets: 101 },
+        'The number of buckets has to be an integer from 1 to 100, but is 101',
+      ],
+    ] as const) {
+      const error = { code: 'INVALID_ARGUMENT', message };
+      assert.throws(() => run.withKLLProfiling(parameters), error);
     }
   });
 

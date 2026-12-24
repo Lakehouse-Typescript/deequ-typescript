@@ -9,7 +9,7 @@ import type {
   NumericColumnProfile,
   ProfiledDataType,
 } from '../../src/profiles/column-profile.ts';
-import { ColumnProfiler } from '../../src/profiles/column-profiler.ts';
+import { profileColumns } from '../../src/profiles/column-profiler.ts';
 import {
   getDfCompleteAndInCompleteColumns,
   getDfCompleteAndInCompleteColumnsWithSpacesInNames,
@@ -24,10 +24,10 @@ function histogramOf(profile: ColumnProfile | undefined): Record<string, Distrib
   return Object.fromEntries(profile.histogram.values);
 }
 
-describe('ColumnProfiler', () => {
+describe('Column profiles', () => {
   test('profiles a text column', async () => {
     const data = getDfCompleteAndInCompleteColumns();
-    const { profiles } = await ColumnProfiler.profile(data, {
+    const { profiles } = await profileColumns(data, {
       restrictToColumns: ['att2'],
       lowCardinalityHistogramThreshold: 1,
     });
@@ -47,7 +47,7 @@ describe('ColumnProfiler', () => {
 
   test('profiles columns with spaces in their names', async () => {
     const data = getDfCompleteAndInCompleteColumnsWithSpacesInNames();
-    const { profiles } = await ColumnProfiler.profile(data);
+    const { profiles } = await profileColumns(data);
     for (const [name, minLength, maxLength] of [
       ['att 1', 1, 3],
       ['att 2', 0, 7],
@@ -62,7 +62,7 @@ describe('ColumnProfiler', () => {
 
   test('takes predefined types for granted', async () => {
     const data = getDfCompleteAndInCompleteColumns();
-    const { profiles } = await ColumnProfiler.profile(data, {
+    const { profiles } = await profileColumns(data, {
       restrictToColumns: ['item'],
       lowCardinalityHistogramThreshold: 1,
       predefinedTypes: { item: 'string' },
@@ -77,9 +77,32 @@ describe('ColumnProfiler', () => {
     });
   });
 
+  test('finds the columns of predefined types in any case', async () => {
+    const data = getDfCompleteAndInCompleteColumns();
+    const { profiles } = await profileColumns<any>(data, { predefinedTypes: { ITEM: 'string' } });
+    assert.equal(profiles.get('item')?.isDataTypeInferred, false);
+  });
+
+  test('refuses predefined types of unknown columns and unknown types', async () => {
+    const data = getDfCompleteAndInCompleteColumns();
+    for (const [predefinedTypes, message] of [
+      [{ nope: 'string' }, 'Unable to find column nope'],
+      [
+        { item: 'Integral' },
+        'Column item cannot have the type Integral, only unknown, fractional, integral, ' +
+          'boolean, string, date, timestamp',
+      ],
+    ] as const) {
+      await assert.rejects(
+        profileColumns<any>(data, { predefinedTypes: predefinedTypes as any }),
+        new DeequError('INVALID_ARGUMENT', message),
+      );
+    }
+  });
+
   test('infers the types of columns that are not predefined', async () => {
     const data = getDfCompleteAndInCompleteColumns();
-    const { profiles } = await ColumnProfiler.profile(data, {
+    const { profiles } = await profileColumns(data, {
       predefinedTypes: { item: 'string' },
     });
     assert.equal(profiles.get('att2')?.isDataTypeInferred, true);
@@ -104,7 +127,7 @@ describe('ColumnProfiler', () => {
 
   test('profiles texts that look like numbers', async () => {
     const data = getDfCompleteAndInCompleteColumns();
-    const { profiles } = await ColumnProfiler.profile(data, {
+    const { profiles } = await profileColumns(data, {
       restrictToColumns: ['item'],
       lowCardinalityHistogramThreshold: 1,
     });
@@ -120,7 +143,7 @@ describe('ColumnProfiler', () => {
 
   test('sketches the distribution of numbers with KLL profiling', async () => {
     const data = getDfCompleteAndInCompleteColumns();
-    const { profiles } = await ColumnProfiler.profile(data, {
+    const { profiles } = await profileColumns(data, {
       restrictToColumns: ['item'],
       kllProfiling: true,
     });
@@ -149,7 +172,7 @@ describe('ColumnProfiler', () => {
   });
 
   test('profiles numbers', async () => {
-    const { profiles } = await ColumnProfiler.profile(getDfWithNumericFractionalValues(), {
+    const { profiles } = await profileColumns(getDfWithNumericFractionalValues(), {
       restrictToColumns: ['att1'],
       lowCardinalityHistogramThreshold: 1,
     });
@@ -164,7 +187,7 @@ describe('ColumnProfiler', () => {
 
   test('has histograms of text columns', async () => {
     const data = getDfCompleteAndInCompleteColumns();
-    const { profiles } = await ColumnProfiler.profile(data, {
+    const { profiles } = await profileColumns(data, {
       lowCardinalityHistogramThreshold: 10,
     });
     const profile = profiles.get('att2');
@@ -183,11 +206,12 @@ describe('ColumnProfiler', () => {
     ['DOUBLE', 1, 2, ['1.0', '2.0']],
     ['FLOAT', 1, 2, ['1.0', '2.0']],
     ['SMALLINT', 1, 2, ['1', '2']],
+    ['TINYINT', 1, 2, ['1', '2']],
   ];
   for (const [type, common, rare, [commonName, rareName]] of REPEATED) {
     test(`has histograms of ${type} columns`, async () => {
       const data = column(`attribute ${type}`, [common, common, common, rare, rare, null]);
-      const { profiles } = await ColumnProfiler.profile(data);
+      const { profiles } = await profileColumns(data);
       assert.deepEqual(histogramOf(profiles.get('attribute')), {
         [commonName]: { absolute: 3, ratio: 3 / 6 },
         [rareName]: { absolute: 2, ratio: 2 / 6 },
@@ -196,9 +220,52 @@ describe('ColumnProfiler', () => {
     });
   }
 
+  test('knows bytes, dates and timestamps', async () => {
+    const time = new Date(0);
+    const data = table('n TINYINT, d DATE, t TIMESTAMP, local TIMESTAMP_NTZ', [
+      [3, time, time, '2024-01-02 03:04:05'],
+    ]);
+    const result = await profileColumns(data);
+    const types = [...result.profiles.values()].map(({ kind, dataType }) => [kind, dataType]);
+    assert.deepEqual(types, [
+      ['numeric', 'integral'],
+      ['standard', 'date'],
+      ['standard', 'timestamp'],
+      ['standard', 'timestamp'],
+    ]);
+    const { columns } = JSON.parse(result.profilesAsJson());
+    assert.deepEqual(
+      columns.map((profile: { dataType: string }) => profile.dataType),
+      ['Integral', 'Unknown', 'String', 'String'],
+    );
+  });
+
+  test('profiles lists, maps and structs', async () => {
+    const data = table('list ARRAY<INT>, `a map` MAP<STRING, INT>, s STRUCT<x: INT>', [
+      [[1], new Map([['k', 1]]), { x: 1 }],
+      [[1, 2], null, { x: 1 }],
+      [[1], new Map([['k', 2]]), { x: 1 }],
+      [null, null, { x: null }],
+    ]);
+    const { profiles } = await profileColumns(data);
+    const nested = (column: string, completeness: number, distinct: number) => ({
+      kind: 'standard',
+      column,
+      completeness,
+      approximateNumDistinctValues: distinct,
+      dataType: 'unknown',
+      isDataTypeInferred: false,
+      isNested: true,
+    });
+    assert.deepEqual(
+      [...profiles.values()],
+      [nested('list', 0.75, 2), nested('`a map`', 0.5, 2), nested('s', 1, 2)],
+    );
+  });
+
   test('has the details of all values when there are more than a thousand', async () => {
     const data = Dataset.fromRows(Array.from({ length: 1500 }, (_, i) => ({ id: `id${i}` })));
-    const { profiles } = await ColumnProfiler.profile(data, {
+    const { profiles } = await profileColumns(data, {
       lowCardinalityHistogramThreshold: 2000,
     });
     assert.equal(profiles.get('id')?.histogram?.values.size, 1500);
@@ -212,7 +279,7 @@ describe('ColumnProfiler', () => {
       ['versicolor', 7],
       ['virginica', 6],
     ]);
-    const { profiles } = await ColumnProfiler.profile(data);
+    const { profiles } = await profileColumns(data);
     const profile = profiles.get(' length');
     assert.ok(profile?.kind === 'numeric');
     assert.equal(profile.dataType, 'integral');
@@ -224,7 +291,7 @@ describe('ColumnProfiler', () => {
 
   test('profiles the passengers of the Titanic', async () => {
     const text = readFileSync(new URL('../fixtures/titanic.csv', import.meta.url), 'utf8');
-    const { profiles, numRecords } = await ColumnProfiler.profile(Dataset.fromCsv(text));
+    const { profiles, numRecords } = await profileColumns(Dataset.fromCsv(text));
     assert.equal(numRecords, 891);
     const expected: readonly [string, number, number, ProfiledDataType, boolean][] = [
       ['PassengerId', 1, 891, 'integral', false],
@@ -252,7 +319,7 @@ describe('ColumnProfiler', () => {
   test('names columns that do not exist', async () => {
     const data = getDfCompleteAndInCompleteColumns();
     await assert.rejects(
-      ColumnProfiler.profile(data, { restrictToColumns: ['item', 'nope'] }),
+      profileColumns(data, { restrictToColumns: ['item', 'nope'] }),
       new DeequError('INVALID_ARGUMENT', 'Unable to find column nope'),
     );
   });
@@ -262,7 +329,7 @@ describe('ColumnProfiler', () => {
       [0, 'x'],
       [3, null],
     ]);
-    const profiles = await ColumnProfiler.profile(data, {
+    const profiles = await profileColumns(data, {
       kllProfiling: true,
       kllParameters: { sketchSize: 8, shrinkingFactor: 0.5, numberOfBuckets: 1 },
     });

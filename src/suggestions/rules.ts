@@ -4,6 +4,7 @@ import { isOne } from '../checks/check.ts';
 import { isNonNegative, isOneOf } from '../constraints/conditions.ts';
 import type { Constraint } from '../constraints/constraint.ts';
 import {
+  type Assertion,
   completenessConstraint,
   complianceConstraint,
   type ConstrainableDataType,
@@ -23,12 +24,15 @@ import { type ConfidenceIntervalStrategy, WaldIntervalStrategy } from './interva
 
 /** A constraint that the data suggests. */
 export interface ConstraintSuggestion {
+  /** The constraint itself, which can go into a check. */
   readonly constraint: Constraint<any>;
   /** The column of the constraint, in backticks if SQL needs them. */
   readonly columnName: string;
   /** What the profile says about the column, such as `Completeness: 1.0`. */
   readonly currentValue: string;
+  /** The constraint in words, such as `'item' is not null`. */
   readonly description: string;
+  /** The rule that made the suggestion. */
   readonly suggestingRule: ConstraintRule;
   /** The call that adds the constraint to a check. */
   readonly codeForConstraint: string;
@@ -57,6 +61,35 @@ function call(method: string, profile: ColumnProfile, ...parts: readonly string[
   return `.${method}(${[JSON.stringify(unquoted(profile.column)), ...parts].join(', ')})`;
 }
 
+/** Asserts on the share of values, also in nested columns, which isComplete() does not take. */
+function valuesConstraint(
+  { column, isNested }: ColumnProfile,
+  description: string,
+  assertion: Assertion,
+): Constraint {
+  return isNested
+    ? complianceConstraint(description, `${column} IS NOT NULL`, assertion, { columns: [column] })
+    : completenessConstraint(column, assertion);
+}
+
+/** The call for a {@link valuesConstraint}. */
+function valuesCall(
+  method: 'isComplete' | 'hasCompleteness',
+  profile: ColumnProfile,
+  description: string,
+  ...parts: readonly string[]
+): string {
+  const condition = JSON.stringify(`${profile.column} IS NOT NULL`);
+  return profile.isNested
+    ? `.satisfies(${[condition, JSON.stringify(description), ...parts].join(', ')})`
+    : call(method, profile, ...parts);
+}
+
+/** A share in percent without the noise that multiplying it leaves behind. */
+function percentage(share: number): string {
+  return double(Math.round(share * 1e4) / 100);
+}
+
 function capitalized(text: string): string {
   return text[0].toUpperCase() + text.slice(1);
 }
@@ -72,23 +105,25 @@ export class CompleteIfCompleteRule extends ConstraintRule {
 
   candidate(profile: ColumnProfile): ConstraintSuggestion {
     const { column, completeness } = profile;
+    const description = `'${column}' is not null`;
     return {
-      constraint: completenessConstraint(column, isOne),
+      constraint: valuesConstraint(profile, description, isOne),
       columnName: column,
       currentValue: `Completeness: ${double(completeness)}`,
-      description: `'${column}' is not null`,
+      description,
       suggestingRule: this,
-      codeForConstraint: call('isComplete', profile),
+      codeForConstraint: valuesCall('isComplete', profile, description),
     };
   }
 }
 
+/** For which columns a {@link RetainCompletenessRule} suggests what. */
 export interface RetainCompletenessOptions {
   /** Columns have to be more complete than this. Default: 0.2. */
   readonly minCompleteness?: number;
   /** Columns have to be less complete than this. Default: 1. */
   readonly maxCompleteness?: number;
-  /** Default: {@link WaldIntervalStrategy}. */
+  /** Finds the lower bound to suggest. Default: {@link WaldIntervalStrategy}. */
   readonly intervalStrategy?: ConfidenceIntervalStrategy;
 }
 
@@ -118,17 +153,19 @@ export class RetainCompletenessRule extends ConstraintRule {
       completeness,
       numRecords,
     );
-    const percent = Math.trunc((1 - lowerBound) * 100);
+    const percent = Math.round((1 - lowerBound) * 100);
+    const description = `'${column}' has less than ${percent}% missing values`;
     const hint = `It should be above ${double(lowerBound)}!`;
     return {
-      constraint: completenessConstraint(column, (value) => value >= lowerBound),
+      constraint: valuesConstraint(profile, description, (value) => value >= lowerBound),
       columnName: column,
       currentValue: `Completeness: ${double(completeness)}`,
-      description: `'${column}' has less than ${percent}% missing values`,
+      description,
       suggestingRule: this,
-      codeForConstraint: call(
+      codeForConstraint: valuesCall(
         'hasCompleteness',
         profile,
+        description,
         `(value) => value >= ${lowerBound}`,
         `{ hint: ${JSON.stringify(hint)} }`,
       ),
@@ -204,6 +241,7 @@ function valueList(values: readonly string[]): string {
   return `[${values.map((value) => JSON.stringify(value)).join(', ')}]`;
 }
 
+/** How a {@link CategoricalRangeRule} writes its suggestions. */
 export interface CategoricalRangeOptions {
   /** The order of the values in the suggestion. Default: the most frequent first. */
   readonly categorySorter?: CategorySorter;
@@ -248,10 +286,11 @@ export class CategoricalRangeRule extends ConstraintRule {
   }
 }
 
+/** For which columns a {@link FractionalCategoricalRangeRule} suggests what. */
 export interface FractionalCategoricalRangeOptions extends CategoricalRangeOptions {
   /** The share of rows that the suggested values have to cover. Default: 0.9. */
   readonly targetDataCoverageFraction?: number;
-  /** Default: {@link WaldIntervalStrategy}. */
+  /** Finds the lower bound to suggest. Default: {@link WaldIntervalStrategy}. */
   readonly intervalStrategy?: ConfidenceIntervalStrategy;
 }
 
@@ -288,7 +327,7 @@ export class FractionalCategoricalRangeRule extends ConstraintRule {
     );
     const description =
       `'${column}' has value range ${valuesText(values)} ` +
-      `for at least ${double(lowerBound * 100)}% of values`;
+      `for at least ${percentage(lowerBound)}% of values`;
     const hint = `It should be above ${double(lowerBound)}!`;
     return {
       constraint: complianceConstraint(
@@ -515,8 +554,9 @@ export class UniqueIfApproximatelyUniqueRule extends ConstraintRule {
     'records (within the error of the HLL sketch), we suggest a UNIQUE constraint';
 
   shouldBeApplied(profile: ColumnProfile, numRecords: number): boolean {
-    const distinctness = profile.approximateNumDistinctValues / numRecords;
-    return profile.completeness === 1 && Math.abs(1 - distinctness) <= 0.08;
+    const { completeness, approximateNumDistinctValues, isNested } = profile;
+    const distinctness = approximateNumDistinctValues / numRecords;
+    return !isNested && completeness === 1 && Math.abs(1 - distinctness) <= 0.08;
   }
 
   candidate(profile: ColumnProfile, numRecords: number): ConstraintSuggestion {

@@ -138,6 +138,63 @@ describe('RetainCompletenessRule', () => {
   });
 });
 
+describe('Rules for nested columns', () => {
+  const nested = (completeness: number) =>
+    profileOf({ column: '`a b`', dataType: 'unknown', completeness, isNested: true });
+  const lists = (...values: unknown[]) => column('`a b` ARRAY<INT>', values);
+
+  test('suggest that a complete column stays complete', () =>
+    assertHolds(
+      new CompleteIfCompleteRule(),
+      nested(1),
+      lists([1], [1, 2]),
+      `.satisfies("\`a b\` IS NOT NULL", "'\`a b\`' is not null")`,
+    ));
+
+  test('suggest a lower bound for the completeness of others', () =>
+    assertHolds(
+      new RetainCompletenessRule(),
+      nested(0.5),
+      lists([1], null),
+      `.satisfies("\`a b\` IS NOT NULL", "'\`a b\`' has less than 60% missing values", ` +
+        `(value) => value >= 0.4, { hint: "It should be above 0.4!" })`,
+    ));
+
+  test('leave out uniqueness, which is only computed for plain columns', () => {
+    const rule = new UniqueIfApproximatelyUniqueRule();
+    assert.equal(rule.shouldBeApplied(nested(1), 100), false);
+  });
+});
+
+describe('Percentages in descriptions', () => {
+  // 1 - 0.42 is 0.5800000000000001 and 0.57 * 100 is 56.99999999999999.
+  const strategyFor = (lowerBound: number) => ({
+    calculateTargetConfidenceInterval: () => ({ lowerBound, upperBound: 1 }),
+  });
+
+  test('are exact', () => {
+    const missing = [0.29, 0.42, 0.57].map((bound) => {
+      const rule = new RetainCompletenessRule({ intervalStrategy: strategyFor(bound) });
+      return rule.candidate(profileOf({ completeness: 0.6 }), 100).description;
+    });
+    assert.deepEqual(
+      missing,
+      [71, 58, 43].map((percent) => `'col1' has less than ${percent}% missing values`),
+    );
+    const covered = [0.29, 0.57, 0.955].map((bound) => {
+      const rule = new FractionalCategoricalRangeRule({ intervalStrategy: strategyFor(bound) });
+      const values = histogram({ a: [95, 0.95], b: [5, 0.05] });
+      return rule.candidate(profileOf({ histogram: values }), 100).description;
+    });
+    assert.deepEqual(
+      covered,
+      ['29.0', '57.0', '95.5'].map(
+        (percent) => `'col1' has value range 'a' for at least ${percent}% of values`,
+      ),
+    );
+  });
+});
+
 describe('UniqueIfApproximatelyUniqueRule', () => {
   const rule = new UniqueIfApproximatelyUniqueRule();
 

@@ -6,8 +6,7 @@ const data = Dataset.fromRows(items);
 // A KLL sketch describes the distribution of a numeric column.
 const { profiles } = await new ColumnProfilerRunner()
   .onData(data)
-  .withKLLProfiling()
-  .setKLLParameters({ sketchSize: 2, shrinkingFactor: 0.64, numberOfBuckets: 2 })
+  .withKLLProfiling({ sketchSize: 2, shrinkingFactor: 0.64, numberOfBuckets: 2 })
   .run();
 const numViews = profiles.get('numViews');
 if (numViews?.kind === 'numeric') {

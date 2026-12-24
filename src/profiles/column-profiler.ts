@@ -1,5 +1,5 @@
 import { ApproxCountDistinct } from '../analyzers/approx-count-distinct.ts';
-import { Completeness, Size } from '../analyzers/counts.ts';
+import { Completeness, Compliance, Size } from '../analyzers/counts.ts';
 import {
   DATA_TYPE_INSTANCES,
   DataType,
@@ -13,7 +13,7 @@ import { InterquartileRange } from '../analyzers/quantiles.ts';
 import { columnOf } from '../analyzers/scan.ts';
 import { Kurtosis, Skewness, StandardDeviation, Variance } from '../analyzers/spread.ts';
 import { Mean, Sum, ZerosCount } from '../analyzers/sums.ts';
-import { type ColumnName, Dataset } from '../data/dataset.ts';
+import type { ColumnName, Dataset } from '../data/dataset.ts';
 import { DeequError, require } from '../errors.ts';
 import { type Distribution, histogramMetric } from '../metrics/distribution.ts';
 import { succeeded } from '../metrics/metric.ts';
@@ -33,11 +33,11 @@ import {
   isNumeric as isNumericType,
   LONG,
 } from '../types/data-type.ts';
-import type { Schema } from '../types/schema.ts';
 import {
   type ColumnProfile,
   type ColumnProfileFields,
   ColumnProfiles,
+  type InferredDataType,
   type NumericColumnProfile,
   type ProfiledDataType,
   type StringColumnProfile,
@@ -51,6 +51,13 @@ export type PredefinedTypes<Column extends string = string> = Readonly<
   Partial<Record<Column, ProfiledDataType>>
 >;
 
+const PROFILED_DATA_TYPES: readonly ProfiledDataType[] = [
+  ...DATA_TYPE_INSTANCES.map(lowerCase),
+  'date',
+  'timestamp',
+];
+
+/** Which columns a run profiles, how, and where it stores the metrics. */
 export interface ColumnProfilerOptions<Column extends string = string>
   extends Pick<
     AnalysisRunOptions,
@@ -65,6 +72,7 @@ export interface ColumnProfilerOptions<Column extends string = string>
   readonly lowCardinalityHistogramThreshold?: number;
   /** Whether to sketch the distribution of numeric columns. Default: false. */
   readonly kllProfiling?: boolean;
+  /** The size and precision of the sketches. */
   readonly kllParameters?: KLLParameters;
   readonly predefinedTypes?: PredefinedTypes<Column>;
 }
@@ -96,57 +104,61 @@ const NUMERIC_ANALYZERS = {
 
 const NULL_AS_EMPTY = { nullBehavior: 'empty-string' } as const;
 
-/** Entry point to profile the columns of a dataset with a list of options. */
-export const ColumnProfiler = {
-  /**
-   * Profiles the columns of a dataset in up to three passes: general statistics first, then those
-   * of numeric columns, and last the histograms of columns with few distinct values.
-   */
-  async profile<Row extends object>(
-    data: Dataset<Row> | Iterable<Row>,
-    options: ColumnProfilerOptions<ColumnName<Row>> = {},
-  ): Promise<ColumnProfiles<ColumnName<Row>>> {
-    const dataset = Dataset.from(data);
-    const { numRecords, columns } = await generalStatistics(dataset, options);
-    const numbers = await numericStatistics(dataset, columns, options);
-    const histograms = await columnHistograms(dataset, columns, options);
-    const profiles = columns.map(({ name, fields, lengths }) => {
-      const { column } = fields;
-      const profile = createProfile(
-        { ...fields, ...defined({ histogram: histograms.get(column) }) },
-        lengths,
-        numbers.get(column),
-      );
-      return [name as ColumnName<Row>, profile] as const;
-    });
-    return new ColumnProfiles(new Map(profiles), numRecords);
-  },
-};
+/**
+ * Profiles the columns of a dataset in up to three passes: general statistics first, then those of
+ * numeric columns, and last the histograms of columns with few distinct values.
+ */
+export async function profileColumns<Row extends object>(
+  data: Dataset<Row>,
+  options: ColumnProfilerOptions<ColumnName<Row>> = {},
+): Promise<ColumnProfiles<ColumnName<Row>>> {
+  const { numRecords, columns } = await generalStatistics(data, options);
+  const numbers = await numericStatistics(data, columns, options);
+  const histograms = await columnHistograms(data, columns, options);
+  const profiles = columns.map(({ name, fields, lengths }) => {
+    const { column } = fields;
+    const profile = createProfile(
+      { ...fields, ...defined({ histogram: histograms.get(column) }) },
+      lengths,
+      numbers.get(column),
+    );
+    return [name as ColumnName<Row>, profile] as const;
+  });
+  return new ColumnProfiles(new Map(profiles), numRecords);
+}
 
 async function generalStatistics(
   data: Dataset<any>,
   options: ColumnProfilerOptions,
 ): Promise<{ numRecords: number; columns: GeneralStatistics[] }> {
-  const { predefinedTypes = {} } = options;
-  const predefined = new Map(
-    Object.entries(predefinedTypes).map(([column, type]) => [unquoted(column), type]),
-  );
-  const columns = columnsToProfile(data.schema, options.restrictToColumns).map(
-    ({ name, type }) => ({
-      name,
-      type,
-      column: sqlName(name),
-      predefined: predefined.get(name),
-      isInferred: type.name === 'string' && predefined.get(name) === undefined,
-    }),
-  );
+  const find = (column: string): Field => {
+    const field = data.schema.field(unquoted(column));
+    require(field !== undefined, `Unable to find column ${column}`);
+    return field;
+  };
+  const wanted = options.restrictToColumns?.map(find);
+  const predefined = predefinedByField(options.predefinedTypes, find);
+  const columns = data.schema.fields
+    .filter((field) => wanted?.includes(field) ?? true)
+    .map((field) => {
+      const { name, type } = field;
+      const column = sqlName(name);
+      return {
+        name,
+        type,
+        column,
+        completeness: completenessOf(column, type),
+        predefined: predefined.get(field),
+        isInferred: type.name === 'string' && !predefined.has(field),
+      };
+    });
   const size = new Size();
   const metrics = await runAnalyzers(
     data,
     [
       size,
-      ...columns.flatMap(({ column, isInferred }) => [
-        new Completeness(column),
+      ...columns.flatMap(({ column, completeness, isInferred }) => [
+        completeness,
         new ApproxCountDistinct(column),
         ...(isInferred
           ? [
@@ -161,15 +173,16 @@ async function generalStatistics(
   );
   return {
     numRecords: metrics.metric(size)!.get(),
-    columns: columns.map(({ name, type, column, predefined, isInferred }) => {
+    columns: columns.map(({ name, type, column, completeness, predefined, isInferred }) => {
       const kinds = isInferred ? metrics.metric(new DataType(column))!.get() : undefined;
       const inferred = kinds && lowerCase(DataTypeHistogram.determineType(kinds));
       const fields = {
         column,
-        completeness: metrics.metric(new Completeness(column))!.get(),
+        completeness: metrics.metric(completeness)!.get(),
         approximateNumDistinctValues: metrics.metric(new ApproxCountDistinct(column))!.get(),
         dataType: predefined ?? inferred ?? knownType(type),
         isDataTypeInferred: isInferred,
+        ...(isNested(type) && { isNested: true as const }),
         ...(kinds && { typeCounts: typeCounts(kinds) }),
       };
       const lengths = defined({
@@ -181,13 +194,32 @@ async function generalStatistics(
   };
 }
 
-function columnsToProfile(schema: Schema, restrictToColumns?: readonly string[]): Field[] {
-  const wanted = restrictToColumns?.map((column) => {
-    const field = schema.field(unquoted(column));
-    require(field !== undefined, `Unable to find column ${column}`);
-    return field;
+function predefinedByField(
+  types: PredefinedTypes = {},
+  find: (column: string) => Field,
+): ReadonlyMap<Field, ProfiledDataType> {
+  const entries = Object.entries(types).flatMap(([column, type]) => {
+    if (type === undefined) {
+      return [];
+    }
+    require(
+      PROFILED_DATA_TYPES.includes(type),
+      `Column ${column} cannot have the type ${type}, only ${PROFILED_DATA_TYPES.join(', ')}`,
+    );
+    return [[find(column), type] as const];
   });
-  return schema.fields.filter((field) => wanted?.includes(field) ?? true);
+  return new Map(entries);
+}
+
+function isNested({ name }: ColumnType): boolean {
+  return name === 'array' || name === 'map' || name === 'struct';
+}
+
+/** Computes the share of rows with a value, also for nested columns, which Completeness refuses. */
+function completenessOf(column: string, type: ColumnType): Completeness | Compliance<string> {
+  return isNested(type)
+    ? new Compliance(`'${column}' is not null`, `${column} IS NOT NULL`, { columns: [column] })
+    : new Completeness(column);
 }
 
 function runOptions(options: ColumnProfilerOptions): AnalysisRunOptions {
@@ -201,12 +233,13 @@ function runOptions(options: ColumnProfilerOptions): AnalysisRunOptions {
   };
 }
 
-function lowerCase(type: DataTypeInstance): ProfiledDataType {
-  return type.toLowerCase() as ProfiledDataType;
+function lowerCase(type: DataTypeInstance): InferredDataType {
+  return type.toLowerCase() as InferredDataType;
 }
 
 function knownType(type: ColumnType): ProfiledDataType {
   switch (type.name) {
+    case 'byte':
     case 'short':
     case 'integer':
     case 'long':
@@ -217,17 +250,20 @@ function knownType(type: ColumnType): ProfiledDataType {
       return 'fractional';
     case 'boolean':
       return 'boolean';
+    case 'date':
+      return 'date';
     case 'timestamp':
-      return 'string';
+    case 'timestamp_ntz':
+      return 'timestamp';
     default:
       return 'unknown';
   }
 }
 
-function typeCounts(kinds: Distribution): Readonly<Record<ProfiledDataType, number>> {
+function typeCounts(kinds: Distribution): Readonly<Record<InferredDataType, number>> {
   return Object.fromEntries(
     DATA_TYPE_INSTANCES.map((kind) => [lowerCase(kind), kinds.get(kind).absolute]),
-  ) as Record<ProfiledDataType, number>;
+  ) as Record<InferredDataType, number>;
 }
 
 /** Computes the statistics of numeric columns; texts that look like numbers are read as such. */
@@ -318,9 +354,10 @@ function hasHistogram({ type, fields }: GeneralStatistics, threshold: number): b
     case 'boolean':
     case 'double':
     case 'float':
+    case 'byte':
+    case 'short':
     case 'integer':
     case 'long':
-    case 'short':
       return fields.dataType !== 'unknown' && fields.approximateNumDistinctValues <= threshold;
     default:
       return false;

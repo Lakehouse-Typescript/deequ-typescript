@@ -8,6 +8,7 @@ import type { ConstraintSuggestion } from './rules.ts';
 export class ConstraintSuggestionResult<Row extends object = any, Column extends string = string> {
   /** The profiles that the suggestions are derived from, by column. */
   readonly columnProfiles: ReadonlyMap<Column, ColumnProfile>;
+  /** How many rows the profiles describe, which are fewer when there is a test set. */
   readonly numRecordsUsedForProfiling: number;
   /** The suggestions by column, for columns that have some. */
   readonly constraintSuggestions: ReadonlyMap<Column, readonly ConstraintSuggestion[]>;

@@ -14,7 +14,7 @@ import {
 } from '../../src/suggestions/runner.ts';
 import { statusesOf } from '../checks/helpers.ts';
 import { getDfFull, getDfWithNumericValues, getDfWithPeriodInName } from '../fixtures.ts';
-import { column, counted } from '../helpers.ts';
+import { column, counted, table } from '../helpers.ts';
 import { describeRepositoryUse } from '../profiles/repository-use.ts';
 import { checkFromCode } from './check-from-code.ts';
 
@@ -57,6 +57,38 @@ describe('ConstraintSuggestionRunner', () => {
         .find((text) => text.startsWith('.hasDataType('));
       assert.ok(code);
       assert.deepEqual(await statusesOf(data, checkFromCode(code)), ['success']);
+    }
+  });
+
+  test('applies the default rules when there are no others', async () => {
+    const run = () => new ConstraintSuggestionRunner().onData(getDfFull());
+    const { allSuggestions } = await run().run();
+    const expected = await run().addConstraintRules(Rules.DEFAULT).run();
+    assert.ok(allSuggestions.length > 0);
+    assert.deepEqual(
+      allSuggestions.map(({ codeForConstraint }) => codeForConstraint),
+      expected.allSuggestions.map(({ codeForConstraint }) => codeForConstraint),
+    );
+  });
+
+  test('suggests constraints that hold for columns of every type', async () => {
+    const schema =
+      'list ARRAY<INT>, `a map` MAP<STRING, INT>, s STRUCT<x: INT>, t TIMESTAMP, d DATE, b BINARY';
+    const time = new Date(0);
+    const data = table(schema, [
+      [[1], new Map([['k', 1]]), { x: 1 }, time, time, new Uint8Array([1])],
+      [[1, 2], null, { x: 2 }, time, null, new Uint8Array([2])],
+      [null, new Map([['k', 2]]), { x: 3 }, time, time, null],
+    ]);
+    const { allSuggestions } = await new ConstraintSuggestionRunner()
+      .onData(data)
+      .addConstraintRules(Rules.EXTENDED)
+      .run();
+    const names = new Set(allSuggestions.map(({ columnName }) => columnName));
+    assert.deepEqual([...names], ['list', '`a map`', 's', 't', 'd', 'b']);
+    for (const { codeForConstraint } of allSuggestions) {
+      const statuses = await statusesOf(data, checkFromCode(codeForConstraint));
+      assert.deepEqual(statuses, ['success'], codeForConstraint);
     }
   });
 

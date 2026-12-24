@@ -1,15 +1,10 @@
 import { Check } from '../checks/check.ts';
 import { type ColumnName, Dataset } from '../data/dataset.ts';
 import { require } from '../errors.ts';
-import {
-  ColumnProfiler,
-  type ColumnProfilerOptions,
-  type PredefinedTypes,
-} from '../profiles/column-profiler.ts';
-import type { MetricsRepository, ResultKey } from '../repository/repository.ts';
+import { ProfilingRunBuilder } from '../profiles/profiling-run-builder.ts';
 import { VerificationSuite } from '../verification/suite.ts';
 import { ConstraintSuggestionResult } from './result.ts';
-import type { ConstraintRule, ConstraintSuggestion } from './rules.ts';
+import { type ConstraintRule, type ConstraintSuggestion, Rules } from './rules.ts';
 
 /** Looks at a dataset and suggests constraints for it. */
 export class ConstraintSuggestionRunner {
@@ -26,46 +21,23 @@ interface TestSet {
   readonly seed?: number | bigint;
 }
 
-/** Collects the rules of a run, what it profiles and where it stores the results. */
-export class ConstraintSuggestionRunBuilder<Row extends object = any> {
-  readonly data: Dataset<Row>;
+/** A run that profiles the columns of a dataset and applies rules to the profiles. */
+export class ConstraintSuggestionRunBuilder<
+  Row extends object = any,
+> extends ProfilingRunBuilder<Row> {
   readonly #rules: ConstraintRule[] = [];
-  #options: ColumnProfilerOptions<ColumnName<Row>> = {};
   #testSet: TestSet | undefined;
 
-  constructor(data: Dataset<Row>) {
-    this.data = data;
-  }
-
-  #set(options: ColumnProfilerOptions<ColumnName<Row>>): this {
-    this.#options = { ...this.#options, ...options };
-    return this;
-  }
-
+  /** Adds a rule. A run without any applies `Rules.DEFAULT`. */
   addConstraintRule(rule: ConstraintRule): this {
     this.#rules.push(rule);
     return this;
   }
 
-  /** Adds several rules, such as `Rules.DEFAULT`. */
+  /** Adds several rules, such as `Rules.EXTENDED`. A run without any applies `Rules.DEFAULT`. */
   addConstraintRules(rules: readonly ConstraintRule[]): this {
     this.#rules.push(...rules);
     return this;
-  }
-
-  /** Looks for categories in columns with at most this many distinct values. Default: 120. */
-  withLowCardinalityHistogramThreshold(threshold: number): this {
-    return this.#set({ lowCardinalityHistogramThreshold: threshold });
-  }
-
-  /** Suggests constraints only for the named columns. */
-  restrictToColumns(columns: readonly ColumnName<Row>[]): this {
-    return this.#set({ restrictToColumns: columns });
-  }
-
-  /** Takes the types of some columns for granted instead of looking at their values. */
-  setPredefinedTypes(types: PredefinedTypes<ColumnName<Row>>): this {
-    return this.#set({ predefinedTypes: types });
   }
 
   /**
@@ -77,36 +49,14 @@ export class ConstraintSuggestionRunBuilder<Row extends object = any> {
     return this;
   }
 
-  /** The repository for {@link reuseExistingResultsForKey} and {@link saveOrAppendResult}. */
-  useRepository(repository: MetricsRepository): this {
-    return this.#set({ repository });
-  }
-
-  /** Takes metrics of profiles from the repository where they are stored under the key. */
-  reuseExistingResultsForKey(
-    resultKey: ResultKey,
-    options: { readonly failIfResultsMissing?: boolean } = {},
-  ): this {
-    return this.#set({ ...options, reuseExistingResultsForKey: resultKey });
-  }
-
-  /** Stores the metrics of the profiles next to others that are already under the key. */
-  saveOrAppendResult(resultKey: ResultKey): this {
-    return this.#set({ saveOrAppendResultsWithKey: resultKey });
-  }
-
+  /** Profiles the columns, applies the rules and tests what they suggest if there is a test set. */
   async run(): Promise<ConstraintSuggestionResult<Row, ColumnName<Row>>> {
-    const { repository, reuseExistingResultsForKey, saveOrAppendResultsWithKey } = this.#options;
-    require(
-      repository !== undefined ||
-        (reuseExistingResultsForKey === undefined && saveOrAppendResultsWithKey === undefined),
-      'Results can only be reused or saved with a repository; add one with useRepository()',
-    );
     const [trainingData, testData] = await this.#split();
-    const { profiles, numRecords } = await ColumnProfiler.profile(trainingData, this.#options);
+    const { profiles, numRecords } = await this.profile(trainingData);
+    const rules = this.#rules.length > 0 ? this.#rules : Rules.DEFAULT;
     const suggestions = new Map<ColumnName<Row>, ConstraintSuggestion[]>();
     for (const [column, profile] of profiles) {
-      const candidates = this.#rules
+      const candidates = rules
         .filter((rule) => rule.shouldBeApplied(profile, numRecords))
         .map((rule) => rule.candidate(profile, numRecords));
       if (candidates.length > 0) {
