@@ -2,6 +2,8 @@ import { SqlError } from '../../errors.ts';
 import {
   arrayOf,
   type DataType,
+  INTERVAL,
+  intervalKind,
   type IntervalType,
   isIntegral,
   sqlTypeName,
@@ -49,7 +51,7 @@ library.define('sequence', {
       const types = given.map((arg) => sqlTypeName(arg.type)).join(', ');
       throw new SqlError(`sequence cannot be made from values of the types ${types}`);
     }
-    const unit = step ? (step.type as IntervalType).unit : 'calendar';
+    const stepType = step ? (step.type as IntervalType) : INTERVAL;
     const inZone = start.type.name === 'timestamp_ntz' ? UTC : zone;
     const make = start.type.name === 'date' ? dates : timestamps;
     return new RowExpression(
@@ -58,7 +60,7 @@ library.define('sequence', {
       type,
       (from: Integer, to: Integer, by?: IntervalCell) => {
         const oneDay = from <= to ? ONE_DAY : negateInterval(ONE_DAY);
-        return make(from, to, splitStep(by ?? oneDay, unit), inZone);
+        return make(from, to, splitStep(by ?? oneDay, stepType), inZone);
       },
     );
   },
@@ -89,8 +91,8 @@ function integers(from: Integer, to: Integer, by: Integer): Cell[] {
 }
 
 /** Splits a step of days and time into whole days and the rest. */
-function splitStep(step: IntervalCell, unit: IntervalType['unit']): IntervalCell {
-  if (unit === 'calendar' || unit === 'year-month') {
+function splitStep(step: IntervalCell, type: IntervalType): IntervalCell {
+  if (intervalKind(type) !== 'day-time') {
     return step;
   }
   const micros = dayTimeMicros(step);

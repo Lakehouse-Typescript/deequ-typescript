@@ -3,6 +3,8 @@ import {
   type ArrayType,
   type DataType,
   type DecimalType,
+  intervalKind,
+  type IntervalType,
   isFloating,
   isIntegral,
   isNumeric,
@@ -17,7 +19,7 @@ import {
   cellAt,
   constantVector,
   decimalToDouble,
-  IntervalCell,
+  type IntervalCell,
   isWide,
   MapCell,
   NumberVector,
@@ -43,13 +45,20 @@ import {
   trimAll,
   trimJava,
 } from './datetime.ts';
-import { digitCount, parseDecimal, rescale, toDecimal } from './decimal.ts';
+import { digitCount, parseDecimal, pow10, rescale, toDecimal } from './decimal.ts';
 import { formatDecimal, formatDouble, formatFloat } from './format.ts';
-import { dayTimeMicros, parseIntervalText } from './interval.ts';
+import {
+  amountOfInterval,
+  formatInterval,
+  intervalOfAmount,
+  readAmounts,
+  readInterval,
+  sumOfAmounts,
+  truncateInterval,
+} from './interval.ts';
 
 const LONG_MIN = -(2n ** 63n);
 const LONG_MAX = 2n ** 63n - 1n;
-const MICROS_PER_DAY_N = 86_400_000_000n;
 const UTF8 = new TextEncoder();
 const FROM_UTF8 = new TextDecoder('utf-8', { ignoreBOM: true });
 
@@ -80,8 +89,8 @@ export function canCast(from: DataType, to: DataType): boolean {
     case 'interval':
       return (
         from.name === 'string' ||
-        from.name === 'interval' ||
-        (to.unit === 'day' && isIntegral(from))
+        (from.name === 'interval' && intervalKind(from) === intervalKind(to)) ||
+        ((isIntegral(from) || from.name === 'decimal') && intervalKind(to) !== 'calendar')
       );
     case 'array':
       return from.name === 'array' && canCast(from.element, to.element);
@@ -99,7 +108,7 @@ export function canCast(from: DataType, to: DataType): boolean {
       return (
         isNumeric(from) ||
         ['string', 'boolean', 'date', 'timestamp'].includes(from.name) ||
-        (from.name === 'interval' && from.unit === 'day' && !isFloating(to))
+        (from.name === 'interval' && intervalKind(from) !== 'calendar' && !isFloating(to))
       );
   }
 }
@@ -257,10 +266,7 @@ export function castCell(cell: Cell, from: DataType, to: DataType, zone: TimeZon
           return toLocalMicros(cell as number | bigint, zone);
       }
     case 'interval':
-      if (isIntegral(from)) {
-        return new IntervalCell(0, 0, BigInt(cell as number | bigint) * MICROS_PER_DAY_N);
-      }
-      return from.name === 'string' ? (parseIntervalText(cell as string) ?? null) : cell;
+      return toInterval(cell, from, to) ?? null;
     case 'array':
       return (cell as readonly Cell[]).map((item) =>
         castCell(item, (from as ArrayType).element, to.element, zone),
@@ -315,9 +321,11 @@ function toIntegral(
   const bits = { byte: 8, short: 16, integer: 32, long: 64 }[to];
   let value: number | bigint;
   switch (from.name) {
-    case 'interval':
-      value = Number(dayTimeMicros(cell as IntervalCell) / MICROS_PER_DAY_N);
-      break;
+    case 'interval': {
+      const { unscaled, scale } = amountOfInterval(cell as IntervalCell, from);
+      const whole = unscaled / pow10(scale);
+      return BigInt.asIntN(bits, whole) === whole ? wideCell(whole) : null;
+    }
     case 'string':
       return parseIntegral(cell as string, bits);
     case 'boolean':
@@ -373,14 +381,31 @@ function toDouble(cell: Cell, from: DataType): number | null {
   }
 }
 
+function toInterval(cell: Cell, from: DataType, to: IntervalType): IntervalCell | undefined {
+  if (from.name === 'interval') {
+    return truncateInterval(cell as IntervalCell, to);
+  }
+  if (from.name !== 'string') {
+    const scale = from.name === 'decimal' ? from.scale : 0;
+    return intervalOfAmount(BigInt(cell as number | bigint), scale, to);
+  }
+  if (intervalKind(to) !== 'calendar') {
+    return readInterval(cell as string, to);
+  }
+  const amounts = readAmounts(cell as string);
+  return amounts && sumOfAmounts(amounts);
+}
+
 function toDecimalCell(cell: Cell, from: DataType, to: DecimalType): number | bigint | null {
   switch (from.name) {
     case 'decimal':
       return rescale(cell as number | bigint, from.scale, to);
     case 'boolean':
       return rescale(cell === true ? 1 : 0, 0, to);
-    case 'interval':
-      return rescale(dayTimeMicros(cell as IntervalCell) / MICROS_PER_DAY_N, 0, to);
+    case 'interval': {
+      const { unscaled, scale } = amountOfInterval(cell as IntervalCell, from);
+      return rescale(unscaled, scale, to);
+    }
     case 'date':
       return null;
     case 'string': {
@@ -457,7 +482,7 @@ export function formatCell(cell: Cell, type: DataType, zone: TimeZone): string {
     case 'binary':
       return FROM_UTF8.decode(cell as Uint8Array);
     case 'interval':
-      return formatInterval(cell as IntervalCell, type.unit);
+      return formatInterval(cell as IntervalCell, type);
     case 'array':
       return `[${(cell as readonly Cell[])
         .map((item) => (item === null ? 'null' : formatCell(item, type.element, zone)))
@@ -479,56 +504,6 @@ export function formatCell(cell: Cell, type: DataType, zone: TimeZone): string {
     default:
       return String(cell as number | bigint | boolean);
   }
-}
-
-function pad(value: number | bigint, width = 2): string {
-  return String(value).padStart(width, '0');
-}
-
-function formatInterval(value: IntervalCell, unit: 'year-month' | 'day' | 'day-time' | 'calendar') {
-  if (unit === 'year-month') {
-    const size = Math.abs(value.months);
-    const sign = value.months < 0 ? '-' : '';
-    return `INTERVAL '${sign}${Math.floor(size / 12)}-${size % 12}' YEAR TO MONTH`;
-  }
-  const total = dayTimeMicros(value);
-  const size = total < 0n ? -total : total;
-  const sign = total < 0n ? '-' : '';
-  if (unit === 'day') {
-    return `INTERVAL '${sign}${size / 86_400_000_000n}' DAY`;
-  }
-  const rest = Number(size % 86_400_000_000n);
-  const seconds = Math.floor(rest / MICROS_PER_SECOND);
-  const fraction = rest % MICROS_PER_SECOND;
-  const time = `${pad(Math.floor(seconds / 3600))}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`;
-  const shown = fraction === 0 ? time : `${time}.${pad(fraction, 6).replace(/0+$/, '')}`;
-  if (unit === 'day-time') {
-    return `INTERVAL '${sign}${size / 86_400_000_000n} ${shown}' DAY TO SECOND`;
-  }
-  return formatCalendarInterval(value);
-}
-
-function formatCalendarInterval({ months, days, microseconds }: IntervalCell): string {
-  const parts: string[] = [];
-  const add = (amount: number | bigint | string, name: string): void => {
-    if (String(amount) !== '0') {
-      parts.push(`${amount} ${name}`);
-    }
-  };
-  add(Math.trunc(months / 12), 'years');
-  add(months % 12, 'months');
-  add(days, 'days');
-  add(microseconds / 3_600_000_000n, 'hours');
-  add((microseconds / 60_000_000n) % 60n, 'minutes');
-  const rest = microseconds % 60_000_000n;
-  if (rest !== 0n) {
-    const size = rest < 0n ? -rest : rest;
-    const fraction = pad(size % 1_000_000n, 6).replace(/0+$/, '');
-    parts.push(
-      `${rest < 0n ? '-' : ''}${size / 1_000_000n}${fraction === '' ? '' : `.${fraction}`} seconds`,
-    );
-  }
-  return parts.length === 0 ? '0 seconds' : parts.join(' ');
 }
 
 /** Casts a whole column. */

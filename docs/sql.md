@@ -50,10 +50,10 @@ console.log(
 
 There are
 
-- operators: arithmetic, also with dates and intervals as in `day + 2 * INTERVAL 1 WEEK`,
-  comparison, `<=>`, `AND`, `OR`, `NOT`, `IN`, `BETWEEN`, `LIKE`, `ILIKE`, `RLIKE`, `LIKE ANY`,
-  `IS NULL`, `IS DISTINCT FROM`, `CASE`, `CAST`, `TRY_CAST`, `::`, `||`, bitwise operators, lambdas,
-  and access to elements and fields;
+- operators: arithmetic, also with dates and intervals as in `day + 2 * INTERVAL 1 WEEK` or
+  `delivered - ordered <= INTERVAL 3 DAYS`, comparison, `<=>`, `AND`, `OR`, `NOT`, `IN`, `BETWEEN`,
+  `LIKE`, `ILIKE`, `RLIKE`, `LIKE ANY`, `IS NULL`, `IS DISTINCT FROM`, `CASE`, `CAST`, `TRY_CAST`,
+  `::`, `||`, bitwise operators, lambdas, and access to elements and fields;
 - literals: numbers of every type, texts, dates, timestamps, intervals and binary values;
 - about 600 functions for texts, numbers, dates, arrays, maps, structs, JSON, CSV, URLs, hashes and
   regular expressions. Regular expressions are those of Java.

@@ -11,7 +11,8 @@ import {
   type Field,
   FLOAT,
   INTEGER,
-  intervalOf,
+  INTERVAL,
+  intervalKind,
   LONG,
   mapOf,
   NULL,
@@ -21,8 +22,8 @@ import {
   TIMESTAMP,
   TIMESTAMP_NTZ,
 } from '../types/data-type.ts';
-import { typeFromName } from '../types/parse-type.ts';
-import { type Cell, IntervalCell, wideCell } from '../vector/vector.ts';
+import { intervalBetween, typeFromName } from '../types/parse-type.ts';
+import { type Cell, wideCell } from '../vector/vector.ts';
 import type {
   BinaryOperator,
   CallExpr,
@@ -37,14 +38,18 @@ import type {
   TableRef,
   WindowSpec,
 } from './ast.ts';
+import { formatCell } from './cast.ts';
 import { parseDate, parseTimestamp, parseTimestampNtz, type TimeZone, UTC } from './datetime.ts';
 import { digitCount, fits, parseDecimal, toDecimal } from './decimal.ts';
 import {
-  addIntervals,
-  dayTimeMicros,
-  intervalUnit,
-  parseIntervalText,
-  unitInterval,
+  amountUnit,
+  intervalOfSize,
+  intervalSize,
+  readAmounts,
+  readInterval,
+  sumOfAmounts,
+  typeOfUnits,
+  type UnitAmount,
 } from './interval.ts';
 import { syntaxError, type Token, tokenize } from './lexer.ts';
 import { shapeOf } from './walk.ts';
@@ -682,48 +687,50 @@ class Parser {
   #interval(): Expr | undefined {
     const next = this.#peek(1);
     if (next.kind === 'string') {
-      const unit = intervalUnit(this.#peek(2).text);
-      if (this.#peek(2).kind !== 'word' || unit === undefined) {
+      if (this.#peek(2).kind !== 'word' || !amountUnit(this.#peek(2).text)) {
         this.#at++;
         const text = this.#string();
-        const value = parseIntervalText(text);
-        if (!value) {
-          throw new SqlError(`Cannot parse the INTERVAL value '${text}'`);
+        const amounts = readAmounts(text);
+        if (!amounts) {
+          throw invalidInterval(text);
         }
-        return intervalLiteral(value);
+        return intervalLiteral(amounts);
       }
     }
     const start = this.#at;
     this.#at++;
-    const parts: { value: Expr; unit: string }[] = [];
+    const amounts: UnitAmount[] = [];
     while (this.#startsIntervalValue()) {
       const valueStart = this.#at;
       const value = this.#intervalValue();
       const unit =
-        this.#token.kind === 'word' ? intervalUnit(this.#token.text) : undefined;
+        this.#token.kind === 'word' ? amountUnit(this.#token.text) : undefined;
       if (unit === undefined) {
         this.#at = valueStart;
         break;
       }
       this.#at++;
       if (this.#takeWord('TO')) {
-        const to = intervalUnit(this.#name());
-        if (value.kind !== 'literal' || typeof value.value !== 'string' || to === undefined) {
+        const type = intervalBetween(unit, amountUnit(this.#name()) ?? '');
+        if (value.kind !== 'literal' || typeof value.value !== 'string' || !type) {
           this.#fail('An interval range needs a quoted value and two units');
         }
-        const range = parseIntervalText(value.value, unit, to);
+        const range = readInterval(value.value, type);
         if (!range) {
-          throw new SqlError(`Cannot parse the INTERVAL value '${value.value}'`);
+          throw invalidInterval(value.value);
         }
-        return intervalLiteral(range);
+        return { kind: 'literal', type, value: range };
       }
-      parts.push({ value, unit });
+      if (value.kind !== 'literal' || value.value === null) {
+        this.#fail('An INTERVAL needs constant amounts');
+      }
+      amounts.push([formatCell(value.value, value.type, UTC).trim(), unit]);
     }
-    if (parts.length === 0) {
+    if (amounts.length === 0) {
       this.#at = start;
       return undefined;
     }
-    return constantInterval(parts) ?? this.#fail('An INTERVAL needs constant amounts');
+    return intervalLiteral(amounts);
   }
 
   #startsIntervalValue(): boolean {
@@ -735,7 +742,7 @@ class Parser {
       (token.kind === 'symbol' && ['-', '+', '('].includes(token.text)) ||
       (token.kind === 'word' &&
         this.#peek(1).kind === 'word' &&
-        intervalUnit(this.#peek(1).text) !== undefined)
+        amountUnit(this.#peek(1).text) !== undefined)
     );
   }
 
@@ -935,16 +942,13 @@ class Parser {
       this.#takeWord('WITH', 'LOCAL', 'TIME', 'ZONE');
     }
     if (key === 'interval') {
-      const from = intervalUnit(this.#token.text);
-      if (this.#token.kind !== 'word' || from === undefined) {
-        return intervalOf('calendar');
+      const from = this.#token.kind === 'word' ? amountUnit(this.#token.text) : undefined;
+      if (from === undefined) {
+        return INTERVAL;
       }
       this.#at++;
-      const to = this.#takeWord('TO') ? intervalUnit(this.#name()) : from;
-      if (from === 'YEAR' || from === 'MONTH') {
-        return intervalOf('year-month');
-      }
-      return intervalOf(to === 'DAY' ? 'day' : 'day-time');
+      const to = this.#takeWord('TO') ? amountUnit(this.#name()) : from;
+      return intervalBetween(from, to ?? '') ?? this.#fail('There is no such INTERVAL type');
     }
     const args: number[] = [];
     if (this.#takeSymbol('(')) {
@@ -1406,48 +1410,19 @@ function decimalLiteral(digits: string): Expr {
   return { kind: 'literal', type, value: toDecimal(parsed, type) };
 }
 
-function intervalLiteral(value: IntervalCell, unit = intervalUnitOf(value)): Expr {
-  const isDayTime = unit === 'day' || unit === 'day-time';
-  return {
-    kind: 'literal',
-    type: intervalOf(unit),
-    value: isDayTime ? new IntervalCell(0, 0, dayTimeMicros(value)) : value,
-  };
+function intervalLiteral(amounts: readonly UnitAmount[]): Expr {
+  const type = typeOfUnits(amounts.map(([, unit]) => unit));
+  const sum = sumOfAmounts(amounts);
+  const value =
+    sum && intervalKind(type) !== 'calendar' ? intervalOfSize(intervalSize(sum, type), type) : sum;
+  if (!value) {
+    throw invalidInterval(amounts.map((amount) => amount.join(' ')).join(' '));
+  }
+  return { kind: 'literal', type, value };
 }
 
-function intervalUnitOf(value: IntervalCell): 'year-month' | 'day' | 'day-time' | 'calendar' {
-  if (value.months !== 0) {
-    return value.days === 0 && value.microseconds === 0n ? 'year-month' : 'calendar';
-  }
-  return value.microseconds === 0n ? 'day' : 'day-time';
-}
-
-function constantInterval(
-  parts: readonly { readonly value: Expr; readonly unit: string }[],
-): Expr | undefined {
-  let sum = new IntervalCell(0, 0, 0n);
-  let isYearMonth = true;
-  let isDay = true;
-  let isDayTime = true;
-  for (const { value, unit } of parts) {
-    if (value.kind !== 'literal' || value.value === null) {
-      return undefined;
-    }
-    const text =
-      value.type.name === 'decimal'
-        ? `${value.value}e-${value.type.scale}`
-        : String(value.value as string | number | bigint);
-    const part = unitInterval(text, unit);
-    if (!part) {
-      throw new SqlError(`Cannot parse the INTERVAL value '${text}' ${unit}`);
-    }
-    sum = addIntervals(sum, part);
-    isYearMonth &&= unit === 'YEAR' || unit === 'MONTH';
-    isDay &&= unit === 'DAY' || unit === 'WEEK';
-    isDayTime &&= unit !== 'YEAR' && unit !== 'MONTH' && unit !== 'QUARTER';
-  }
-  const kind = isYearMonth ? 'year-month' : isDay ? 'day' : isDayTime ? 'day-time' : 'calendar';
-  return intervalLiteral(sum, kind);
+function invalidInterval(text: string): SqlError {
+  return new SqlError(`Cannot parse the INTERVAL value '${text}'`);
 }
 
 /** Parses one expression, such as `price > 0 AND name IS NOT NULL`. */

@@ -73,8 +73,3 @@ export function addDayTime(
   const days = Number(total / 86_400_000_000n);
   return addToTimestamp(micros, new IntervalCell(0, days, total % 86_400_000_000n), zone);
 }
-
-/** An interval of a number of microseconds. */
-export function dayTime(micros: number | bigint): IntervalCell {
-  return new IntervalCell(0, 0, BigInt(micros));
-}

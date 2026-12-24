@@ -2,12 +2,14 @@ import { SqlError } from '../../errors.ts';
 import {
   type DataType,
   DATE,
+  DAY_TIME_INTERVAL,
   INTEGER,
-  intervalOf,
+  INTERVAL,
   LONG,
   STRING,
   TIMESTAMP,
   TIMESTAMP_NTZ,
+  YEAR_MONTH_INTERVAL,
 } from '../../types/data-type.ts';
 import { IntervalCell, wideCell } from '../../vector/vector.ts';
 import { doubleToLong } from '../cast.ts';
@@ -23,7 +25,7 @@ import {
   toLocalMicros,
 } from '../datetime.ts';
 import { castTo, type Expression, Literal, RowExpression } from '../expression.ts';
-import { dayTime } from '../temporal.ts';
+import { dayTime } from '../interval.ts';
 import { dateTimePattern } from './date-format.ts';
 import { FunctionLibrary, implicitCast, implicitCasts } from './library.ts';
 
@@ -273,7 +275,7 @@ function inInt(value: number): boolean {
 library.scalar(
   'make_interval',
   [INTEGER, INTEGER, INTEGER, INTEGER, INTEGER, INTEGER, INTERVAL_SECONDS],
-  intervalOf('calendar'),
+  INTERVAL,
   (years = 0, months = 0, weeks = 0, days = 0, hours = 0, minutes = 0, seconds: Micros = 0) => {
     const allMonths = years * 12 + months;
     const allDays = weeks * 7 + days;
@@ -297,7 +299,7 @@ function timeMicros(days: number, hours: number, minutes: number, seconds: Micro
 library.scalar(
   'make_dt_interval',
   [INTEGER, INTEGER, INTEGER, INTERVAL_SECONDS],
-  intervalOf('day-time'),
+  DAY_TIME_INTERVAL,
   (days = 0, hours = 0, minutes = 0, seconds: Micros = 0) =>
     dayTime(checkedLong(timeMicros(days, hours, minutes, seconds))),
   { optional: 4 },
@@ -306,7 +308,7 @@ library.scalar(
 library.scalar(
   'make_ym_interval',
   [INTEGER, INTEGER],
-  intervalOf('year-month'),
+  YEAR_MONTH_INTERVAL,
   (years = 0, months = 0) => {
     const all = years * 12 + months;
     if (!inInt(all)) {

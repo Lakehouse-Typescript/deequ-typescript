@@ -55,10 +55,19 @@ export interface StructType {
   readonly fields: readonly Field[];
 }
 
-/** An SQL interval of the given parts; `calendar` has months, days and microseconds. */
+/** The units of intervals from the largest to the smallest. */
+export const INTERVAL_UNITS = ['year', 'month', 'day', 'hour', 'minute', 'second'] as const;
+
+export type IntervalUnit = (typeof INTERVAL_UNITS)[number];
+
+/**
+ * An SQL interval. `INTERVAL DAY TO SECOND` goes from `day` to `second`, and `INTERVAL` alone,
+ * which counts months, days and microseconds apart, from `year` to `second`.
+ */
 export interface IntervalType {
   readonly name: 'interval';
-  readonly unit: 'year-month' | 'day' | 'day-time' | 'calendar';
+  readonly from: IntervalUnit;
+  readonly to: IntervalUnit;
 }
 
 /** The type of a column. The names follow Spark SQL. */
@@ -136,9 +145,41 @@ export function structOf(fields: readonly Field[]): StructType {
   return Object.freeze({ name: 'struct', fields: Object.freeze([...fields]) });
 }
 
-/** The type of intervals of a kind. */
-export function intervalOf(unit: IntervalType['unit']): IntervalType {
-  return Object.freeze({ name: 'interval', unit });
+/** The type of intervals with the units from one to another. */
+export function intervalOf(from: IntervalUnit, to = from): IntervalType {
+  return Object.freeze({ name: 'interval', from, to });
+}
+
+export const INTERVAL = intervalOf('year', 'second');
+export const YEAR_MONTH_INTERVAL = intervalOf('year', 'month');
+export const DAY_TIME_INTERVAL = intervalOf('day', 'second');
+
+/** Whether the intervals of a type count months, microseconds, or both apart. */
+export function intervalKind({ from, to }: IntervalType): 'year-month' | 'day-time' | 'calendar' {
+  const [startsLong, endsLong] = [from, to].map((unit) => unit === 'year' || unit === 'month');
+  return startsLong !== endsLong ? 'calendar' : endsLong ? 'year-month' : 'day-time';
+}
+
+/** The smallest type that has some units. */
+export function intervalWith(units: readonly IntervalUnit[]): IntervalType {
+  const places = units.map((unit) => INTERVAL_UNITS.indexOf(unit));
+  const type = intervalOf(
+    INTERVAL_UNITS[Math.min(...places)],
+    INTERVAL_UNITS[Math.max(...places)],
+  );
+  return intervalKind(type) === 'calendar' ? INTERVAL : type;
+}
+
+/** The type with all units of its kind, for results that can need any of them. */
+export function fullInterval(type: IntervalType): IntervalType {
+  switch (intervalKind(type)) {
+    case 'year-month':
+      return YEAR_MONTH_INTERVAL;
+    case 'day-time':
+      return DAY_TIME_INTERVAL;
+    default:
+      return INTERVAL;
+  }
 }
 
 /** The names of the types for whole numbers. */
@@ -214,7 +255,7 @@ export function sameType(a: DataType, b: DataType): boolean {
       );
     }
     case 'interval':
-      return a.unit === (b as IntervalType).unit;
+      return a.from === (b as IntervalType).from && a.to === (b as IntervalType).to;
     default:
       return true;
   }
@@ -244,16 +285,16 @@ export function sqlTypeName(type: DataType): string {
         .map(({ name, type: field }) => `${fieldName(name)}: ${sqlTypeName(field)}`)
         .join(', ')}>`;
     case 'interval':
-      return type.unit === 'year-month'
-        ? 'INTERVAL YEAR TO MONTH'
-        : type.unit === 'day'
-          ? 'INTERVAL DAY'
-          : type.unit === 'day-time'
-          ? 'INTERVAL DAY TO SECOND'
-          : 'INTERVAL';
+      return intervalName(type).toUpperCase();
     default:
       return type.name.toUpperCase();
   }
+}
+
+function intervalName(type: IntervalType): string {
+  const { from, to } = type;
+  const units = from === to ? from : `${from} to ${to}`;
+  return intervalKind(type) === 'calendar' ? 'interval' : `interval ${units}`;
 }
 
 /** The name of a field, in backticks when it has more than letters and digits. */
@@ -269,7 +310,7 @@ export function typeName(type: DataType): string {
     case 'decimal':
       return `decimal(${type.precision},${type.scale})`;
     case 'interval':
-      return sqlTypeName(type).toLowerCase();
+      return intervalName(type);
     default:
       return type.name;
   }
@@ -291,9 +332,21 @@ export function sparkClassName(type: DataType): string {
     case 'timestamp_ntz':
       return 'TimestampNTZType';
     case 'interval':
-      return 'CalendarIntervalType';
+      return sparkIntervalName(type);
     default:
       return `${type.name[0].toUpperCase()}${type.name.slice(1)}Type`;
+  }
+}
+
+function sparkIntervalName(type: IntervalType): string {
+  const [from, to] = [type.from, type.to].map((unit) => INTERVAL_UNITS.indexOf(unit));
+  switch (intervalKind(type)) {
+    case 'year-month':
+      return `YearMonthIntervalType(${from},${to})`;
+    case 'day-time':
+      return `DayTimeIntervalType(${from - 2},${to - 2})`;
+    default:
+      return 'CalendarIntervalType';
   }
 }
 

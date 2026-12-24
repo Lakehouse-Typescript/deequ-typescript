@@ -30,6 +30,14 @@ describe('Schema.from', () => {
     assert.deepEqual(Schema.from(text).names, ['a`b.c', 'd', 'é']);
   });
 
+  it('reads intervals with their units', () => {
+    const text = 'a INTERVAL DAY TO SECOND, b ARRAY<INTERVAL HOUR TO MINUTE>, c INTERVAL';
+    assert.equal(String(Schema.from(text)), text);
+    for (const type of ['interval second to day', 'interval month to day', 'interval week']) {
+      assert.throws(() => Schema.from(`a ${type}`), { code: 'INVALID_SQL' });
+    }
+  });
+
   it('explains what is wrong', () => {
     for (const [input, message] of [
       ['id', "Expected a name at position 2 of type 'id'"],

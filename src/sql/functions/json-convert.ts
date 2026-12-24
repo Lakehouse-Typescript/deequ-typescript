@@ -114,9 +114,7 @@ export class JsonConverter {
         return this.#datetimeConverter(type);
       case 'interval':
         return (node) =>
-          typeof node === 'string' && type.unit === 'calendar'
-            ? castCell(node, STRING, type, UTC)
-            : undefined;
+          typeof node === 'string' ? (castCell(node, STRING, type, UTC) ?? undefined) : undefined;
       case 'struct':
         return this.#structConverter(type);
       case 'array': {

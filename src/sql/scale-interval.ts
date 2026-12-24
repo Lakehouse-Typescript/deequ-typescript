@@ -1,31 +1,29 @@
 import { SqlError } from '../errors.ts';
-import type { DataType, IntervalType } from '../types/data-type.ts';
+import { type DataType, intervalKind, type IntervalType } from '../types/data-type.ts';
 import { IntervalCell } from '../vector/vector.ts';
 import { doubleToInt, doubleToLong } from './cast.ts';
 import { MICROS_PER_DAY } from './datetime.ts';
 import { divideHalfUp, pow10 } from './decimal.ts';
-import { dayTimeMicros } from './interval.ts';
-import { dayTime } from './temporal.ts';
+import { intervalOfSize, intervalSize } from './interval.ts';
 
 /** Multiplies or divides an interval by a number of a type. Halves are rounded away from zero. */
 export function scaleInterval(
   op: '*' | '/',
-  { unit }: IntervalType,
+  type: IntervalType,
   numberType: DataType,
 ): (interval: IntervalCell, number: number | bigint) => IntervalCell | null {
   const scale = numberType.name === 'decimal' ? numberType.scale : 0;
-  switch (unit) {
-    case 'calendar':
-      return (interval, number) => scaleCalendar(op, interval, number as number);
-    case 'year-month':
-      return ({ months }, number) => {
-        const result = scaleWhole(op, BigInt(months), number, scale);
-        return new IntervalCell(Number(checkBits(result, 32)), 0, 0n);
-      };
-    default:
-      return (interval, number) =>
-        dayTime(checkBits(scaleWhole(op, dayTimeMicros(interval), number, scale), 64));
+  if (intervalKind(type) === 'calendar') {
+    return (interval, number) => scaleCalendar(op, interval, number as number);
   }
+  return (interval, number) => {
+    const size = scaleWhole(op, intervalSize(interval, type), number, scale);
+    const result = intervalOfSize(size, type);
+    if (!result) {
+      throw tooLong();
+    }
+    return result;
+  };
 }
 
 /** Every part is scaled by itself; what is left of a day goes to the microseconds. */
@@ -66,13 +64,6 @@ function scaleWhole(
   }
   const whole = Math.trunc(result);
   return BigInt(Math.abs(result - whole) >= 0.5 ? whole + Math.sign(result) : whole);
-}
-
-function checkBits(value: bigint, bits: number): bigint {
-  if (BigInt.asIntN(bits, value) !== value) {
-    throw tooLong();
-  }
-  return value;
 }
 
 function tooLong(): SqlError {

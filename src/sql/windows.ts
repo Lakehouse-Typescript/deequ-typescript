@@ -3,6 +3,7 @@ import {
   type DataType,
   DOUBLE,
   INTEGER,
+  intervalKind,
   isIntegral,
   isNumeric,
   sameType,
@@ -742,7 +743,7 @@ function isRangeOffset(offset: DataType, ordered: DataType): boolean {
     case 'date':
       return (
         offset.name === 'integer' ||
-        (offset.name === 'interval' && offset.unit === 'year-month')
+        (offset.name === 'interval' && intervalKind(offset) === 'year-month')
       );
     case 'timestamp':
     case 'timestamp_ntz':

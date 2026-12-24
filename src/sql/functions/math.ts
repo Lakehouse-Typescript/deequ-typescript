@@ -4,10 +4,11 @@ import {
   BINARY,
   BOOLEAN,
   BYTE,
-  type DataType,
   DOUBLE,
   INTEGER,
-  intervalOf,
+  INTERVAL,
+  intervalKind,
+  type IntervalType,
   isIntegral,
   LONG,
   STRING,
@@ -35,7 +36,7 @@ import {
   VectorExpression,
   VolatileExpression,
 } from '../expression.ts';
-import { dayTimeMicros, negateInterval } from '../interval.ts';
+import { dayTimeMicros, intervalSize, negateInterval } from '../interval.ts';
 import { unify } from './conditional.ts';
 import { toHex } from './digest.ts';
 import { cbrt, hypot } from './java-math.ts';
@@ -46,10 +47,6 @@ import { trimBlanks } from './text.ts';
 
 const library = new FunctionLibrary();
 export { library as mathFunctions };
-
-const YEAR_MONTH = intervalOf('year-month');
-const DAY_TIME = [intervalOf('day-time'), intervalOf('day')] as const;
-const ANSI_INTERVAL: Expected = [YEAR_MONTH, ...DAY_TIME];
 
 /** Applies a function to every number of a column. */
 function mapDoubles(vector: Vector, compute: (value: number) => number): Vector {
@@ -167,7 +164,7 @@ library.define('log', {
 library.define(['sign', 'signum'], {
   arity: [1, 1],
   build: ([value], context) => {
-    const arg = implicitCast('sign', value, [DOUBLE, ...ANSI_INTERVAL], 0, context.zone);
+    const arg = implicitCast('sign', value, [DOUBLE, 'ansi-interval'], 0, context.zone);
     return new VectorExpression('sign', [arg], DOUBLE, ([vector]) =>
       mapDoubles(arg.type.name === 'interval' ? intervalSizes(vector) : vector, Math.sign),
     );
@@ -176,11 +173,11 @@ library.define(['sign', 'signum'], {
 
 /** Intervals as numbers of months or microseconds. */
 function intervalSizes(vector: Vector): Vector {
-  const isMonths = vector.type.name === 'interval' && vector.type.unit === 'year-month';
+  const type = vector.type as IntervalType;
   const values = new Float64Array(vector.length);
   for (let i = 0; i < vector.length; i++) {
     const cell = cellAt(vector, i) as IntervalCell | null;
-    values[i] = cell === null ? 0 : isMonths ? cell.months : Number(dayTimeMicros(cell));
+    values[i] = cell === null ? 0 : Number(intervalSize(cell, type));
   }
   return new Numbers(DOUBLE, values, vector.nulls);
 }
@@ -188,7 +185,7 @@ function intervalSizes(vector: Vector): Vector {
 library.define('abs', {
   arity: [1, 1],
   build: ([value], context) => {
-    const arg = implicitCast('abs', value, ['numeric', ...ANSI_INTERVAL], 0, context.zone);
+    const arg = implicitCast('abs', value, ['numeric', 'ansi-interval'], 0, context.zone);
     if (arg.type.name === 'interval') {
       return new RowExpression('abs', [arg], arg.type, (cell: IntervalCell) =>
         cell.months < 0 || dayTimeMicros(cell) < 0n ? negateInterval(cell) : cell,
@@ -219,7 +216,7 @@ function absolute(vector: Vector): Vector {
   return new Numbers(type, values, nulls);
 }
 
-const ANY_INTERVAL: Expected = [...(ANSI_INTERVAL as readonly DataType[]), intervalOf('calendar')];
+const ANY_INTERVAL: Expected = ['ansi-interval', INTERVAL];
 
 library.define('negative', {
   arity: [1, 1],
@@ -555,22 +552,18 @@ library.scalarFor(['bit_get', 'getbit'], ['integral', INTEGER], BYTE, ([type]) =
 library.define('width_bucket', {
   arity: [4, 4],
   build: (given, context) => {
-    const expected: Expected = [DOUBLE, ...ANSI_INTERVAL];
+    const expected: Expected = [DOUBLE, 'ansi-interval'];
     const args = given.map((arg, i) =>
       implicitCast('width_bucket', arg, i < 3 ? expected : LONG, i, context.zone),
     );
     const kinds = args
       .slice(0, 3)
-      .map(({ type }) => (type.name === 'interval' ? type.unit.slice(0, 3) : type.name));
+      .map(({ type }) => (type.name === 'interval' ? intervalKind(type) : type.name));
     if (kinds.some((kind) => kind !== kinds[0])) {
       throw new SqlError('The first three arguments of width_bucket need the same type');
     }
     const size = (cell: number | IntervalCell): number =>
-      typeof cell === 'number'
-        ? cell
-        : kinds[0] === 'yea'
-          ? cell.months
-          : Number(dayTimeMicros(cell));
+      typeof cell === 'number' ? cell : Number(intervalSize(cell, args[0].type as IntervalType));
     return new RowExpression('width_bucket', args, LONG, (value, min, max, count) =>
       bucketOf(size(value), size(min), size(max), count),
     );

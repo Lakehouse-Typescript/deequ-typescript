@@ -1,10 +1,14 @@
 import {
   arrayOf,
   type DataType,
+  DAY_TIME_INTERVAL,
   decimal,
   decimalFor,
   type DecimalType,
   DOUBLE,
+  intervalKind,
+  type IntervalType,
+  intervalWith,
   isAtomic,
   isDatetime,
   isFloating,
@@ -75,7 +79,18 @@ export function tightestCommonType(a: DataType, b: DataType): DataType | undefin
   if (isDatetime(a) && isDatetime(b)) {
     return a.name === 'timestamp' || b.name === 'timestamp' ? TIMESTAMP : TIMESTAMP_NTZ;
   }
+  if (a.name === 'interval' && b.name === 'interval') {
+    return commonInterval(a, b);
+  }
   return complexType(a, b, tightestCommonType);
+}
+
+/** The interval with the units of both, unless one counts months and the other one days. */
+function commonInterval(a: IntervalType, b: IntervalType): IntervalType | undefined {
+  if (intervalKind(a) !== intervalKind(b)) {
+    return undefined;
+  }
+  return intervalWith([a.from, a.to, b.from, b.to]);
 }
 
 function widerForDecimal(a: DataType, b: DataType): DataType | undefined {
@@ -148,7 +163,7 @@ export function comparisonType(a: DataType, b: DataType): DataType | undefined {
     case 'decimal':
       return DOUBLE;
     case 'interval':
-      return other.unit === 'calendar' ? other : undefined;
+      return intervalKind(other) === 'calendar' ? other : undefined;
     default:
       return isAtomic(other) ? other : undefined;
   }
@@ -164,6 +179,8 @@ export type Expected =
   | 'array'
   | 'map'
   | 'any-timestamp'
+  /** Every interval except for `INTERVAL` alone. */
+  | 'ansi-interval'
   /** Values of other types are an error, apart from NULL. */
   | { readonly exactly: Expected }
   | readonly Expected[];
@@ -180,6 +197,8 @@ export function accepts(expected: Expected, type: DataType): boolean {
         return isIntegral(type);
       case 'any-timestamp':
         return type.name === 'timestamp' || type.name === 'timestamp_ntz';
+      case 'ansi-interval':
+        return type.name === 'interval' && intervalKind(type) !== 'calendar';
       default:
         return type.name === expected;
     }
@@ -215,6 +234,8 @@ function defaultType(expected: Expected): DataType | undefined {
       return decimal(38, 18);
     case 'any-timestamp':
       return TIMESTAMP;
+    case 'ansi-interval':
+      return DAY_TIME_INTERVAL;
     case 'array':
       return arrayOf(NULL);
     case 'map':

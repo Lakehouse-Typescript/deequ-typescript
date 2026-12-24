@@ -35,8 +35,7 @@ import { compareCells, compareStrings } from './compare.ts';
 import { UTC } from './datetime.ts';
 import { divideHalfUp, fits, pow10 } from './decimal.ts';
 import { xxHash64Vector } from './functions/hash.ts';
-import { dayTimeMicros } from './interval.ts';
-import { dayTime } from './temporal.ts';
+import { dayTimeMicros, intervalOfSize, intervalSize } from './interval.ts';
 
 const MAX_SAFE = Number.MAX_SAFE_INTEGER;
 /** Spark counts empty registers up to this estimate per register. */
@@ -413,7 +412,7 @@ export class DecimalAverageAccumulator extends Accumulator {
 export class IntervalAccumulator extends Accumulator {
   readonly type: IntervalType;
   readonly #isAverage: boolean;
-  readonly #sums: { count: number; months: number; micros: bigint }[] = [];
+  readonly #sums: { count: number; size: bigint }[] = [];
 
   constructor(type: IntervalType, isAverage: boolean) {
     super();
@@ -422,7 +421,7 @@ export class IntervalAccumulator extends Accumulator {
   }
 
   reserve(size: number): void {
-    growStates(this.#sums, size, () => ({ count: 0, months: 0, micros: 0n }));
+    growStates(this.#sums, size, () => ({ count: 0, size: 0n }));
   }
 
   add([vector]: readonly Vector[], groups: Int32Array, from: number, to: number): void {
@@ -431,21 +430,24 @@ export class IntervalAccumulator extends Accumulator {
       if (cell !== null) {
         const sum = this.#sums[groups[i]];
         sum.count++;
-        sum.months += cell.months;
-        sum.micros += dayTimeMicros(cell);
+        sum.size += intervalSize(cell, this.type);
       }
     }
   }
 
   value(group: number): Cell {
-    const { count, months, micros } = this.#sums[group];
+    const { count, size } = this.#sums[group];
     if (count === 0) {
       return null;
     }
-    const divisor = this.#isAverage ? BigInt(count) : 1n;
-    return this.type.unit === 'year-month'
-      ? new IntervalCell(Number(divideHalfUp(BigInt(months), divisor)), 0, 0n)
-      : dayTime(divideHalfUp(micros, divisor));
+    const value = intervalOfSize(
+      this.#isAverage ? divideHalfUp(size, BigInt(count)) : size,
+      this.type,
+    );
+    if (!value) {
+      throw new SqlError('The sum of the intervals is too long');
+    }
+    return value;
   }
 }
 

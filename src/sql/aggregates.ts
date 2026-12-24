@@ -8,14 +8,15 @@ import {
   type DataType,
   DATE,
   DOUBLE,
-  intervalOf,
+  fullInterval,
+  intervalKind,
   type IntervalType,
   LONG,
   sqlTypeName,
   TIMESTAMP,
   TIMESTAMP_NTZ,
 } from '../types/data-type.ts';
-import { type Cell, IntervalCell, mergeNulls, withNulls } from '../vector/vector.ts';
+import { type Cell, mergeNulls, withNulls } from '../vector/vector.ts';
 import {
   type Accumulator,
   BitAccumulator,
@@ -47,15 +48,9 @@ import { castCell } from './cast.ts';
 import type { Expected } from './coercion.ts';
 import { type TimeZone, UTC } from './datetime.ts';
 import { boundedDecimal } from './decimal.ts';
-import {
-  castTo,
-  constantValue,
-  type Expression,
-  Literal,
-  VectorExpression,
-} from './expression.ts';
+import { castTo, constantValue, type Expression, Literal, VectorExpression } from './expression.ts';
 import { implicitCast } from './functions/library.ts';
-import { dayTime } from './temporal.ts';
+import { intervalOfSize } from './interval.ts';
 
 /** An aggregate function with resolved arguments. */
 export interface Aggregate {
@@ -83,8 +78,7 @@ interface Definition {
   readonly isOrdered?: boolean;
 }
 
-const INTERVALS = [intervalOf('year-month'), intervalOf('day'), intervalOf('day-time')];
-const SUMMABLE: Expected = ['numeric', ...INTERVALS];
+const SUMMABLE: Expected = ['numeric', 'ansi-interval'];
 
 const DEFINITIONS = new Map<string, Definition>();
 
@@ -150,7 +144,7 @@ export function isOrderable(type: DataType): boolean {
     case 'map':
       return false;
     case 'interval':
-      return type.unit !== 'calendar';
+      return intervalKind(type) !== 'calendar';
     case 'array':
       return isOrderable(type.element);
     case 'struct':
@@ -249,7 +243,7 @@ define(['avg', 'mean', 'try_avg'], {
 function average(arg: Expression, zone: TimeZone): Aggregate {
   const { type } = arg;
   if (type.name === 'interval') {
-    const result = intervalOf(type.unit === 'year-month' ? 'year-month' : 'day-time');
+    const result = fullInterval(type);
     return { args: [arg], type: result, create: () => new IntervalAccumulator(result, true) };
   }
   if (type.name === 'decimal') {
@@ -520,9 +514,7 @@ function percentile(
   const arg = implicitCast(name, given, SUMMABLE, 0, zone);
   const { type } = arg;
   const isInterval = type.name === 'interval';
-  const single = isInterval
-    ? intervalOf(type.unit === 'year-month' ? 'year-month' : 'day-time')
-    : DOUBLE;
+  const single = isInterval ? fullInterval(type) : DOUBLE;
   const cellOf = (value: number) => (isInterval ? intervalCell(value, type) : value);
   const read = (at: RankReader, count: number): Cell => {
     const cells = fractions.map((fraction) => cellOf(compute(at, count, fraction)));
@@ -552,9 +544,8 @@ function percentile(
   };
 }
 
-function intervalCell(size: number, { unit }: IntervalType): IntervalCell {
-  const whole = Math.trunc(size);
-  return unit === 'year-month' ? new IntervalCell(whole, 0, 0n) : dayTime(whole);
+function intervalCell(size: number, type: IntervalType): Cell {
+  return intervalOfSize(BigInt(Math.trunc(size)), type) ?? null;
 }
 
 function firstAtLeast(ascending: Float64Array, wanted: number): number {
@@ -598,7 +589,7 @@ const DEFAULT_ACCURACY = 10_000;
 const MAX_INTEGER = 2 ** 31 - 1;
 
 /** What `percentile_approx` takes as its first argument. */
-const DIGESTIBLE: Expected = ['numeric', DATE, TIMESTAMP, TIMESTAMP_NTZ, ...INTERVALS];
+const DIGESTIBLE: Expected = ['numeric', DATE, TIMESTAMP, TIMESTAMP_NTZ, 'ansi-interval'];
 
 function accuracyOf({ name, args, zone }: AggregateCall): number {
   if (args.length < 3) {

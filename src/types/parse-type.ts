@@ -11,7 +11,12 @@ import {
   DOUBLE,
   FLOAT,
   INTEGER,
+  INTERVAL,
+  INTERVAL_UNITS,
+  intervalKind,
   intervalOf,
+  type IntervalType,
+  type IntervalUnit,
   LONG,
   mapOf,
   NULL,
@@ -33,7 +38,7 @@ const SIMPLE_TYPES: Readonly<Record<string, DataType>> = {
   float: FLOAT,
   int: INTEGER,
   integer: INTEGER,
-  interval: intervalOf('calendar'),
+  interval: INTERVAL,
   long: LONG,
   null: NULL,
   real: FLOAT,
@@ -57,6 +62,18 @@ export function typeFromName(name: string, args: readonly number[]): DataType | 
     return STRING;
   }
   return args.length === 0 ? SIMPLE_TYPES[key] : undefined;
+}
+
+/** The type `INTERVAL from TO to`, or undefined if there is none. */
+export function intervalBetween(from: string, to = from): IntervalType | undefined {
+  const [first, last] = [from, to].map((unit) =>
+    INTERVAL_UNITS.indexOf(unit.toLowerCase() as IntervalUnit),
+  );
+  if (first < 0 || last < first) {
+    return undefined;
+  }
+  const type = intervalOf(INTERVAL_UNITS[first], INTERVAL_UNITS[last]);
+  return intervalKind(type) === 'calendar' ? undefined : type;
 }
 
 class TypeParser {
@@ -135,6 +152,9 @@ class TypeParser {
       const fields = this.fields('>');
       return structOf(fields);
     }
+    if (key === 'interval') {
+      return this.#interval();
+    }
     const args: number[] = [];
     if (this.#take('(')) {
       do {
@@ -145,6 +165,20 @@ class TypeParser {
     const type = typeFromName(name, args);
     if (!type) {
       throw new SqlError(`Unknown data type '${name}'`);
+    }
+    return type;
+  }
+
+  /** What follows `interval`, as in `interval day to second`. */
+  #interval(): DataType {
+    const units = INTERVAL_UNITS.join('|');
+    const range = this.#match(new RegExp(`\\s+(${units})(\\s+to\\s+(${units}))?\\b`, 'iy'));
+    if (range === undefined) {
+      return INTERVAL;
+    }
+    const type = intervalBetween(...(range.trim().split(/\s+to\s+/i) as [string, string?]));
+    if (!type) {
+      throw new SqlError(`Unknown data type 'interval${range}'`);
     }
     return type;
   }

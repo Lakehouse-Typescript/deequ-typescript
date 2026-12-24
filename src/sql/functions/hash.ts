@@ -4,6 +4,7 @@ import {
   BINARY,
   type DataType,
   INTEGER,
+  intervalKind,
   LONG,
   type MapType,
   STRING,
@@ -420,9 +421,10 @@ function hashCell(hasher: Hasher, row: number, cell: Cell, type: DataType): void
       break;
     case 'interval': {
       const interval = cell as IntervalCell;
-      if (type.unit === 'year-month') {
+      const kind = intervalKind(type);
+      if (kind === 'year-month') {
         hasher.int(row, interval.months);
-      } else if (type.unit === 'calendar') {
+      } else if (kind === 'calendar') {
         hashLongCell(hasher, row, interval.microseconds);
         hasher.int(row, interval.days);
         hasher.int(row, interval.months);

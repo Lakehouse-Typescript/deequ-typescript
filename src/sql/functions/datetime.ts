@@ -6,6 +6,8 @@ import {
   DATE,
   DOUBLE,
   INTEGER,
+  intervalKind,
+  type IntervalUnit,
   LONG,
   SHORT,
   STRING,
@@ -34,7 +36,7 @@ import {
   RowExpression,
   VectorExpression,
 } from '../expression.ts';
-import { dayTimeMicros } from '../interval.ts';
+import { dayTimeMicros, hasUnit } from '../interval.ts';
 import { addMonths, addToTimestamp, moveWallClock } from '../temporal.ts';
 import { type FunctionContext, FunctionLibrary, implicitCast, implicitCasts } from './library.ts';
 
@@ -205,7 +207,7 @@ library.define(['date_part', 'datepart', 'extract'], {
 const DAY = BigInt(MICROS_PER_DAY);
 
 interface IntervalField {
-  readonly units: readonly string[];
+  readonly unit: IntervalUnit;
   readonly type: DataType;
   readonly read: (interval: IntervalCell) => number;
 }
@@ -219,20 +221,20 @@ function intervalPart(name: string, source: Expression): Expression | undefined 
   if (type.name !== 'interval') {
     return undefined;
   }
-  const isCalendar = type.unit === 'calendar';
+  const isCalendar = intervalKind(type) === 'calendar';
   const fields: Readonly<Record<string, IntervalField>> = {
     year: {
-      units: ['year-month', 'calendar'],
+      unit: 'year',
       type: INTEGER,
       read: ({ months }) => Math.trunc(months / 12) + 0,
     },
     month: {
-      units: ['year-month', 'calendar'],
+      unit: 'month',
       type: BYTE,
       read: ({ months }) => (months % 12) + 0,
     },
     day: {
-      units: ['day', 'day-time', 'calendar'],
+      unit: 'day',
       type: INTEGER,
       read: (value) =>
         isCalendar
@@ -240,23 +242,23 @@ function intervalPart(name: string, source: Expression): Expression | undefined 
           : Number(dayTimeMicros(value) / DAY),
     },
     hour: {
-      units: ['day-time', 'calendar'],
+      unit: 'hour',
       type: BYTE,
       read: (value) => Number((timeOf(value, isCalendar) % DAY) / 3_600_000_000n),
     },
     minute: {
-      units: ['day-time', 'calendar'],
+      unit: 'minute',
       type: BYTE,
       read: (value) => Number((timeOf(value, isCalendar) % 3_600_000_000n) / 60_000_000n),
     },
     seconds: {
-      units: ['day-time', 'calendar'],
+      unit: 'second',
       type: DECIMAL_SECONDS,
       read: (value) => Number(timeOf(value, isCalendar) % 60_000_000n),
     },
   };
   const field = fields[name];
-  return field?.units.includes(type.unit)
+  return field && hasUnit(type, field.unit)
     ? new RowExpression(`${name}-of-interval`, [source], field.type, field.read)
     : undefined;
 }

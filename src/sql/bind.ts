@@ -5,9 +5,13 @@ import {
   BOOLEAN,
   type DataType,
   DATE,
+  DAY_TIME_INTERVAL,
+  decimalFor,
   DOUBLE,
-  type IntervalType,
+  fullInterval,
+  intervalKind,
   intervalOf,
+  type IntervalType,
   isFloating,
   isIntegral,
   isNumeric,
@@ -17,7 +21,6 @@ import {
   STRING,
   type StructType,
   TIMESTAMP,
-  decimalFor,
 } from '../types/data-type.ts';
 import type { Schema } from '../types/schema.ts';
 import { withSimilarName } from '../types/similar.ts';
@@ -48,7 +51,7 @@ import {
 import { findFunction, functionNames } from './functions/index.ts';
 import { type FunctionContext, implicitCast, type Lambda } from './functions/library.ts';
 import { textTest } from './functions/regex.ts';
-import { dayTimeMicros, negateInterval } from './interval.ts';
+import { dayTime, dayTimeMicros, negateInterval } from './interval.ts';
 import { choice, logical } from './lazy.ts';
 import {
   compare,
@@ -60,7 +63,7 @@ import {
 } from './predicates.ts';
 import { scaleInterval } from './scale-interval.ts';
 import { isWindowOnly } from './windows.ts';
-import { addDayTime, addToDate, addToTimestamp, dayTime } from './temporal.ts';
+import { addDayTime, addToDate, addToTimestamp } from './temporal.ts';
 
 export { logical };
 
@@ -516,7 +519,7 @@ export class Binder implements FunctionContext {
       return new RowExpression(
         'timestamp-difference',
         [end, start],
-        intervalOf('day-time'),
+        DAY_TIME_INTERVAL,
         (p: number | bigint, q: number | bigint) =>
           dayTime(BigInt(toLocalMicros(p, this.zone)) - BigInt(toLocalMicros(q, this.zone))),
       );
@@ -543,16 +546,17 @@ export class Binder implements FunctionContext {
   }
 
   #shift(op: '+' | '-', start: Expression, interval: Expression): Expression {
-    const { unit } = interval.type as IntervalType;
+    const type = interval.type as IntervalType;
+    const kind = intervalKind(type);
     const sign = (value: IntervalCell) => (op === '-' ? negateInterval(value) : value);
     const { zone } = this;
-    if (start.type.name === 'date' && unit !== 'day-time') {
+    if (start.type.name === 'date' && (kind !== 'day-time' || type.to === 'day')) {
       return new RowExpression(
         `date${op}`,
         [start, interval],
         DATE,
         (days: number, value: IntervalCell) =>
-          unit === 'day'
+          kind === 'day-time'
             ? days + Number(dayTimeMicros(sign(value)) / 86_400_000_000n)
             : addToDate(days, sign(value), zone),
       );
@@ -564,7 +568,7 @@ export class Binder implements FunctionContext {
       [at, interval],
       at.type,
       (micros: number | bigint, value: IntervalCell) =>
-        unit === 'day' || unit === 'day-time'
+        kind === 'day-time'
           ? addDayTime(micros, sign(value), isNtz ? UTC : zone)
           : addToTimestamp(micros, sign(value), isNtz ? UTC : zone),
     );
@@ -574,12 +578,12 @@ export class Binder implements FunctionContext {
   /** An interval times a number, or divided by it. */
   #scale(op: '*' | '/', interval: Expression, number: Expression): Expression {
     const type = interval.type as IntervalType;
-    const isCalendar = type.unit === 'calendar';
+    const isCalendar = intervalKind(type) === 'calendar';
     const by = implicitCast(op, number, isCalendar ? DOUBLE : 'numeric', 1, this.zone);
     return new RowExpression(
       `interval${op}`,
       [interval, by],
-      type.unit === 'day' ? intervalOf('day-time') : type,
+      fullInterval(type),
       scaleInterval(op, type, by.type),
     );
   }
@@ -588,16 +592,15 @@ export class Binder implements FunctionContext {
     if (b.type.name !== 'interval' || (op !== '+' && op !== '-')) {
       throw mismatch(op, a, b);
     }
-    const [x, y] = [a.type as IntervalType, b.type as IntervalType];
-    const isDayTime = (type: IntervalType) => type.unit === 'day' || type.unit === 'day-time';
-    if (x.unit !== y.unit && !(isDayTime(x) && isDayTime(y))) {
+    const type = tightestCommonType(a.type, b.type);
+    if (!type) {
       throw mismatch(op, a, b);
     }
     const sign = op === '-' ? -1 : 1;
     return new RowExpression(
       `interval${op}`,
       [a, b],
-      x.unit === y.unit ? x : intervalOf('day-time'),
+      type,
       (p: IntervalCell, q: IntervalCell) =>
         new IntervalCell(
           p.months + sign * q.months,
