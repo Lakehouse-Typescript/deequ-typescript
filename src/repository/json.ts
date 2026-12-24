@@ -1,3 +1,4 @@
+import { DeequError } from '../errors.ts';
 import { formatDouble } from '../sql/format.ts';
 
 /** A number that is written with a decimal point, as Java writes a double. */
@@ -9,7 +10,7 @@ export class JsonDouble {
   }
 }
 
-/** What {@link writeJson} accepts. Fields that are undefined are left out. */
+/** What {@link writeJson} accepts. Fields that are undefined are left out; maps become objects. */
 export type JsonValue =
   | string
   | number
@@ -18,7 +19,12 @@ export type JsonValue =
   | undefined
   | JsonDouble
   | readonly JsonValue[]
-  | { readonly [name: string]: JsonValue };
+  | ReadonlyMap<string, JsonValue>
+  | JsonFields;
+
+export interface JsonFields {
+  readonly [name: string]: JsonValue;
+}
 
 /** Writes JSON the way the Gson library does for Deequ. */
 export function writeJson(value: JsonValue, isPretty = false): string {
@@ -48,7 +54,8 @@ export function writeJson(value: JsonValue, isPretty = false): string {
         ']',
       );
     }
-    const fields = Object.entries(item as { readonly [name: string]: JsonValue })
+    const entries = item instanceof Map ? [...item] : Object.entries(item as JsonFields);
+    const fields = entries
       .filter(([, field]) => field !== undefined)
       .map(([name, field]) => `${writeString(name)}:${isPretty ? ' ' : ''}${write(field, inner)}`);
     return join('{', fields, '}');
@@ -64,18 +71,124 @@ function writeString(text: string): string {
   );
 }
 
-const SPECIAL_NUMBER = /"(?:[^"\\]|\\.)*"|-?Infinity|NaN/g;
+const SPECIAL_NUMBER = /"[^"\\]*(?:\\.[^"\\]*)*"|-?Infinity|NaN/g;
 const MARK = '\u0000number:';
 
 /** Reads JSON that may hold NaN and Infinity, which Gson writes for metrics. */
 export function readJson(text: string): unknown {
-  if (!text.includes('NaN') && !text.includes('Infinity')) {
-    return JSON.parse(text);
+  try {
+    if (!text.includes('NaN') && !text.includes('Infinity')) {
+      return JSON.parse(text);
+    }
+    const marked = text.replace(SPECIAL_NUMBER, (token) =>
+      token.startsWith('"') ? token : JSON.stringify(MARK + token),
+    );
+    return JSON.parse(marked, (_, value: unknown) =>
+      typeof value === 'string' && value.startsWith(MARK)
+        ? Number(value.slice(MARK.length))
+        : value,
+    );
+  } catch (cause) {
+    throw new DeequError('INVALID_DATA', 'The text is not valid JSON', { cause });
   }
-  const marked = text.replace(SPECIAL_NUMBER, (token) =>
-    token.startsWith('"') ? token : JSON.stringify(MARK + token),
-  );
-  return JSON.parse(marked, (_, value: unknown) =>
-    typeof value === 'string' && value.startsWith(MARK) ? Number(value.slice(MARK.length)) : value,
-  );
+}
+
+/** Reads the fields of a JSON object and complains about those that do not fit. */
+export class JsonReader {
+  readonly #fields: Readonly<Record<string, unknown>>;
+  readonly #name: string;
+
+  /**
+   * @param value what should be an object
+   * @param name what to call it in error messages
+   */
+  constructor(value: unknown, name: string) {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+      throw new DeequError('INVALID_DATA', `Expected an object for ${name}`);
+    }
+    this.#fields = value as Readonly<Record<string, unknown>>;
+    this.#name = name;
+  }
+
+  #get(field: string): unknown {
+    return Object.hasOwn(this.#fields, field) ? (this.#fields[field] ?? undefined) : undefined;
+  }
+
+  #reject(field: string, expected: string): never {
+    throw new DeequError('INVALID_DATA', `Expected ${expected} in '${field}' of ${this.#name}`);
+  }
+
+  has(field: string): boolean {
+    return this.#get(field) !== undefined;
+  }
+
+  text(field: string): string {
+    return this.optionalText(field) ?? this.#reject(field, 'a text');
+  }
+
+  optionalText(field: string): string | undefined {
+    const value = this.#get(field);
+    return value === undefined || typeof value === 'string' ? value : this.#reject(field, 'a text');
+  }
+
+  number(field: string): number {
+    return this.optionalNumber(field) ?? this.#reject(field, 'a number');
+  }
+
+  optionalNumber(field: string): number | undefined {
+    const value = this.#get(field);
+    return value === undefined ? undefined : (toNumber(value) ?? this.#reject(field, 'a number'));
+  }
+
+  optionalBoolean(field: string): boolean | undefined {
+    const value = this.#get(field);
+    return value === undefined || typeof value === 'boolean'
+      ? value
+      : this.#reject(field, 'true or false');
+  }
+
+  list(field: string): readonly unknown[] {
+    const value = this.#get(field);
+    return Array.isArray(value) ? value : this.#reject(field, 'a list');
+  }
+
+  texts(field: string): string[] {
+    return this.list(field).map((item) =>
+      typeof item === 'string' ? item : this.#reject(field, 'texts'),
+    );
+  }
+
+  numbers(field: string): number[] {
+    return this.list(field).map((item) => toNumber(item) ?? this.#reject(field, 'numbers'));
+  }
+
+  numberLists(field: string): number[][] {
+    const lists = this.list(field).map((item) => new JsonReader({ item }, `'${field}'`));
+    return lists.map((list) => list.numbers('item'));
+  }
+
+  objects(field: string): JsonReader[] {
+    return this.list(field).map((item) => new JsonReader(item, `'${field}'`));
+  }
+
+  object(field: string): JsonReader {
+    return new JsonReader(this.#get(field), `'${field}'`);
+  }
+
+  /** The names of all fields. */
+  names(): string[] {
+    return Object.keys(this.#fields);
+  }
+}
+
+/** Gson reads numbers from texts, too. */
+function toNumber(value: unknown): number | undefined {
+  if (typeof value === 'number') {
+    return value;
+  }
+  if (typeof value !== 'string' || value.trim() === '') {
+    return undefined;
+  }
+  const number = Number(value);
+  return number === number || value === 'NaN' ? number : undefined;
 }

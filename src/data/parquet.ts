@@ -1,0 +1,177 @@
+import { DeequError, require } from '../errors.ts';
+import { type DataType, NULL, sameType, sqlTypeName } from '../types/data-type.ts';
+import { Schema } from '../types/schema.ts';
+import { type Batch, VectorBuilder } from '../vector/vector.ts';
+import { BATCH_SIZE, Dataset } from './dataset.ts';
+import { loadParquet } from './parquet-peer.ts';
+import {
+  type ParquetColumn,
+  type ParquetFooter,
+  type RangeSource,
+  readParquetFooter,
+} from './parquet-schema.ts';
+
+export type { RangeSource } from './parquet-schema.ts';
+
+/** The content of a Parquet file, or a file of which ranges can be read. */
+export type ParquetSource = Uint8Array | ArrayBuffer | Blob | RangeSource;
+
+export interface ParquetOptions {
+  /** The columns to read; leaving out the ones that are not needed saves time. Default: all. */
+  readonly columns?: readonly string[];
+  /** The zone in which SQL reads and shows timestamps. Default: UTC. */
+  readonly timeZone?: string;
+  /** The number of rows that are processed together. Default: 8192. */
+  readonly batchSize?: number;
+}
+
+interface ParquetFile {
+  readonly source: RangeSource;
+  readonly footer: () => Promise<ParquetFooter>;
+}
+
+/**
+ * Creates a dataset from Parquet files, which are read again for every pass over the data. Several
+ * files make up one table with the columns of the first. Needs the package `parquet-typescript`.
+ */
+export async function fromParquet(
+  source: ParquetSource | readonly ParquetSource[],
+  options: ParquetOptions = {},
+): Promise<Dataset> {
+  await loadParquet();
+  const sources = Array.isArray(source) ? (source as readonly ParquetSource[]) : [source];
+  require(sources.length > 0, 'There is no Parquet file to read');
+  const { batchSize = BATCH_SIZE, timeZone } = options;
+  require(Number.isInteger(batchSize) && batchSize > 0, 'batchSize must be a positive integer');
+  const files = (sources as readonly ParquetSource[]).map(openFile);
+  const schema = selectColumns(await files[0].footer(), options.columns);
+  return Dataset.fromBatches(
+    schema,
+    async function* () {
+      for (const file of files) {
+        yield* readBatches(file, schema, batchSize);
+      }
+    },
+    { timeZone },
+  );
+}
+
+function openFile(input: ParquetSource): ParquetFile {
+  const source = rangeSource(input);
+  let footer: ParquetFooter | undefined;
+  return { source, footer: async () => (footer ??= await readParquetFooter(source)) };
+}
+
+function rangeSource(source: ParquetSource): RangeSource {
+  if (source instanceof ArrayBuffer) {
+    return rangeSource(new Uint8Array(source));
+  }
+  if (source instanceof Uint8Array) {
+    return {
+      size: source.length,
+      read: async (offset, length) => source.subarray(offset, offset + length),
+    };
+  }
+  if (source instanceof Blob) {
+    return {
+      size: source.size,
+      read: async (offset, length) =>
+        new Uint8Array(await source.slice(offset, offset + length).arrayBuffer()),
+    };
+  }
+  return source;
+}
+
+function selectColumns(footer: ParquetFooter, names = footer.names): Schema {
+  const lookup = lookupOf(footer);
+  return new Schema(
+    names.map((name) => {
+      const column = lookup(name);
+      if (column === undefined) {
+        throw new DeequError('NO_SUCH_COLUMN', `The Parquet file has no column ${name}`);
+      }
+      return { name: column.name, type: column.type, nullable: true };
+    }),
+  );
+}
+
+/** Finds columns by their name, if need be regardless of case. */
+function lookupOf({ names, column }: ParquetFooter): (name: string) => ParquetColumn | undefined {
+  const all = new Schema(names.map((name) => ({ name, type: NULL, nullable: true })));
+  return (name) => {
+    const exact = all.exactIndexOf(name);
+    const index = exact < 0 ? all.indexOf(name) : exact;
+    return index < 0 ? undefined : column(index);
+  };
+}
+
+async function* readBatches(
+  { source, footer }: ParquetFile,
+  schema: Schema,
+  batchSize: number,
+): AsyncGenerator<Batch, void, undefined> {
+  const metadata = await footer();
+  const found = matchColumns(metadata, schema);
+  const names = found.flatMap((column) => (column === undefined ? [] : [column.name]));
+  if (names.length === 0) {
+    yield* emptyBatches(schema, metadata.rowCount, batchSize);
+    return;
+  }
+  const { streamParquet } = await loadParquet();
+  let builders = newBuilders(schema, batchSize);
+  let length = 0;
+  for await (const row of streamParquet(source, { columns: names })) {
+    for (let i = 0; i < builders.length; i++) {
+      const column = found[i];
+      builders[i].append(column === undefined ? null : column.toCell(row[column.name]));
+    }
+    if (++length === batchSize) {
+      yield { length, vectors: builders.map((builder) => builder.build()) };
+      builders = newBuilders(schema, batchSize);
+      length = 0;
+    }
+  }
+  if (length > 0) {
+    yield { length, vectors: builders.map((builder) => builder.build()) };
+  }
+}
+
+/** Finds the columns of the schema in a file; those that the file lacks are undefined. */
+function matchColumns(
+  footer: ParquetFooter,
+  schema: Schema,
+): readonly (ParquetColumn | undefined)[] {
+  const lookup = lookupOf(footer);
+  return schema.fields.map(({ name, type }) => {
+    const column = lookup(name);
+    if (column !== undefined && !sameType(column.type, type)) {
+      throw new DeequError('INVALID_DATA', typeMismatch(name, column.type, type));
+    }
+    return column;
+  });
+}
+
+function typeMismatch(name: string, found: DataType, expected: DataType): string {
+  return (
+    `Column ${name} has the type ${sqlTypeName(found)} in one Parquet file ` +
+    `and ${sqlTypeName(expected)} in the first`
+  );
+}
+
+/** Rows without any value that is stored in the file. */
+function* emptyBatches(schema: Schema, rowCount: number, batchSize: number): Generator<Batch> {
+  for (let start = 0; start < rowCount; start += batchSize) {
+    const length = Math.min(batchSize, rowCount - start);
+    const builders = newBuilders(schema, length);
+    for (const builder of builders) {
+      for (let i = 0; i < length; i++) {
+        builder.append(null);
+      }
+    }
+    yield { length, vectors: builders.map((builder) => builder.build()) };
+  }
+}
+
+function newBuilders(schema: Schema, capacity: number): VectorBuilder[] {
+  return schema.fields.map(({ type }) => new VectorBuilder(type, capacity));
+}
