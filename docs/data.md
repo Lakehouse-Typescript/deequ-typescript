@@ -28,8 +28,9 @@ id BIGINT, amount DOUBLE, tags ARRAY<STRING>, created TIMESTAMP
 3
 ```
 
-Types are found by looking at all values. A `schema` says what you want instead, as SQL or as an
-object:
+Types are found by looking at all values: whole numbers become `bigint`, other numbers `double`,
+`Date` objects `timestamp`, and a column with values of different kinds holds text. A `schema` says
+what you want instead, as SQL such as `'id int, price decimal(10,2)'` or as an object:
 
 ```ts
 const priced = Dataset.fromRows([{ id: 1, price: '12.50', day: '2024-05-01' }], {
@@ -42,20 +43,37 @@ console.log(String(priced.schema));
 id INT, price DECIMAL(10,2), day DATE
 ```
 
-| Column type                          | Values in JavaScript                               |
-| ------------------------------------ | -------------------------------------------------- |
-| `tinyint`, `smallint`, `int`         | number                                             |
-| `bigint`                             | number, or bigint beyond the safe integers         |
-| `float`, `double`                    | number                                             |
-| `decimal(p,s)`                       | text such as `'12.50'`; numbers and bigints go in  |
-| `string`, `boolean`                  | string, boolean                                    |
-| `date`                               | text such as `'2024-05-01'`; `Date` goes in        |
-| `timestamp`                          | `Date`; text such as `'2024-05-01 10:00:00'` goes in |
-| `timestamp_ntz`                      | text such as `'2024-05-01 10:00:00'`               |
-| `binary`                             | `Uint8Array`                                       |
-| `array<t>`, `map<k, v>`, `struct<…>` | array, `Map` (plain objects go in), object         |
+| Column type                  | Values that go in                       | Values that come out                 |
+| ---------------------------- | --------------------------------------- | ------------------------------------ |
+| `tinyint`, `smallint`, `int` | whole numbers that fit                  | number                               |
+| `bigint`                     | numbers and bigints                     | number, or bigint beyond 2^53        |
+| `float`, `double`            | numbers                                 | number                               |
+| `decimal(p,s)`               | text such as `'12.50'`, numbers, bigints | text with all digits: `'12.50'`      |
+| `string`                     | text; other values are written as text  | string                               |
+| `boolean`                    | booleans                                | boolean                              |
+| `date`                       | text such as `'2024-05-01'`, `Date`     | text                                 |
+| `timestamp`                  | `Date`, text, microseconds as bigint    | `Date`                               |
+| `timestamp_ntz`              | the same                                | text such as `'2024-05-01 10:00:00'` |
+| `binary`                     | `Uint8Array`                            | `Uint8Array`                         |
+| `array<t>`                   | arrays, typed arrays                    | array                                |
+| `map<k, v>`                  | `Map`, plain objects                    | `Map`                                |
+| `struct<a: t, …>`            | objects                                 | object                               |
 
-`null` and `undefined` are both NULL.
+`null`, `undefined` and missing properties are NULL, and NULL comes out as `null`. So an optional
+field `note?: string` is `string | null` in the rows of `toRows()`. A value that does not fit the
+type of its column is an error that names the column and the row.
+
+`toRows()` gives all rows at once, a loop one after the other:
+
+```ts
+for await (const { id, price } of priced) {
+  console.log(id, price);
+}
+```
+
+```text
+1 12.50
+```
 
 ## Large data
 
@@ -82,8 +100,10 @@ console.log(metrics.metric(new Mean('n'))?.get());
 500000.5
 ```
 
-The files below work the same way. A pass reads the columns that it needs; `await data.cache()`
-keeps everything in memory, which is faster when there are several passes.
+The function is called for every pass and opens the rows from the start each time, for example with
+a new query of a database. The files below work the same way. A pass reads the columns that it
+needs; `await data.cache()` keeps everything in memory, which is faster when there are several
+passes.
 
 ## CSV
 
@@ -106,8 +126,41 @@ name STRING, age INT, joined DATE
 [ { a: 1, b: 'x' }, { a: 2, b: null } ]
 ```
 
-`readCsvFile` takes a file, a compressed file ending in `.gz`, or a folder as Spark writes it. With
-a `schema` the file is read once less, because the types are known.
+`readCsvFile` takes a file, a compressed file ending in `.gz`, or a folder as Spark writes it. It
+finds the same types as Spark by reading the whole file once. A `schema` saves this pass. The
+columns of the file are matched with it by their names, in any order and regardless of case, and
+columns that it leaves out are skipped. When it is an object, it also gives the type of the rows:
+
+```ts
+await writeTextFile('.docs-check/orders.csv', 'Price,Id,Note\n12.50,1,x\nfree,2,y\n3', {
+  overwrite: true,
+});
+const schema = { id: 'int', price: 'decimal(10,2)' } as const;
+const strict = await readCsvFile('.docs-check/orders.csv', { schema });
+await strict.toRows().catch((error) => console.log(error.message));
+
+const lenient = await readCsvFile('.docs-check/orders.csv', { schema, mode: 'permissive' });
+const [first]: { id: number | null; price: string | null }[] = await lenient.toRows();
+console.log(first, await lenient.count());
+```
+
+```text
+Line 3 of .docs-check/orders.csv, column price: 'free' is no value of type DECIMAL(10,2)
+{ id: 1, price: '12.50' } 3
+```
+
+By default, a value that does not fit its type and a line with too few or too many values are
+errors. With `mode: 'permissive'` such a value is NULL, short lines are filled up with NULL and long
+ones cut off, as Spark does; checks such as `isComplete` then count what is missing.
+
+Other details of the format:
+
+- Nothing between two delimiters is NULL, and `""` is an empty text; `nullValue` names another text
+  for NULL. Quotes in quotes are doubled or follow a backslash.
+- Columns without a name are called `_c0`, `_c1` and so on by their position, which is also added
+  to names that occur more than once: `a,b,a` gives `a0`, `b` and `a2`.
+- Whole numbers become `int`, `bigint` or, beyond 64 bits, `decimal`, so that they keep all their
+  digits. `12:30` and `1,234` stay text.
 
 ## Parquet
 
@@ -129,7 +182,10 @@ const upload = await fromParquet(fileInput.files[0]);
 ```
 
 `fromParquet` also takes an object with a `size` and a function `read(offset, length)`, which is
-all it takes to read from object storage.
+all it takes to read from object storage. A `name` in it shows up in error messages.
+
+The row type is up to you: `readParquetFile<Order>(path)` gives a `Dataset<Order>`, and the same
+goes for `readCsvFile`. Otherwise a row can have any columns.
 
 ## Transformations
 
@@ -157,7 +213,9 @@ console.log(await orders.selectExpr('upper(country) AS code', 'round(price) AS r
 ]
 ```
 
-There are also `drop`, `union`, `limit`, `cache` and `randomSplit`.
+There are also `drop`, `limit`, `cache`, `randomSplit` and `union`, which puts columns together by
+their position and finds a type for the values of both sides. `selectExpr('user.*')` turns the
+fields of a struct into columns.
 
 ## Time zones
 

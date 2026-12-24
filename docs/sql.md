@@ -50,7 +50,7 @@ console.log(
 
 There are
 
-- operators: arithmetic, comparison, `<=>`, `AND`, `OR`, `NOT`, `IN`, `BETWEEN`, `LIKE`, `ILIKE`,
+- operators: arithmetic, also with dates and intervals as in `day + 2 * INTERVAL 1 WEEK`, comparison, `<=>`, `AND`, `OR`, `NOT`, `IN`, `BETWEEN`, `LIKE`, `ILIKE`,
   `RLIKE`, `LIKE ANY`, `IS NULL`, `IS DISTINCT FROM`, `CASE`, `CAST`, `TRY_CAST`, `::`, `||`,
   bitwise operators, lambdas, and access to elements and fields;
 - literals: numbers of every type, texts, dates, timestamps, intervals and binary values;
@@ -102,7 +102,7 @@ Queries can have all kinds of joins, subqueries anywhere, common table expressio
 ## Errors
 
 A statement that cannot be read or does not fit the data throws an `SqlError` with the code
-`INVALID_SQL`, which says what is wrong and where:
+`INVALID_SQL`, which says what is wrong and where, and which name may have been meant:
 
 ```ts
 import { SqlError } from 'deequ-typescript';
