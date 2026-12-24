@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Dataset } from '../../src/data/dataset.ts';
-import { DeequError, SqlError } from '../../src/errors.ts';
+import { DeequError } from '../../src/errors.ts';
 import {
   RowLevelSchema,
   RowLevelSchemaValidator,
@@ -73,6 +73,18 @@ test('string columns that have to match a regular expression', async () => {
   assert.deepEqual(await split(empty, ['a', 'baa', '', "it's"]), [['a'], ['baa', '', "it's"]]);
 });
 
+test('patterns as regular expressions of JavaScript', async () => {
+  const matching = (matches: RegExp) => new RowLevelSchema().withStringColumn('column', { matches });
+  assert.deepEqual(await split(matching(/^h\w+$/i), ['hello', 'Hi', 'oh', null]), [
+    ['hello', 'Hi', null],
+    ['oh'],
+  ]);
+  // A global expression starts at the beginning of every value.
+  assert.deepEqual(await split(matching(/a/g), ['a', 'a', 'ba', '']), [['a', 'a', 'ba'], ['']]);
+  const both = matching(/^a/).withStringColumn('column', { matches: 'b$' });
+  assert.deepEqual(await split(both, ['ab', 'a', 'b']), [['ab'], ['a', 'b']]);
+});
+
 test('integer constraints', async () => {
   const schema = new RowLevelSchema().withIntColumn('column', {
     isNullable: false,
@@ -122,6 +134,15 @@ test('timestamp constraints', async () => {
   ]);
 });
 
+test('timestamps keep the fractions of their seconds', async () => {
+  const mask = 'yyyy-MM-dd HH:mm:ss.SSS';
+  const schema = new RowLevelSchema().withTimestampColumn('column', { mask });
+  assert.deepEqual(await split(schema, ['2024-01-02 03:04:05.678', '2024-01-02 03:04:05']), [
+    [new Date('2024-01-02T03:04:05.678Z')],
+    ['2024-01-02 03:04:05'],
+  ]);
+});
+
 test('several columns', async () => {
   const data = Dataset.fromRows([
     { id: '123', name: 'Product A', event_time: '2012-07-22 22:59:59' },
@@ -154,14 +175,31 @@ test('several columns', async () => {
 });
 
 test('names of columns', async () => {
-  const data = Dataset.fromRows([{ 'a.b': '1', s: { x: '2' }, id: '3' }]);
-  const schema = new RowLevelSchema().withIntColumn('a.b').withIntColumn('s.x');
+  const data = Dataset.fromRows([{ 'a.b': '1', 'c d': '2', s: { x: '3' }, id: '4' }]);
+  const schema = new RowLevelSchema().withIntColumn('a.b').withIntColumn('`c d`');
   const { validRows } = await validate(data, schema);
-  // Fields of structs are checked, but only whole columns are cast.
-  assert.deepEqual(await validRows.toRows(), [{ 'a.b': 1, s: { x: '2' }, id: '3' }]);
-  const wrong = new RowLevelSchema().withIntColumn('ids');
+  const rows: { 'a.b': number | null; 'c d': number | null; id: string }[] =
+    await validRows.toRows();
+  assert.deepEqual(rows, [{ 'a.b': 1, 'c d': 2, s: { x: '3' }, id: '4' }]);
+
+  const upperCase = new RowLevelSchema<any>().withIntColumn('ID');
+  assert.deepEqual(await (await validate<any, any>(data, upperCase)).validRows.toRows(), [
+    { 'a.b': '1', 'c d': '2', s: { x: '3' }, id: 4 },
+  ]);
+  const noColumn = (name: string) => ({
+    code: 'NO_SUCH_COLUMN',
+    message: `Input data does not include column ${name}!`,
+  });
   // @ts-expect-error there is no column `ids`
-  await assert.rejects(validate(data, wrong), SqlError);
+  await assert.rejects(validate(data, new RowLevelSchema().withIntColumn('ids')), noColumn('ids'));
+  // @ts-expect-error only whole columns can be declared
+  await assert.rejects(validate(data, new RowLevelSchema().withIntColumn('s.x')), noColumn('s.x'));
+});
+
+test('an array of rows', async () => {
+  const result = await validate([{ id: '1' }, { id: 'x' }], new RowLevelSchema().withIntColumn('id'));
+  assert.deepEqual(await result.validRows.toRows(), [{ id: 1 }]);
+  assert.deepEqual(await result.invalidRows.toRows(), [{ id: 'x' }]);
 });
 
 test('several definitions of one column: all have to hold, the last one is cast to', async () => {
@@ -175,5 +213,11 @@ test('several definitions of one column: all have to hold, the last one is cast 
 
 test('a schema without columns, and wrong options', async () => {
   assert.deepEqual(await split(new RowLevelSchema(), ['a', null]), [['a', null], []]);
-  assert.throws(() => new RowLevelSchema().withIntColumn('a', { minValue: 1.5 }), DeequError);
+  const empty = new RowLevelSchema();
+  assert.throws(() => empty.withIntColumn('a', { minValue: 1.5 }), DeequError);
+  assert.throws(() => empty.withStringColumn('a', { maxLength: Infinity }), {
+    code: 'INVALID_ARGUMENT',
+    message: 'Infinity is not an integer',
+  });
+  assert.throws(() => empty.withStringColumn('a', { minLength: Number.NaN }), DeequError);
 });

@@ -293,7 +293,7 @@ export function flagsOf(pattern: RegExp): string {
 }
 
 /** Whether the first match in a text exists and is not empty. */
-function patternTest(pattern: string | RegExp): (text: string) => boolean {
+export function patternTest(pattern: string | RegExp): (text: string) => boolean {
   const regex =
     typeof pattern === 'string'
       ? compileJavaRegex(pattern)
