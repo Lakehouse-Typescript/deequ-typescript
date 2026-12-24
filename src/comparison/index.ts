@@ -1,4 +1,4 @@
-export type { ColumnMapping } from './columns.ts';
+export type { ColumnMapping, Rows } from './columns.ts';
 export { type ColumnMatchOptions, DataSynchronization } from './data-synchronization.ts';
 export { ReferentialIntegrity } from './referential-integrity.ts';
 export type {

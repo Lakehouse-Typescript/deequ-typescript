@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ReferentialIntegrity } from '../../src/comparison/index.ts';
 import { Dataset } from '../../src/data/dataset.ts';
-import { SqlError } from '../../src/errors.ts';
 import { table, valuesOf } from './tables.ts';
 
 const { subsetCheck, subsetCheckRowLevel } = ReferentialIntegrity;
@@ -84,7 +83,7 @@ test('subset check: no rows', async () => {
   });
   assert.deepEqual(await subsetCheck(people, ['id'], others.limit(0), ['new_id'], always), {
     status: 'succeeded',
-    ratio: 0.25,
+    ratio: 0,
   });
 });
 
@@ -96,8 +95,9 @@ test('subset check: the ratio', async () => {
     [others, 'name', people, 'name', 0.6],
     [people, 'state', others, 'state', 1],
     [others, 'state', people, 'state', 0.8],
-    // Of four rows there are three different names.
-    [people, 'name', others, 'state', 0.25],
+    [people, 'name', others, 'state', 0],
+    // Two of four rows have the same missing value; Deequ would count it once.
+    [people, 'id', others.where('new_id < 3'), 'new_id', 0.5],
     [people.union(others), 'id', others, 'new_id', 1],
   ] as const) {
     const result = await subsetCheck(primary, [column], reference, [referenceColumn], always);
@@ -129,17 +129,51 @@ test('subset check: several columns, dots in names, structs', async () => {
 test('subset check: NULL exists where the reference has one too', async () => {
   const data = table('a', [[1], [null], [3], [3]]);
   const withNull = table('b', [[1], [null]]);
-  assert.deepEqual(await subsetCheck(data, ['a'], withNull, ['b'], always), succeeded(0.75));
+  assert.deepEqual(await subsetCheck(data, ['a'], withNull, ['b'], always), succeeded(0.5));
   const without = table('b', [[1]]);
-  assert.deepEqual(await subsetCheck(data, ['a'], without, ['b'], always), succeeded(0.5));
+  assert.deepEqual(await subsetCheck(data, ['a'], without, ['b'], always), succeeded(0.25));
 });
 
 test('subset check: numbers are compared to texts as texts', async () => {
   const data = table('a', [[1], [2]]);
   const texts = table('b', [['1'], ['02']]);
   assert.deepEqual(await subsetCheck(data, ['a'], texts, ['b'], always), succeeded(0.5));
+});
+
+test('columns that SQL cannot compare', async () => {
+  const data = table('a', [[1], [2]]);
   const dates = table('b', [['2024-01-01']], 'b date');
-  await assert.rejects(subsetCheck(data, ['a'], dates, ['b'], always), SqlError);
+  const problem = (reason: string) => ({
+    status: 'failed',
+    errorMessage: `Comparison failed due to ${reason}`,
+    ratio: 0,
+  });
+  assert.deepEqual(
+    await subsetCheck(data, ['a'], dates, ['b'], always),
+    problem('Cannot compare INT with DATE'),
+  );
+  assert.deepEqual(
+    await subsetCheckRowLevel(data, ['a'], dates, ['b']),
+    problem('Cannot apply = to INT and DATE'),
+  );
+  const maps = table('m', [[new Map([['a', 1]])]], 'm map<string,int>');
+  const results = [
+    await subsetCheck(maps, ['m'], maps, ['m'], always),
+    await subsetCheckRowLevel(maps, ['m'], maps, ['m']),
+  ];
+  assert.deepEqual(results.map(({ status }) => status), ['failed', 'failed']);
+});
+
+test('arrays of rows are checked like datasets', async () => {
+  const orders = [{ customer: 1 }, { customer: 4 }, { customer: 4 }, { customer: 2 }];
+  const customers = [{ id: 1 }, { id: 2 }];
+  const result = await subsetCheck(orders, ['customer'], customers, ['id'], always);
+  assert.deepEqual(result, succeeded(0.5));
+  const rows = await subsetCheckRowLevel(orders, ['customer'], customers, ['id']);
+  assert(rows.status === 'succeeded');
+  assert.deepEqual(await valuesOf(rows.data, 'outcome'), [true, false, false, true]);
+  // @ts-expect-error there is no column `client`
+  assert.equal((await subsetCheck(orders, ['client'], customers, ['id'], always)).ratio, 0);
 });
 
 const outcomeColumnName = 'row_level_outcome';

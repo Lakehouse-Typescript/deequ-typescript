@@ -6,7 +6,6 @@ import {
   type RowLevelSucceeded,
 } from '../../src/comparison/index.ts';
 import { Dataset } from '../../src/data/dataset.ts';
-import { SqlError } from '../../src/errors.ts';
 import { table, valuesOf } from './tables.ts';
 
 const { columnMatch, columnMatchRowLevel } = DataSynchronization;
@@ -81,7 +80,7 @@ test('column match: the key columns have to be unique in both datasets', async (
   assert.deepEqual(
     await columnMatch(repeated, changed, { id: 'id' }, always, { compCols: both }),
     failedWith(
-      'The selected columns are not comparable due to duplicates present in the dataset.' +
+      'The selected columns are not comparable due to duplicates present in the dataset. ' +
         'Comparison keys must be unique, but in Dataframe 1, there are 6 unique records and 7 ' +
         'rows, and in Dataframe 2, there are 6 unique records and 6 rows, based on the ' +
         'combination of keys {id} in Dataframe 1 and {id} in Dataframe 2',
@@ -139,10 +138,8 @@ test('column match: NULL equals nothing, not even NULL', async () => {
 test('column match: values of different types are compared like in SQL', async () => {
   const numbers = table('id|n', [[1, 5], [2, 6]], 'id int, n int');
   const texts = table('id|n', [['1', 5], ['01', 5]], 'id string, n decimal(10,2)');
-  // Both texts are the number 1, so that row 1 has two partners.
-  assert.deepEqual(await columnMatch(numbers, texts, { id: 'id' }, always), matched(2, 2));
-  const dates = table('id|n', [[1, '2024-01-01'], [2, '2024-01-01']], 'id int, n date');
-  await assert.rejects(columnMatch(numbers, dates, { id: 'id' }, always), SqlError);
+  // Both texts are the number 1, and row 1 counts once although it has two partners.
+  assert.deepEqual(await columnMatch(numbers, texts, { id: 'id' }, always), matched(1, 2));
 });
 
 test('column match: without key columns', async () => {
@@ -237,7 +234,7 @@ test('row level: one row per row even if several texts are the same number', asy
   assert.deepEqual(await outcomes(result), [true, false, false]);
 });
 
-test('row level: columns that SQL cannot compare', async () => {
+test('columns that SQL cannot compare', async () => {
   const numbers = table('id|n', [[1, 5]]);
   const dates = table('id|n', [[1, '2024-01-01']], 'id int, n date');
   const cannot = (left: string, right: string) =>
@@ -247,6 +244,10 @@ test('row level: columns that SQL cannot compare', async () => {
     cannot('<=>', 'DATE'),
   );
   assert.deepEqual(
+    await columnMatch(numbers, dates, { id: 'id' }, always),
+    cannot('=', 'DATE'),
+  );
+  assert.deepEqual(
     await columnMatchRowLevel(numbers, dates, { id: 'n' }, { compCols: { n: 'id' } }),
     cannot('=', 'DATE'),
   );
@@ -254,7 +255,21 @@ test('row level: columns that SQL cannot compare', async () => {
   const twice = await columnMatchRowLevel(numbers.union(numbers), dates, { id: 'id' });
   assert.match(JSON.stringify(twice), /1 unique records and 2 rows/);
   const maps = table('id|n', [[new Map([['a', 1]]), 5]], 'id map<string,int>, n int');
-  await assert.rejects(columnMatchRowLevel(maps, maps, { id: 'id' }), SqlError);
+  const noKey = failedWith('A column of type MAP<STRING, INT> cannot be a key.');
+  assert.deepEqual(await columnMatchRowLevel(maps, maps, { id: 'id' }), noKey);
+  assert.deepEqual(await columnMatch(maps, maps, { id: 'id' }, always), noKey);
+});
+
+test('arrays of rows are compared like datasets', async () => {
+  const left = [{ id: 1, city: 'Rome' }, { id: 2, city: 'Oslo' }];
+  const right = [{ key: 1, city: 'Rome' }, { key: 2, city: 'Bonn' }];
+  assert.deepEqual(await columnMatch(left, right, { id: 'key' }, always), matched(1, 2));
+  assert.deepEqual(await outcomes(await columnMatchRowLevel(left, right, { id: 'key' })), [
+    true,
+    false,
+  ]);
+  // @ts-expect-error there is no column `ids`
+  assert.equal((await columnMatch(left, right, { ids: 'key' }, always)).status, 'failed');
 });
 
 test('row level: the outcome replaces a column of the same name', async () => {
@@ -295,6 +310,7 @@ test('names: columns that do not exist', async () => {
     [{ foo: 'id' }, undefined, noKey('first', 'foo')],
     [{ id: 'bar' }, undefined, noKey('second', 'bar')],
     [{ foo: 'id', id: 'id', bar: 'id' }, undefined, noKey('first', 'foo, bar')],
+    [{ id: 'id' }, {}, failedWith('Empty column comparison map provided.')],
     [{ id: 'id' }, { foo: 'bar' }, noColumn('first', 'foo')],
     [{ id: 'id' }, { foo: 'State' }, noColumn('first', 'foo')],
     [{ id: 'id' }, { state: 'bar' }, noColumn('second', 'bar')],

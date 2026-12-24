@@ -39,3 +39,8 @@ test('row count match: messages', async () => {
     ratio: NaN,
   });
 });
+
+test('row count match: arrays of rows', async () => {
+  const result = await matchRowCounts([{ a: 1 }, { a: 2 }], [{ b: 1 }], () => true);
+  assert.deepEqual(result, { status: 'succeeded', ratio: 2 });
+});

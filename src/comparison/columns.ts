@@ -1,8 +1,12 @@
 import { type ColumnPath, pathParts } from '../data/column-path.ts';
 import type { Dataset } from '../data/dataset.ts';
+import { SqlError } from '../errors.ts';
 import { Binder, schemaNames } from '../sql/bind.ts';
 import type { Expression } from '../sql/expression.ts';
 import { equalSides, type KeyPair } from '../sql/joins.ts';
+
+/** What the comparisons read: a dataset or an array of rows. */
+export type Rows<Row extends object> = Dataset<Row> | Iterable<Row>;
 
 /** Columns of one dataset, each with the column of another that holds the same information. */
 export type ColumnMapping<From, To> = {
@@ -47,4 +51,16 @@ export function castPairs(
     // Two columns without a type give a constant, which has no sides.
     return sides ?? { left: column, right: right[i], nullSafe: operator === '<=>' };
   });
+}
+
+/** What a step returns, or why SQL cannot compare the columns it is about. */
+export function orProblem<Result>(step: () => Result): Result | string {
+  try {
+    return step();
+  } catch (error) {
+    if (error instanceof SqlError) {
+      return `Comparison failed due to ${error.message}`;
+    }
+    throw error;
+  }
 }

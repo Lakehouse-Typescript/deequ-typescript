@@ -45,3 +45,8 @@ test('schema match: failures', async () => {
     failed('33.33% of columns passed the threshold', 1 / 3),
   );
 });
+
+test('schema match: arrays of rows', async () => {
+  const result = await SchemaMatch.matchSchema([{ a: 1, b: 'x' }], [{ b: 'y', a: 'z' }], () => true);
+  assert.deepEqual(result, { status: 'succeeded', ratio: 0.5 });
+});

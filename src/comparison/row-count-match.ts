@@ -1,5 +1,6 @@
-import type { Dataset } from '../data/dataset.ts';
+import { Dataset } from '../data/dataset.ts';
 import { formatDouble } from '../sql/format.ts';
+import type { Rows } from './columns.ts';
 import { compareRatio, type ComparisonResult } from './result.ts';
 
 /** Compares how many rows two datasets have. */
@@ -9,11 +10,11 @@ export const RowCountMatch = {
    * infinite for an empty reference and NaN when both are empty.
    */
   async matchRowCounts(
-    primary: Dataset<any>,
-    reference: Dataset<any>,
+    primary: Rows<any>,
+    reference: Rows<any>,
     assertion: (ratio: number) => boolean,
   ): Promise<ComparisonResult> {
-    const ratio = (await primary.count()) / (await reference.count());
+    const ratio = (await Dataset.from(primary).count()) / (await Dataset.from(reference).count());
     return compareRatio(
       ratio,
       assertion,

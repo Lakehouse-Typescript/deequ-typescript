@@ -1,12 +1,14 @@
 import type { Dataset } from '../data/dataset.ts';
 import type { Expression } from '../sql/expression.ts';
 
+/** The ratio is what the assertion wants. */
 export interface ComparisonSucceeded {
   readonly status: 'succeeded';
   /** The number that was given to the assertion. */
   readonly ratio: number;
 }
 
+/** The ratio is not what the assertion wants, or the datasets cannot be compared. */
 export interface ComparisonFailed {
   readonly status: 'failed';
   readonly errorMessage: string;
@@ -17,13 +19,16 @@ export interface ComparisonFailed {
 /** The outcome of comparing two datasets by a ratio. */
 export type ComparisonResult = ComparisonSucceeded | ComparisonFailed;
 
+/** Enough rows have a partner. */
 export interface DatasetMatchSucceeded {
   readonly status: 'succeeded';
   /** How many rows have a partner in the other dataset. */
   readonly passedCount: number;
+  /** How many rows there are. */
   readonly totalCount: number;
 }
 
+/** Too few rows have a partner, or the datasets cannot be compared. */
 export interface DatasetMatchFailed {
   readonly status: 'failed';
   readonly errorMessage: string;
@@ -41,8 +46,9 @@ export interface RowLevelSucceeded<Row extends object, Outcome extends string> {
   readonly data: Dataset<Omit<Row, Outcome> & Record<Outcome, boolean>>;
 }
 
+/** Where a comparison by rows puts its outcome. */
 export interface OutcomeOptions<Outcome extends string> {
-  /** The name of the column with the outcome; a column of that name is replaced. */
+  /** The name of the column with the outcome; it replaces a column of that name. Default: `outcome`. */
   readonly outcomeColumnName?: Outcome;
 }
 

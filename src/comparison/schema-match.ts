@@ -1,6 +1,7 @@
-import type { Dataset } from '../data/dataset.ts';
+import { Dataset } from '../data/dataset.ts';
 import { typeName } from '../types/data-type.ts';
 import type { Schema } from '../types/schema.ts';
+import type { Rows } from './columns.ts';
 import { compareRatio, comparisonFailed, type ComparisonResult } from './result.ts';
 
 /** Compares the columns of two datasets. */
@@ -11,12 +12,12 @@ export const SchemaMatch = {
    * do not matter.
    */
   async matchSchema(
-    primary: Dataset<any>,
-    reference: Dataset<any>,
+    primary: Rows<any>,
+    reference: Rows<any>,
     assertion: (ratio: number) => boolean,
   ): Promise<ComparisonResult> {
-    const types = typesByName(primary.schema);
-    const referenceTypes = typesByName(reference.schema);
+    const types = typesByName(Dataset.from(primary).schema);
+    const referenceTypes = typesByName(Dataset.from(reference).schema);
     if (types.size === 0 || referenceTypes.size === 0) {
       return comparisonFailed('One or both DataFrames have no columns');
     }

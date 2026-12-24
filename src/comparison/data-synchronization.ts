@@ -1,11 +1,19 @@
 import { unquoted } from '../analyzers/preconditions.ts';
-import type { Dataset } from '../data/dataset.ts';
-import { columnsOf, Scope } from '../sql/expression.ts';
+import { Dataset } from '../data/dataset.ts';
+import { isOrderable } from '../sql/aggregates.ts';
+import { columnsOf, countSelected, Scope, selection } from '../sql/expression.ts';
 import { formatDouble } from '../sql/format.ts';
-import type { KeyPair } from '../sql/joins.ts';
 import { materialize, ScanPlan } from '../sql/plan.ts';
+import { sqlTypeName } from '../types/data-type.ts';
 import type { Needed } from '../vector/batch.ts';
-import { castPairs, type ColumnMapping, type ColumnPairs, findColumns } from './columns.ts';
+import {
+  castPairs,
+  type ColumnMapping,
+  type ColumnPairs,
+  findColumns,
+  orProblem,
+  type Rows,
+} from './columns.ts';
 import {
   type DatasetMatchFailed,
   type DatasetMatchResult,
@@ -16,17 +24,19 @@ import {
 } from './result.ts';
 import { KeyCounter, RowMatcher } from './row-matcher.ts';
 
+/** The options of {@link DataSynchronization}. */
 export interface ColumnMatchOptions<Left, Right> {
   /**
-   * The columns to compare besides the keys. Default: all columns of the first dataset that are
-   * not keys, with the columns of the same name in the second.
+   * The columns to compare besides the keys, at least one. Default: all columns of the first
+   * dataset that are not keys, with the columns of the same name in the second.
    */
   readonly compCols?: ColumnMapping<Left, Right>;
 }
 
 /**
  * Compares two datasets row by row. Rows are partners when their key columns are equal, and the
- * keys have to be unique in both datasets.
+ * keys have to be unique in both datasets. When the datasets cannot be compared, the result has
+ * the status `failed` and says why.
  */
 export const DataSynchronization = {
   /**
@@ -35,37 +45,37 @@ export const DataSynchronization = {
    * same number of rows.
    */
   async columnMatch<Left extends object, Right extends object>(
-    ds1: Dataset<Left>,
-    ds2: Dataset<Right>,
+    ds1: Rows<Left>,
+    ds2: Rows<Right>,
     colKeyMap: ColumnMapping<Left, Right>,
     assertion: (ratio: number) => boolean,
     options: ColumnMatchOptions<Left, Right> = {},
   ): Promise<DatasetMatchResult> {
-    const keys = findKeys(ds1, ds2, colKeyMap);
+    const [first, second] = [Dataset.from(ds1), Dataset.from(ds2)];
+    const keys = findKeys(first, second, colKeyMap);
     if (typeof keys === 'string') {
       return failed(keys);
     }
-    const compared = findCompared(ds1, ds2, colKeyMap, options.compCols);
-    const reference = await readReference(ds1, ds2, keys, compared, '=');
+    const compared = findCompared(first, second, colKeyMap, options.compCols);
+    const reference = await readReference(first, second, keys, compared, '=');
     const { matcher } = reference;
+    const isMatched = matcher instanceof RowMatcher ? matcher.hasPartner() : undefined;
     const counter = new KeyCounter(keys.left);
     let passedCount = 0;
-    for await (const batch of ds1.batches(reference.reads)) {
+    for await (const batch of first.batches(reference.reads)) {
       const scope = new Scope(batch);
       counter.add(scope);
-      passedCount += matcher instanceof RowMatcher ? matcher.countPairs(scope) : 0;
+      passedCount += isMatched ? countSelected(selection(scope.evaluate(isMatched))) : 0;
     }
     const problem =
       duplicateKeys(colKeyMap, counter, reference.keys) ??
       problemOf(compared) ??
       (counter.rows === reference.keys.rows
         ? undefined
-        : 'The row counts of the two data frames do not match.');
+        : 'The row counts of the two data frames do not match.') ??
+      problemOf(matcher);
     if (problem !== undefined) {
       return failed(problem);
-    }
-    if (matcher instanceof Error) {
-      throw matcher;
     }
     const totalCount = counter.rows;
     const ratio = passedCount / totalCount;
@@ -87,42 +97,45 @@ export const DataSynchronization = {
     Right extends object,
     Outcome extends string = typeof DEFAULT_OUTCOME_COLUMN,
   >(
-    ds1: Dataset<Left>,
-    ds2: Dataset<Right>,
+    ds1: Rows<Left>,
+    ds2: Rows<Right>,
     colKeyMap: ColumnMapping<Left, Right>,
     options: ColumnMatchOptions<Left, Right> & OutcomeOptions<Outcome> = {},
   ): Promise<RowLevelSucceeded<Left, Outcome> | DatasetMatchFailed> {
     const { compCols, outcomeColumnName = DEFAULT_OUTCOME_COLUMN as Outcome } = options;
-    const keys = findKeys(ds1, ds2, colKeyMap);
+    const [first, second] = [Dataset.from(ds1), Dataset.from(ds2)];
+    const keys = findKeys(first, second, colKeyMap);
     if (typeof keys === 'string') {
       return failed(keys);
     }
-    const compared =
-      compCols !== undefined && Object.keys(compCols).length === 0
-        ? 'Empty column comparison map provided.'
-        : findCompared(ds1, ds2, colKeyMap, compCols);
-    const reference = await readReference(ds1, ds2, keys, compared, '<=>');
-    const { matcher, reads } = reference;
+    const compared = findCompared(first, second, colKeyMap, compCols);
+    const reference = await readReference(first, second, keys, compared, '<=>');
     const counter = new KeyCounter(keys.left);
-    for await (const batch of ds1.batches(reads)) {
+    for await (const batch of first.batches(columnsOf(keys.left))) {
       counter.add(new Scope(batch));
     }
-    const problem = duplicateKeys(colKeyMap, counter, reference.keys) ?? problemOf(compared);
-    if (problem !== undefined) {
-      return failed(problem);
-    }
-    return matcher instanceof RowMatcher
-      ? withOutcome(ds1, outcomeColumnName, matcher.hasPartner())
-      : failed(`Comparison failed due to ${matcher?.message}`);
+    const { matcher } = reference;
+    const problem =
+      duplicateKeys(colKeyMap, counter, reference.keys) ??
+      problemOf(compared) ??
+      problemOf(matcher);
+    return matcher instanceof RowMatcher && problem === undefined
+      ? withOutcome(first, outcomeColumnName, matcher.hasPartner())
+      : failed(problem!);
   },
 };
 
-/** The key columns, or the message that some do not exist. */
+/** The key columns, or the message that some do not exist or cannot be keys. */
 function findKeys(ds1: Dataset<any>, ds2: Dataset<any>, colKeyMap: object): ColumnPairs | string {
-  return findPairs(ds1, ds2, colKeyMap, 'key columns');
+  const keys = findPairs(ds1, ds2, colKeyMap, 'key columns');
+  const unfit =
+    typeof keys === 'string'
+      ? undefined
+      : [...keys.left, ...keys.right].find(({ type }) => !isOrderable(type));
+  return unfit === undefined ? keys : `A column of type ${sqlTypeName(unfit.type)} cannot be a key.`;
 }
 
-/** The columns to compare, or the message that some do not exist. */
+/** The columns to compare, or the message that some do not exist or that there are none. */
 function findCompared(
   ds1: Dataset<any>,
   ds2: Dataset<any>,
@@ -130,7 +143,9 @@ function findCompared(
   compCols: object | undefined,
 ): ColumnPairs | string {
   if (compCols !== undefined) {
-    return findPairs(ds1, ds2, compCols, 'columns');
+    return Object.keys(compCols).length === 0
+      ? 'Empty column comparison map provided.'
+      : findPairs(ds1, ds2, compCols, 'columns');
   }
   const keys = new Set(Object.keys(colKeyMap).map(unquoted));
   const names = ds1.columns.filter((name) => !keys.has(name));
@@ -160,16 +175,16 @@ function findPairs(
   return { left: left.found, right: right.found };
 }
 
-function problemOf(columns: ColumnPairs | string): string | undefined {
-  return typeof columns === 'string' ? columns : undefined;
+function problemOf(found: object | string | undefined): string | undefined {
+  return typeof found === 'string' ? found : undefined;
 }
 
 interface Reference {
   readonly keys: KeyCounter;
   /** What the comparison reads of the first dataset. */
   readonly reads: Needed;
-  /** Missing if the rows need not be compared, an error if they cannot be. */
-  readonly matcher?: RowMatcher | Error;
+  /** Missing if the rows need not be compared, a message if they cannot be. */
+  readonly matcher?: RowMatcher | string;
 }
 
 /** Reads the second dataset. */
@@ -180,8 +195,11 @@ async function readReference(
   compared: ColumnPairs | string,
   operator: '=' | '<=>',
 ): Promise<Reference> {
-  const pairs = comparablePairs(ds1, keys, compared, operator);
-  const all = pairs instanceof Error ? [] : [...pairs.keys, ...pairs.compared];
+  const pairs = orProblem(() => ({
+    keys: castPairs(ds1, keys, '='),
+    compared: typeof compared === 'string' ? [] : castPairs(ds1, compared, operator),
+  }));
+  const all = typeof pairs === 'string' ? [] : [...pairs.keys, ...pairs.compared];
   const needed = columnsOf([...keys.right, ...all.map((pair) => pair.right)]);
   const reads = columnsOf([...keys.left, ...all.map((pair) => pair.left)]);
   const types = ds2.schema.fields.map((field) => field.type);
@@ -192,25 +210,8 @@ async function readReference(
     return { keys: counter, reads };
   }
   const matcher =
-    pairs instanceof Error ? pairs : new RowMatcher(pairs.keys, pairs.compared, scope);
+    typeof pairs === 'string' ? pairs : new RowMatcher(pairs.keys, pairs.compared, scope);
   return { keys: counter, reads, matcher };
-}
-
-/** The columns in the types in which they are compared, or the error that there are none. */
-function comparablePairs(
-  ds1: Dataset<any>,
-  keys: ColumnPairs,
-  compared: ColumnPairs | string,
-  operator: '=' | '<=>',
-): { keys: KeyPair[]; compared: KeyPair[] } | Error {
-  try {
-    return {
-      keys: castPairs(ds1, keys, '='),
-      compared: typeof compared === 'string' ? [] : castPairs(ds1, compared, operator),
-    };
-  } catch (error) {
-    return error as Error;
-  }
 }
 
 function duplicateKeys(
@@ -222,7 +223,7 @@ function duplicateKeys(
     return undefined;
   }
   return (
-    'The selected columns are not comparable due to duplicates present in the dataset.' +
+    'The selected columns are not comparable due to duplicates present in the dataset. ' +
     'Comparison keys must be unique, but ' +
     `in Dataframe 1, there are ${first.distinct} unique records and ${first.rows} rows, and ` +
     `in Dataframe 2, there are ${second.distinct} unique records and ${second.rows} rows, ` +

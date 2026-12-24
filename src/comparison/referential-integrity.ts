@@ -1,6 +1,6 @@
 import { identity } from '../analyzers/scala-text.ts';
 import type { ColumnPath } from '../data/column-path.ts';
-import type { Dataset } from '../data/dataset.ts';
+import { Dataset } from '../data/dataset.ts';
 import { Grouper } from '../data/grouping.ts';
 import { SqlError } from '../errors.ts';
 import { isOrderable } from '../sql/aggregates.ts';
@@ -9,6 +9,7 @@ import {
   booleanVector,
   castTo,
   columnsOf,
+  countSelected,
   type Expression,
   Scope,
   VectorExpression,
@@ -17,7 +18,7 @@ import { formatDouble } from '../sql/format.ts';
 import { inverse, matchedRows } from '../sql/joins.ts';
 import { BOOLEAN, sqlTypeName } from '../types/data-type.ts';
 import { mergeNulls, type Nulls, type Vector } from '../vector/vector.ts';
-import { castPairs, type ColumnPairs, findColumns } from './columns.ts';
+import { castPairs, type ColumnPairs, findColumns, orProblem, type Rows } from './columns.ts';
 import {
   type ComparisonFailed,
   comparisonFailed,
@@ -29,31 +30,52 @@ import {
   withOutcome,
 } from './result.ts';
 
-/** Checks that values of one dataset exist in another. */
+/**
+ * Checks that values of one dataset exist in another. When the columns cannot be compared, the
+ * result has the status `failed` and says why.
+ */
 export const ReferentialIntegrity = {
   /**
-   * Checks how much of `primary` has its values in `reference`. The ratio is the number of rows
-   * minus the number of distinct missing values, divided by the number of rows. A NULL exists
-   * when the reference has one too.
+   * Checks the share of rows in `primary` whose values exist in `reference`. A NULL exists when
+   * the reference has one too. Deequ counts a missing value once, however many rows have it, so
+   * its ratio is higher when missing values repeat.
    */
   async subsetCheck<Primary extends object, Reference extends object>(
-    primary: Dataset<Primary>,
+    primary: Rows<Primary>,
     primaryColumns: readonly ColumnPath<Primary>[],
-    reference: Dataset<Reference>,
+    reference: Rows<Reference>,
     referenceColumns: readonly ColumnPath<Reference>[],
     assertion: (ratio: number) => boolean,
   ): Promise<ComparisonResult> {
-    const columns = await validate(primary, primaryColumns, reference, referenceColumns);
+    const [data, others] = [Dataset.from(primary), Dataset.from(reference)];
+    const columns = await validate(data, primaryColumns, others, referenceColumns);
     if (typeof columns === 'string') {
       return comparisonFailed(columns);
     }
-    const { left, right } = widenPairs(primary, columns);
-    const values = new Grouper(left.map((column) => column.type));
-    await addValues(values, reference, right);
-    const known = values.size;
-    const rows = await addValues(values, primary, left);
-    const mismatches = values.size - known;
-    const ratio = (rows - mismatches) / rows;
+    const pairs = orProblem(() => widenPairs(data, columns));
+    if (typeof pairs === 'string') {
+      return comparisonFailed(pairs);
+    }
+    const { left, right } = pairs;
+    const values = new Grouper(right.map((column) => column.type));
+    for await (const batch of others.batches(columnsOf(right))) {
+      const scope = new Scope(batch);
+      values.add(
+        right.map((column) => scope.evaluate(column)),
+        batch.length,
+      );
+    }
+    let [rows, matches] = [0, 0];
+    for await (const batch of data.batches(columnsOf(left))) {
+      const scope = new Scope(batch);
+      const groups = values.find(
+        left.map((column) => scope.evaluate(column)),
+        batch.length,
+      );
+      rows += batch.length;
+      matches += countSelected(matchedRows(groups));
+    }
+    const ratio = matches / rows;
     return compareRatio(
       ratio,
       assertion,
@@ -70,20 +92,24 @@ export const ReferentialIntegrity = {
     Reference extends object,
     Outcome extends string = typeof DEFAULT_OUTCOME_COLUMN,
   >(
-    primary: Dataset<Primary>,
+    primary: Rows<Primary>,
     primaryColumns: readonly ColumnPath<Primary>[],
-    reference: Dataset<Reference>,
+    reference: Rows<Reference>,
     referenceColumns: readonly ColumnPath<Reference>[],
     options: OutcomeOptions<Outcome> = {},
   ): Promise<RowLevelSucceeded<Primary, Outcome> | ComparisonFailed> {
     const { outcomeColumnName = DEFAULT_OUTCOME_COLUMN as Outcome } = options;
-    const columns = await validate(primary, primaryColumns, reference, referenceColumns);
+    const [data, others] = [Dataset.from(primary), Dataset.from(reference)];
+    const columns = await validate(data, primaryColumns, others, referenceColumns);
     if (typeof columns === 'string') {
       return comparisonFailed(columns);
     }
-    const pairs = castPairs(primary, columns, '=');
+    const pairs = orProblem(() => castPairs(data, columns, '='));
+    if (typeof pairs === 'string') {
+      return comparisonFailed(pairs);
+    }
     const values = new Grouper(pairs.map((pair) => pair.right.type));
-    for await (const batch of reference.batches(columnsOf(pairs.map((pair) => pair.right)))) {
+    for await (const batch of others.batches(columnsOf(pairs.map((pair) => pair.right)))) {
       const scope = new Scope(batch);
       const vectors = pairs.map((pair) => scope.evaluate(pair.right));
       values.add(vectors, batch.length, rowsWithoutNull(vectors, batch.length));
@@ -97,7 +123,7 @@ export const ReferentialIntegrity = {
         return booleanVector(matchedRows(groups));
       },
     );
-    return withOutcome(primary, outcomeColumnName, exists);
+    return withOutcome(data, outcomeColumnName, exists);
   },
 };
 
@@ -154,24 +180,6 @@ function widenPairs({ timeZone }: Dataset<any>, { left, right }: ColumnPairs): C
   const cast = (columns: readonly Expression[]) =>
     columns.map((column, i) => castTo(column, types[i], timeZone));
   return { left: cast(left), right: cast(right) };
-}
-
-/** Adds the values of all rows and returns the number of rows. */
-async function addValues(
-  values: Grouper,
-  data: Dataset<any>,
-  columns: readonly Expression[],
-): Promise<number> {
-  let rows = 0;
-  for await (const batch of data.batches(columnsOf(columns))) {
-    const scope = new Scope(batch);
-    values.add(
-      columns.map((column) => scope.evaluate(column)),
-      batch.length,
-    );
-    rows += batch.length;
-  }
-  return rows;
 }
 
 /** One byte per row, 1 where no column is NULL; undefined when that is every row. */
