@@ -3,6 +3,8 @@ import { describe, test } from 'node:test';
 import { Patterns } from '../../src/analyzers/patterns.ts';
 import { SqlError } from '../../src/errors.ts';
 import { JavaRegex, JavaReplacement } from '../../src/sql/java-regex.ts';
+import { riskyTexts } from '../../src/sql/java-regex-ambiguity.ts';
+import { parseJavaRegex } from '../../src/sql/java-regex-parser.ts';
 
 const { raw } = String;
 
@@ -72,12 +74,28 @@ describe('repetitions that can divide a text in many ways', () => {
     [raw`^(?:[^"\\]+|\\.)*$`, `${'text'.repeat(100)}"`],
     ['(?:a{1,20}){1,20}b', 'a'.repeat(200)],
     ['(a?){30}a{30}b', 'a'.repeat(100)],
+    [Patterns.EMAIL, `a@[1.1.1.a:${'\\'.repeat(100)}`],
   ];
   for (const [pattern, text] of failing) {
     test(`${pattern} gives up in time`, () => {
       assert.equal(new JavaRegex(pattern).test(text), false);
     });
   }
+
+  test('only texts with many choices are risky', () => {
+    for (const [pattern, harmless, risky] of [
+      ['(a+)+b', `${'a'.repeat(8)}${'c'.repeat(100)}`, 'ca'.repeat(9)],
+      [raw`(\w+\s?)*$`, `word ${'- '.repeat(100)}`, 'two words'],
+      ['(?:[ab]|[bc])*d', `bb${'ac'.repeat(100)}`, 'b'.repeat(9)],
+      [Patterns.EMAIL, raw`some.one+tag@mail.example.com \o/`, raw`\n`.repeat(9)],
+    ]) {
+      const texts = riskyTexts(parseJavaRegex(pattern).root);
+      assert.deepEqual([texts?.test(harmless), texts?.test(risky)], [false, true], pattern);
+    }
+    for (const pattern of [Patterns.URL, Patterns.CREDITCARD, '(ab?)+c', '(a+,)*', '(a+b+)*c']) {
+      assert.equal(riskyTexts(parseJavaRegex(pattern).root), undefined, pattern);
+    }
+  });
 
   test('long texts', () => {
     const words = 'some words '.repeat(2000);

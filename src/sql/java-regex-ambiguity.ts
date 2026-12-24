@@ -1,5 +1,5 @@
 import type { RegexNode } from './java-regex-nodes.ts';
-import { type CharSet, setOf, setSource, setTest } from './java-regex-set.ts';
+import { type CharSet, intersect, negate, setOf, setSource, setTest, unite } from './java-regex-set.ts';
 import { extentOf, partsOf } from './java-regex-study.ts';
 
 type Repeat = Extract<RegexNode, { kind: 'repeat' }>;
@@ -12,29 +12,54 @@ const MOST_COPIES = 64;
 const MOST_PLACES = 2000;
 /** The search ends without a result after this many comparisons. */
 const MOST_EFFORT = 1_000_000;
+/** Trying a part of a pattern in this many ways is still quick. */
+const MOST_WAYS = 256;
 
+const ANY = setOf([0, 0x10ffff]);
 const LINE_BREAKS = setOf([0x0a, 0x0d], [0x85, 0x85], [0x2028, 0x2029]);
 /** Characters of several kinds, to compare classes like `\p{L}`. */
 const SAMPLES = 'ĀāǅλЖжאع٣कあ中한ⅷ²€…\u0301\u2003\u200d\ufffd😀';
 
 /**
- * Tells whether a RegExp could need exponential time for a pattern: some text can be split into
- * the rounds of a repetition in several ways, as in `(a+)+` or `(\w+\s?)*`, and all of them are
- * tried when the rest of the pattern does not match.
+ * Finds the texts for which a RegExp could need exponential time, or gives undefined if a pattern
+ * has none. They can be split into the rounds of a repetition in many ways, as for `(a+)+` or
+ * `(\w+\s?)*`, and all of them are tried when the rest of the pattern does not match. Each
+ * character at which the pattern has a choice multiplies the ways, so a few of them do no harm.
  */
-export function canExplode(node: RegexNode): boolean {
-  return (node.kind === 'repeat' && isAmbiguous(node)) || partsOf(node).some(canExplode);
+export function riskyTexts(node: RegexNode): RegExp | undefined {
+  const choices = choicesOf(node);
+  if (choices.length === 0) {
+    return undefined;
+  }
+  const chars = choices.map((choice) => choice.chars).reduce(unite);
+  const ways = Math.max(...choices.map((choice) => choice.ways));
+  const count = Math.floor(Math.log(MOST_WAYS) / Math.log(ways)) + 1;
+  const { source, isNested } = setSource(chars);
+  const others = setSource(negate(chars)).source;
+  return new RegExp(`^(?:${others}*${source}){${count}}`, isNested ? 'v' : 'u');
 }
 
-function isAmbiguous(repeat: Repeat): boolean {
+/** Characters for which a repetition can go on in several ways, and the largest number of them. */
+interface Choice {
+  readonly chars: CharSet;
+  readonly ways: number;
+}
+
+function choicesOf(node: RegexNode): Choice[] {
+  const inside = partsOf(node).flatMap(choicesOf);
+  return node.kind === 'repeat' ? [...choicesOfRounds(node), ...inside] : inside;
+}
+
+function choicesOfRounds(repeat: Repeat): readonly Choice[] {
   const { body, min, max, mode } = repeat;
   if (max <= MANY_ROUNDS || mode === 'possessive' || extentOf(body).isFixed) {
-    return false;
+    return [];
   }
   if (min > MANY_ROUNDS && extentOf(body).min === 0) {
-    return true;
+    return [{ chars: ANY, ways: MOST_WAYS }];
   }
-  return new Rounds(repeat).areAmbiguous;
+  const rounds = new Rounds(repeat);
+  return rounds.areAmbiguous ? rounds.choices : [];
 }
 
 /** The places where a part of a pattern can start and end, and whether it can be empty. */
@@ -50,14 +75,17 @@ const EMPTY: Part = { first: [], last: [], isOptional: true };
 class Rounds {
   /** For each place the number of its set, or -1 if it stands for something longer. */
   readonly #setAt: number[] = [];
-  readonly #following: Set<number>[] = [];
+  /** The places that can come after each place, and in how many ways they do. */
+  readonly #following: Map<number, number>[] = [];
   readonly #sets: CharSet[] = [];
   readonly #numbers = new Map<string, number>();
   /** Whether one place can come after another in two ways, as in `(a+)+`. */
   #hasSameWays = false;
+  readonly #overlaps: readonly (readonly boolean[])[];
 
   constructor(repeat: Repeat) {
     this.#loop(this.#add(repeat.body));
+    this.#overlaps = overlapsOf(this.#sets);
   }
 
   /** Whether two ways through the rounds match the same text and end in the same place. */
@@ -65,7 +93,6 @@ class Rounds {
     if (this.#hasSameWays) {
       return true;
     }
-    const overlaps = overlapsOf(this.#sets);
     const count = this.#setAt.length;
     const seen = new Set<number>();
     const pairs: [number, number][] = this.#setAt.map((_, place) => [place, place]);
@@ -75,14 +102,13 @@ class Rounds {
       if (effort > MOST_EFFORT) {
         return false;
       }
-      for (const x of this.#following[a]) {
-        const others = overlaps[this.#setAt[x]] ?? [];
-        for (const y of this.#following[b]) {
+      for (const x of this.#following[a].keys()) {
+        for (const y of this.#following[b].keys()) {
           if (x === y && a !== b) {
             return true;
           }
           const key = Math.min(x, y) * count + Math.max(x, y);
-          if (x !== y && others[this.#setAt[y]] && !seen.has(key)) {
+          if (x !== y && this.#overlap(x, y) && !seen.has(key)) {
             seen.add(key);
             pairs.push([x, y]);
           }
@@ -90,6 +116,34 @@ class Rounds {
       }
     }
     return false;
+  }
+
+  #overlap(x: number, y: number): boolean {
+    return this.#overlaps[this.#setAt[x]]?.[this.#setAt[y]] ?? false;
+  }
+
+  /** Where one character leads to several places, or to one of them in several ways. */
+  get choices(): readonly Choice[] {
+    const found = new Map<string, Choice>();
+    let effort = 0;
+    for (const following of this.#following) {
+      const places = [...following];
+      const ways = places.reduce((sum, [, count]) => sum + count, 0);
+      effort += places.length ** 2;
+      if (effort > MOST_EFFORT) {
+        return [{ chars: ANY, ways: MOST_WAYS }];
+      }
+      for (const [i, [x, count]] of places.entries()) {
+        for (const [y] of places.slice(count > 1 ? i : i + 1)) {
+          const key = [this.#setAt[x], this.#setAt[y]].sort().join();
+          if ((x === y || this.#overlap(x, y)) && ways > (found.get(key)?.ways ?? 0)) {
+            const [a, b] = [x, y].map((place) => this.#sets[this.#setAt[place]] ?? ANY);
+            found.set(key, { chars: a === b ? a : intersect(a, b), ways });
+          }
+        }
+      }
+    }
+    return [...found.values()];
   }
 
   #add(node: RegexNode): Part {
@@ -123,7 +177,7 @@ class Rounds {
   }
 
   #place(set?: CharSet): Part {
-    const place = this.#following.push(new Set()) - 1;
+    const place = this.#following.push(new Map()) - 1;
     this.#setAt.push(set ? this.#numberOf(set) : -1);
     return { first: [place], last: [place], isOptional: false };
   }
@@ -179,8 +233,9 @@ class Rounds {
   #connect(from: readonly number[], to: readonly number[]): void {
     for (const place of from) {
       for (const next of to) {
-        this.#hasSameWays ||= this.#following[place].has(next);
-        this.#following[place].add(next);
+        const ways = (this.#following[place].get(next) ?? 0) + 1;
+        this.#hasSameWays ||= ways > 1;
+        this.#following[place].set(next, ways);
       }
     }
   }

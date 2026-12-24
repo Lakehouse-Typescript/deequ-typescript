@@ -1,5 +1,5 @@
 import { SqlError } from '../errors.ts';
-import { canExplode } from './java-regex-ambiguity.ts';
+import { riskyTexts } from './java-regex-ambiguity.ts';
 import { JavaMatcher } from './java-regex-matcher.ts';
 import type { ParsedRegex } from './java-regex-nodes.ts';
 import { parseJavaRegex } from './java-regex-parser.ts';
@@ -28,6 +28,10 @@ export class JavaRegex {
   readonly #test: RegExp | undefined;
   readonly #find: RegExp | undefined;
   readonly #groupsAreSame: boolean;
+  /** Finds the texts on which a RegExp could spend forever. */
+  readonly #risky: RegExp | undefined;
+  /** What is known about the last text, as all of its matches are often asked for. */
+  #checked = { text: '', isRisky: false };
   #matcher: JavaMatcher | undefined;
 
   constructor(source: string) {
@@ -39,10 +43,10 @@ export class JavaRegex {
     this.#translation = translateRegex(this.#parsed);
     const translation = this.#translation;
     const { startsAtLastMatch } = translation;
-    // With references the matcher is not faster, as it has to try everything too.
-    const isRisky = !hasReference(root) && canExplode(root);
-    const fidelity = isRisky ? 'none' : translation.fidelity;
+    const { fidelity } = translation;
     if (fidelity !== 'none') {
+      // With references the matcher is not faster, as it has to try everything too.
+      this.#risky = hasReference(root) ? undefined : riskyTexts(root);
       this.#test = this.#compile(startsAtLastMatch ? `^(?:${translation.source})` : undefined);
     }
     if (fidelity === 'matches' || fidelity === 'groups') {
@@ -63,7 +67,16 @@ export class JavaRegex {
 
   /** Whether the pattern matches anywhere in a text. */
   test(text: string): boolean {
-    return this.#test ? this.#test.test(text) : this.#findSlowly(text, 0, 0) !== undefined;
+    return this.#test && !this.#isRisky(text)
+      ? this.#test.test(text)
+      : this.#findSlowly(text, 0, 0) !== undefined;
+  }
+
+  #isRisky(text: string): boolean {
+    if (this.#risky && text !== this.#checked.text) {
+      this.#checked = { text, isRisky: this.#risky.test(text) };
+    }
+    return this.#checked.isRisky;
   }
 
   /**
@@ -73,7 +86,7 @@ export class JavaRegex {
   find(text: string, from = 0, usesGroups = true, previousEnd = from): JavaMatch | undefined {
     const regex = this.#find;
     const isSlow = !regex || (usesGroups && !this.#groupsAreSame && this.groupCount > 0);
-    if (isSlow || isInsidePair(text, from)) {
+    if (isSlow || this.#isRisky(text) || isInsidePair(text, from)) {
       return this.#findSlowly(text, from, previousEnd);
     }
     if (regex.sticky && from !== previousEnd) {
