@@ -1,24 +1,50 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import {
-  categoricalDistance,
-  numericalDistance,
-  populationStabilityIndex,
-} from '../../src/stats/distance.ts';
-import { KllSketch } from '../../src/stats/kll.ts';
+import { AnalysisRunner, Dataset, Distance, Histogram, KLLSketch } from '../../src/index.ts';
+import { BucketDistribution } from '../../src/metrics/kll.ts';
+
+const { categoricalDistance, numericalDistance, populationStabilityIndex } = Distance;
 
 const counts = (entries: Record<string, number>) => new Map(Object.entries(entries));
 const near = (actual: number, expected: number, tolerance = 1e-12) =>
   assert.ok(Math.abs(actual / expected - 1) <= tolerance, `${actual} is not ${expected}`);
 
-const plain = { correctForLowNumberOfSamples: true } as const;
-const chiSquare = { method: { name: 'chi-square' } } as const;
+const plain = { correctForSampleSize: false } as const;
+const chiSquare = { method: 'chi-square' } as const;
+const statisticOnly = { method: 'chi-square', result: 'statistic' } as const;
+const sketch = (...levels: number[][]) => new BucketDistribution([], [0.64, 4], levels);
 
 test('distance of two sketches', () => {
-  const a = KllSketch.of(4, 0.64, [[1, 2, 3, 4]]);
-  const b = KllSketch.of(4, 0.64, [[2, 3, 4, 5]]);
+  const [a, b] = [sketch([1, 2, 3, 4]), sketch([2, 3, 4, 5])];
   assert.equal(numericalDistance(a, b, plain), 0.25);
   assert.equal(numericalDistance(a, b), 0);
+});
+
+test('distance of two sketches with several levels and repeated values', () => {
+  const [a, b] = [sketch([1, 1, 5, 9], [2, 2]), sketch([0, 2, 7], [5], [9])];
+  // The shares up to 0, 1, 2, 5, 7 and 9, which stand for one, two or four values each.
+  const [first, second] = [[0, 2, 6, 7, 7, 8], [1, 1, 2, 4, 5, 9]];
+  const differences = first.map((rank, i) => Math.abs(rank / 8 - second[i] / 9));
+  assert.equal(numericalDistance(a, b, plain), Math.max(...differences));
+  assert.equal(numericalDistance(b, a, plain), Math.max(...differences));
+  assert.equal(numericalDistance(a, a, plain), 0);
+  assert.equal(numericalDistance(sketch([1, 2]), sketch([3, 4, 5]), plain), 1);
+  assert.ok(Number.isNaN(numericalDistance(a, sketch([]))));
+});
+
+test('distances of metrics', async () => {
+  const metricsOf = (rows: { city: string; price: number }[]) =>
+    AnalysisRunner.onData(Dataset.fromRows(rows))
+      .addAnalyzers([new KLLSketch('price'), new Histogram('city')])
+      .run();
+  const rows = Array.from({ length: 6000 }, (_, i) => ({ city: i % 4 ? 'Rome' : 'Oslo', price: i }));
+  const changed = rows.map(({ city }, i) => ({ city: i % 2 ? city : 'Oslo', price: i + 1500 }));
+  const [before, after] = [await metricsOf(rows), await metricsOf(changed)];
+  const sketches = [after, before].map((context) => context.metric(new KLLSketch('price'))!.get());
+  near(numericalDistance(sketches[0], sketches[1], plain), 0.25, 0.05);
+  const [now, then] = [after, before].map((context) => context.metric(new Histogram('city'))!.get());
+  near(categoricalDistance(now, then, plain), 0.25);
+  near(categoricalDistance(now, new Map([['Rome', 3], ['Oslo', 1]]), plain), 0.25);
 });
 
 test('l-infinity distance of categories', () => {
@@ -35,7 +61,7 @@ test('l-infinity distance with a significance level', () => {
   const sample = counts({ a: 207, b: 20, c: 25, d: 14, e: 25, g: 13 });
   const other = counts({ a: 22, b: 20, c: 25, d: 12, e: 13, f: 15 });
   const distance = (alpha: number) =>
-    categoricalDistance(sample, other, { method: { name: 'l-infinity', alpha } });
+    categoricalDistance(sample, other, { method: 'l-infinity', alpha });
   near(distance(0.003), 0.2726338046550349);
   near(distance(0.1), 0.33774199396969184);
 });
@@ -43,7 +69,7 @@ test('l-infinity distance with a significance level', () => {
 test('chi-square statistic and p-value', () => {
   const sample = counts({ a: 207, b: 20, c: 25, d: 14, e: 25, g: 13 });
   const other = counts({ a: 223, b: 20, c: 25, d: 12, e: 13, f: 15 });
-  near(categoricalDistance(sample, other, { ...plain, ...chiSquare }), 28.175042782458068);
+  near(categoricalDistance(sample, other, statisticOnly), 28.175042782458068);
   near(categoricalDistance(sample, other, chiSquare), 3.3640191298478506e-5, 1e-9);
   sample.delete('g');
   other.delete('f');
@@ -57,7 +83,7 @@ test('chi-square statistic and p-value', () => {
 
 test('chi-square joins small categories', () => {
   const statistic = (sample: Record<string, number>, expected: Record<string, number>) =>
-    categoricalDistance(counts(sample), counts(expected), { ...plain, ...chiSquare });
+    categoricalDistance(counts(sample), counts(expected), statisticOnly);
   near(
     statistic(
       { a: 100, b: 20, c: 25, d: 10, e: 5, f: 2 },
@@ -99,4 +125,18 @@ test('population stability index of ten buckets', () => {
     ),
     0.007406694184014186,
   );
+  const shares = (...counts: number[]) => buckets(counts);
+  near(populationStabilityIndex(shares(1, 0, 3), shares(2, 0, 2)), 0.27465307216702745);
+  assert.equal(populationStabilityIndex(shares(1, 0, 3), shares(2, 1, 2)), Infinity);
+  assert.throws(() => populationStabilityIndex(shares(1), shares(1, 2)), {
+    code: 'INVALID_ARGUMENT',
+  });
+});
+
+test('wrong significance levels', () => {
+  for (const alpha of [0, 1, -0.1, Number.NaN]) {
+    assert.throws(() => numericalDistance(sketch([1]), sketch([1]), { alpha }), {
+      message: 'alpha must be between 0 and 1',
+    });
+  }
 });

@@ -42,6 +42,14 @@ export {
 export { InMemoryStateProvider } from './states/in-memory.ts';
 export * from './repository/index.ts';
 export * from './anomaly/index.ts';
+export {
+  type CategoricalDistanceOptions,
+  type CategoryCounts,
+  type ChiSquareOptions,
+  Distance,
+  type LInfinityOptions,
+  type SampleSizeOptions,
+} from './stats/distance.ts';
 
 export * from './profiles/index.ts';
 export * from './suggestions/index.ts';

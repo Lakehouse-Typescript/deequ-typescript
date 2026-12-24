@@ -205,13 +205,6 @@ export class KllSketch {
     return ranks;
   }
 
-  /** The distinct items in ascending order, each with the share of values up to it. */
-  cdf(): [item: number, share: number][] {
-    const { items, upTo } = this.#sorted();
-    const total = upTo[items.length];
-    return [...this.rankMap()].map(([item, rank]) => [item, rank / total]);
-  }
-
   /** The `parts - 1` values that cut the data into parts of equal size. */
   quantiles(parts: number): number[] {
     const { items, upTo } = this.#sorted();
@@ -235,7 +228,7 @@ export class KllSketch {
 }
 
 /** Java's order of doubles: -0.0 before 0.0 and NaN last. */
-function compareDoubles(a: number, b: number): number {
+export function compareDoubles(a: number, b: number): number {
   if (a < b) {
     return -1;
   }

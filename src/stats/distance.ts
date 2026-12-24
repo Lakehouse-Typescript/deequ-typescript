@@ -1,92 +1,150 @@
 import { require } from '../errors.ts';
+import type { Distribution } from '../metrics/distribution.ts';
+import type { BucketDistribution } from '../metrics/kll.ts';
 import { chiSquareTest } from './chi-square.ts';
-import type { KllSketch } from './kll.ts';
+import { compareDoubles, KllSketch } from './kll.ts';
 
 const DEFAULT_C_ALPHA = 1.8;
 
-/** The largest difference between two distributions. */
-export interface LInfinityMethod {
-  readonly name: 'l-infinity';
-  /** The significance level that corrects for small samples; 1.8 standard errors by default. */
+/** How to correct the largest difference between two samples for their sizes. */
+export interface SampleSizeOptions {
+  /**
+   * Whether to subtract the difference that chance explains in samples of these sizes, which
+   * gives 0 for samples that may well come from the same data. Default: true.
+   */
+  readonly correctForSampleSize?: boolean;
+  /**
+   * How likely a difference may be that is not subtracted although it is due to chance, between
+   * 0 and 1. Default: about 0.003.
+   */
   readonly alpha?: number;
 }
 
-/** Pearson's chi-square test; small categories are joined first. */
-export interface ChiSquareMethod {
-  readonly name: 'chi-square';
-  /** The smallest expected count of a category (Yates); 5 by default. */
+/** Compares categories by the largest difference between their shares. */
+export interface LInfinityOptions extends SampleSizeOptions {
+  readonly method?: 'l-infinity';
+}
+
+/** Compares categories with Pearson's chi-square test. Small categories are joined first. */
+export interface ChiSquareOptions {
+  readonly method: 'chi-square';
+  /**
+   * What to return: how likely such differences are if nothing has changed, or the statistic of
+   * the test, which grows with the differences. Default: `p-value`.
+   */
+  readonly result?: 'p-value' | 'statistic';
+  /** The smallest expected count of a category (Yates). Default: 5. */
   readonly absThresholdYates?: number;
-  /** The share of categories that may be smaller; 0.2 by default. */
+  /** The share of categories that may be smaller. Default: 0.2. */
   readonly percThresholdYates?: number;
-  /** The smallest expected count when there are two categories (Cochran); 10 by default. */
+  /** The smallest expected count when there are two categories (Cochran). Default: 10. */
   readonly absThresholdCochran?: number;
 }
 
-export interface NumericalDistanceOptions {
-  /** Returns the plain distance, without subtracting what chance explains. */
-  readonly correctForLowNumberOfSamples?: boolean;
-  readonly alpha?: number;
-}
+/** The method that compares categories. Default: `l-infinity`. */
+export type CategoricalDistanceOptions = LInfinityOptions | ChiSquareOptions;
 
-export interface CategoricalDistanceOptions {
+/** Counts by category, or the value of a `Histogram` metric. */
+export type CategoryCounts = ReadonlyMap<string, number> | Distribution;
+
+/** Tells how much two samples of a column differ, for example those of yesterday and today. */
+export const Distance = {
   /**
-   * Returns the plain distance, without subtracting what chance explains. With the chi-square
-   * method it returns the test statistic instead of the p-value.
+   * The largest difference between the cumulative distributions of two samples, which are values
+   * of `KLLSketch` metrics. It is between 0 and 1, and NaN if a sample is empty.
    */
-  readonly correctForLowNumberOfSamples?: boolean;
-  readonly method?: LInfinityMethod | ChiSquareMethod;
+  numericalDistance(
+    sample1: BucketDistribution,
+    sample2: BucketDistribution,
+    options: SampleSizeOptions = {},
+  ): number {
+    const [first, second] = [ranksOf(sample1), ranksOf(sample2)];
+    const [n, m] = [totalOf(first), totalOf(second)];
+    let distance = 0;
+    let [i, j] = [0, 0];
+    // From where one of the samples ends the difference only gets smaller.
+    while (i < first.length && j < second.length) {
+      const order = compareDoubles(first[i][0], second[j][0]);
+      i += order <= 0 ? 1 : 0;
+      j += order >= 0 ? 1 : 0;
+      const share1 = i === 0 ? 0 : first[i - 1][1] / n;
+      const share2 = j === 0 ? 0 : second[j - 1][1] / m;
+      distance = Math.max(distance, Math.abs(share1 - share2));
+    }
+    return corrected(distance, n, m, options);
+  },
+
+  /**
+   * How much the categories of a sample differ from those of an earlier or expected one. With the
+   * default method it is a number between 0 and 1, and NaN if a sample is empty.
+   */
+  categoricalDistance(
+    sample: CategoryCounts,
+    expected: CategoryCounts,
+    options: CategoricalDistanceOptions = {},
+  ): number {
+    const [first, second] = [countsOf(sample), countsOf(expected)];
+    if (options.method === 'chi-square') {
+      return chiSquareDistance(first, second, options);
+    }
+    const [n, m] = [sum(first.values()), sum(second.values())];
+    let distance = 0;
+    for (const key of new Set([...first.keys(), ...second.keys()])) {
+      const difference = (first.get(key) ?? 0) / n - (second.get(key) ?? 0) / m;
+      distance = Math.max(distance, Math.abs(difference));
+    }
+    return corrected(distance, n, m, options);
+  },
+
+  /**
+   * The population stability index (PSI): how far the counts of some buckets have moved from the
+   * expected ones. It is 0 for equal shares, above 0.2 for a clear change, and infinite when only
+   * one side has values in a bucket.
+   */
+  populationStabilityIndex(
+    actual: readonly { readonly count: number }[],
+    expected: readonly { readonly count: number }[],
+  ): number {
+    require(actual.length === expected.length, 'Both distributions need the same buckets!');
+    const actualSum = sum(actual.map((bucket) => bucket.count));
+    const expectedSum = sum(expected.map((bucket) => bucket.count));
+    return sum(
+      actual.map((bucket, i) => {
+        const share = bucket.count / actualSum;
+        const wanted = expected[i].count / expectedSum;
+        return share === wanted ? 0 : (share - wanted) * Math.log(share / wanted);
+      }),
+    );
+  },
+};
+
+/** The distinct items of a sketch in ascending order, each with the number of values up to it. */
+function ranksOf({ parameters, data }: BucketDistribution): [item: number, rank: number][] {
+  const [shrinkingFactor, sketchSize] = parameters;
+  return [...KllSketch.of(sketchSize, shrinkingFactor, data).rankMap()];
 }
 
-/** Counts by category. */
-export type CategoryCounts = ReadonlyMap<string, number>;
-
-/** The largest difference between the cumulative distributions of two sketches. */
-export function numericalDistance(
-  sample1: KllSketch,
-  sample2: KllSketch,
-  options: NumericalDistanceOptions = {},
-): number {
-  const n = total(sample1);
-  const m = total(sample2);
-  let distance = 0;
-  for (const key of new Set([...sample1.rankMap().keys(), ...sample2.rankMap().keys()])) {
-    distance = Math.max(distance, Math.abs(sample1.rank(key) / n - sample2.rank(key) / m));
-  }
-  return corrected(distance, n, m, options.correctForLowNumberOfSamples ?? false, options.alpha);
+function totalOf(ranks: readonly (readonly [number, number])[]): number {
+  return ranks.at(-1)?.[1] ?? 0;
 }
 
-function total(sketch: KllSketch): number {
-  return sketch.rank(NaN);
-}
-
-/** The distance between two histograms of categories. */
-export function categoricalDistance(
-  sample1: CategoryCounts,
-  sample2: CategoryCounts,
-  options: CategoricalDistanceOptions = {},
-): number {
-  const { correctForLowNumberOfSamples = false, method = { name: 'l-infinity' } } = options;
-  if (method.name === 'chi-square') {
-    return chiSquareDistance(sample1, sample2, correctForLowNumberOfSamples, method);
-  }
-  const n = sum(sample1.values());
-  const m = sum(sample2.values());
-  let distance = 0;
-  for (const key of new Set([...sample1.keys(), ...sample2.keys()])) {
-    const difference = (sample1.get(key) ?? 0) / n - (sample2.get(key) ?? 0) / m;
-    distance = Math.max(distance, Math.abs(difference));
-  }
-  return corrected(distance, n, m, correctForLowNumberOfSamples, method.alpha);
+function countsOf(sample: CategoryCounts): ReadonlyMap<string, number> {
+  return 'numberOfBins' in sample
+    ? new Map(Array.from(sample.values, ([key, { absolute }]) => [key, absolute]))
+    : sample;
 }
 
 function corrected(
   distance: number,
   n: number,
   m: number,
-  plain: boolean,
-  alpha: number | undefined,
+  { correctForSampleSize = true, alpha }: SampleSizeOptions,
 ): number {
-  if (plain) {
+  require(alpha === undefined || (alpha > 0 && alpha < 1), 'alpha must be between 0 and 1');
+  if (n === 0 || m === 0) {
+    return NaN;
+  }
+  if (!correctForSampleSize) {
     return distance;
   }
   const cAlpha = alpha === undefined ? DEFAULT_C_ALPHA : Math.sqrt(-Math.log(alpha / 2) / 2);
@@ -94,10 +152,9 @@ function corrected(
 }
 
 function chiSquareDistance(
-  sample: CategoryCounts,
-  expected: CategoryCounts,
-  wantsStatistic: boolean,
-  method: ChiSquareMethod,
+  sample: ReadonlyMap<string, number>,
+  expected: ReadonlyMap<string, number>,
+  options: ChiSquareOptions,
 ): number {
   let sampleSum = 0;
   for (const [key, count] of sample) {
@@ -109,25 +166,24 @@ function chiSquareDistance(
   for (const [key, count] of expected) {
     scaled.set(key, (count / expectedSum) * sampleSum);
   }
-  joinSmallCategories(observed, scaled, method);
+  joinSmallCategories(observed, scaled, options);
   if (scaled.size < 2) {
     return NaN;
   }
   const keys = [...scaled.keys()];
-  const result = chiSquareTest(
+  const { statistic, pValue } = chiSquareTest(
     keys.map((key) => observed.get(key) ?? 0),
     keys.map((key) => scaled.get(key) ?? 0),
   );
-  return wantsStatistic ? result.statistic : result.pValue;
+  return options.result === 'statistic' ? statistic : pValue;
 }
 
 /** Joins the smallest category with the next one until few enough are below the threshold. */
 function joinSmallCategories(
   observed: Map<string, number>,
   expected: Map<string, number>,
-  method: ChiSquareMethod,
+  { absThresholdYates = 5, percThresholdYates = 0.2, absThresholdCochran = 10 }: ChiSquareOptions,
 ): void {
-  const { absThresholdYates = 5, percThresholdYates = 0.2, absThresholdCochran = 10 } = method;
   while (expected.size >= 2) {
     const threshold = expected.size > 2 ? absThresholdYates : absThresholdCochran;
     const allowed = expected.size > 2 ? Math.trunc(percThresholdYates * expected.size) : 0;
@@ -156,23 +212,6 @@ function minimum(counts: ReadonlyMap<string, number>): [key: string, count: numb
     }
   }
   return result!;
-}
-
-/** How far a bucket distribution has moved from an expected one (PSI). */
-export function populationStabilityIndex(
-  actual: readonly { readonly count: number }[],
-  expected: readonly { readonly count: number }[],
-): number {
-  require(actual.length === expected.length, 'Both distributions need the same buckets!');
-  const actualSum = sum(actual.map((bucket) => bucket.count));
-  const expectedSum = sum(expected.map((bucket) => bucket.count));
-  return sum(
-    actual.map((bucket, i) => {
-      const share = bucket.count / actualSum;
-      const wanted = expected[i].count / expectedSum;
-      return (share - wanted) * Math.log(share / wanted);
-    }),
-  );
 }
 
 function sum(values: Iterable<number>): number {
