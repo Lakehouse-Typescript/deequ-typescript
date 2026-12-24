@@ -3,12 +3,16 @@ import { formatDouble } from '../sql/format.ts';
 import type { Anomaly, AnomalyDetectionStrategy, SearchInterval } from './strategy.ts';
 import { HIGHEST, LOWEST, WHOLE_SERIES } from './strategy.ts';
 
+/** The range of accepted changes. At least one of the limits is needed. */
 export interface ChangeOptions {
   /** The lowest accepted change. */
   readonly maxRateDecrease?: number;
   /** The highest accepted change. */
   readonly maxRateIncrease?: number;
-  /** How many steps back a value is compared with; 1 by default. */
+  /**
+   * For relative changes how many steps back the value lies that a value is compared with, for
+   * absolute ones how many times differences are taken. Default: 1.
+   */
   readonly order?: number;
 }
 
@@ -16,8 +20,9 @@ abstract class BaseChangeStrategy implements AnomalyDetectionStrategy {
   readonly maxRateDecrease?: number;
   readonly maxRateIncrease?: number;
   readonly order: number;
+  readonly #name: string;
 
-  constructor({ maxRateDecrease, maxRateIncrease, order = 1 }: ChangeOptions) {
+  constructor(name: string, { maxRateDecrease, maxRateIncrease, order = 1 }: ChangeOptions) {
     require(
       maxRateDecrease !== undefined || maxRateIncrease !== undefined,
       'At least one of the two limits (maxRateDecrease or maxRateIncrease) has to be specified.',
@@ -31,6 +36,7 @@ abstract class BaseChangeStrategy implements AnomalyDetectionStrategy {
     this.maxRateDecrease = maxRateDecrease;
     this.maxRateIncrease = maxRateIncrease;
     this.order = order;
+    this.#name = name;
   }
 
   /** The changes of all values except the first `order` ones. */
@@ -50,9 +56,8 @@ abstract class BaseChangeStrategy implements AnomalyDetectionStrategy {
     changes.forEach((change, i) => {
       if (change < lowest || change > highest) {
         const index = i + first + order;
-        // Deequ prints this name for all three strategies.
         const detail =
-          `[AbsoluteChangeStrategy]: Change of ${formatDouble(change)} is not in bounds ` +
+          `[${this.#name}]: Change of ${formatDouble(change)} is not in bounds ` +
           `[${formatDouble(lowest)}, ${formatDouble(highest)}]. Order=${order}`;
         found.push([index, { value: dataSeries[index], confidence: 1, detail }]);
       }
@@ -66,6 +71,10 @@ abstract class BaseChangeStrategy implements AnomalyDetectionStrategy {
  * difference of the differences, and order 0 at the values themselves.
  */
 export class AbsoluteChangeStrategy extends BaseChangeStrategy {
+  constructor(options: ChangeOptions) {
+    super('AbsoluteChangeStrategy', options);
+  }
+
   diff(dataSeries: readonly number[], order: number): number[] {
     require(order >= 0, 'Order of diff cannot be negative');
     const changes = [...dataSeries];
@@ -80,24 +89,17 @@ export class AbsoluteChangeStrategy extends BaseChangeStrategy {
 }
 
 /**
- * The former name of {@link AbsoluteChangeStrategy}.
- *
- * @deprecated Use AbsoluteChangeStrategy, or RelativeRateOfChangeStrategy for relative changes.
- */
-export class RateOfChangeStrategy extends AbsoluteChangeStrategy {}
-
-/**
  * Flags values whose ratio to an earlier value is out of bounds, for example below 0.9 or
  * above 1.1. The order says how many steps back that value is and has to be at least 1.
  */
 export class RelativeRateOfChangeStrategy extends BaseChangeStrategy {
+  constructor(options: ChangeOptions) {
+    super('RelativeRateOfChangeStrategy', options);
+    require(this.order > 0, 'The order of a relative change has to be at least 1.');
+  }
+
   diff(dataSeries: readonly number[], order: number): number[] {
     require(order > 0, 'Order of diff cannot be zero or negative');
-    const { length } = dataSeries;
-    if (length === 0) {
-      return [];
-    }
-    require(order <= length, `Slice arguments ${order}, ${length} invalid.`);
     return dataSeries.slice(order).map((value, i) => value / dataSeries[i]);
   }
 }

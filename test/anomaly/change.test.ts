@@ -1,10 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import {
-  AbsoluteChangeStrategy,
-  RateOfChangeStrategy,
-  RelativeRateOfChangeStrategy,
-} from '../../src/anomaly/index.ts';
+import { AbsoluteChangeStrategy, RelativeRateOfChangeStrategy } from '../../src/anomaly/index.ts';
 import { found, invalid, positions } from './expect.ts';
 
 const series = (odd: (i: number) => number) =>
@@ -99,12 +95,6 @@ test('absolute change: wrong arguments', () => {
   );
 });
 
-test('rate of change: works like the absolute change', () => {
-  const strategy = new RateOfChangeStrategy({ maxRateDecrease: -2, maxRateIncrease: 2 });
-  assert.deepEqual(found(strategy.detect(swinging)), positions(swinging, 20, 31));
-  assert.deepEqual(strategy.detect(swinging), absolute.detect(swinging));
-});
-
 const relative = new RelativeRateOfChangeStrategy({ maxRateDecrease: 0.5, maxRateIncrease: 2 });
 const jumping = series(() => 1);
 
@@ -142,16 +132,13 @@ test('relative change: positions with higher orders', () => {
 
 test('relative change: details and division by zero', () => {
   const tight = new RelativeRateOfChangeStrategy({ maxRateDecrease: 0.9, maxRateIncrease: 1.1 });
+  const name = '[RelativeRateOfChangeStrategy]';
   assert.deepEqual(
     tight.detect([0, 3, 3, 1, 0, 0]).map(([i, { detail }]) => [i, detail]),
     [
-      [1, '[AbsoluteChangeStrategy]: Change of Infinity is not in bounds [0.9, 1.1]. Order=1'],
-      [
-        3,
-        '[AbsoluteChangeStrategy]: Change of 0.3333333333333333 is not in bounds ' +
-          '[0.9, 1.1]. Order=1',
-      ],
-      [4, '[AbsoluteChangeStrategy]: Change of 0.0 is not in bounds [0.9, 1.1]. Order=1'],
+      [1, `${name}: Change of Infinity is not in bounds [0.9, 1.1]. Order=1`],
+      [3, `${name}: Change of 0.3333333333333333 is not in bounds [0.9, 1.1]. Order=1`],
+      [4, `${name}: Change of 0.0 is not in bounds [0.9, 1.1]. Order=1`],
     ],
   );
 });
@@ -166,11 +153,16 @@ test('relative change: wrong arguments', () => {
     'At least one of the two limits (maxRateDecrease or maxRateIncrease) has to be specified.',
   );
   invalid(
-    () => new RelativeRateOfChangeStrategy({ maxRateIncrease: 1, order: 0 }).detect([1, 2]),
-    'Order of diff cannot be zero or negative',
+    () => new RelativeRateOfChangeStrategy({ maxRateIncrease: 1, order: 0 }),
+    'The order of a relative change has to be at least 1.',
   );
-  invalid(
-    () => new RelativeRateOfChangeStrategy({ maxRateIncrease: 1, order: 3 }).detect([1, 2]),
-    'Slice arguments 3, 2 invalid.',
-  );
+  invalid(() => relative.diff([1, 2], 0), 'Order of diff cannot be zero or negative');
+});
+
+test('changes: a series that is shorter than the order has none', () => {
+  const options = { maxRateIncrease: 1, order: 3 };
+  for (const Strategy of [AbsoluteChangeStrategy, RelativeRateOfChangeStrategy]) {
+    assert.deepEqual(new Strategy(options).detect([1, 9]), []);
+    assert.deepEqual(new Strategy(options).detect([1, 9], [1, 2]), []);
+  }
 });

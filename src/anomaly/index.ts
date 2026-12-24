@@ -4,11 +4,7 @@ export type { Anomaly, AnomalyDetectionStrategy, SearchInterval } from './strate
 export type { SimpleThresholdOptions } from './simple-threshold.ts';
 export { SimpleThresholdStrategy } from './simple-threshold.ts';
 export type { ChangeOptions } from './change.ts';
-export {
-  AbsoluteChangeStrategy,
-  RateOfChangeStrategy,
-  RelativeRateOfChangeStrategy,
-} from './change.ts';
+export { AbsoluteChangeStrategy, RelativeRateOfChangeStrategy } from './change.ts';
 export type {
   BatchNormalOptions,
   DeviationOptions,
@@ -16,5 +12,5 @@ export type {
   OnlineNormalOptions,
 } from './normal.ts';
 export { BatchNormalStrategy, OnlineNormalStrategy } from './normal.ts';
-export type { HoltWintersOptions, MetricInterval, SeriesSeasonality } from './holt-winters.ts';
+export type { HoltWintersOptions } from './holt-winters.ts';
 export { HoltWinters } from './holt-winters.ts';
