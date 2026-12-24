@@ -107,9 +107,10 @@ console.log(both.metric(analyzers[0])?.get(), both.metric(analyzers[1])?.get());
 ```
 
 With one provider for each partition, `AnalysisRunner.runOnAggregatedStates(schema, analyzers,
-providers)` merges all of them, and `VerificationSuite` has the same method for checks. When a
-partition changes, only its states are computed again. Every provider needs states of the analyzers,
-so that a mistyped folder shows at once; `allowMissingStates: true` takes what there is.
+providers)` merges all of them, and `new VerificationSuite().runOnAggregatedStates(schema, checks,
+providers)` evaluates checks on the result. When a partition changes, only its states are computed
+again. Every provider needs states of the analyzers, so that a mistyped folder shows at once;
+`allowMissingStates: true` takes what there is.
 
 `FileSystemStateProvider` from `deequ-typescript/node` keeps states in files that Deequ on Spark
 reads and writes as well.
