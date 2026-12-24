@@ -488,6 +488,12 @@ export class Binder implements FunctionContext {
   #temporal(op: ArithmeticOperator, a: Expression, b: Expression): Expression | undefined {
     const [x, y] = [a.type.name, b.type.name];
     const isTimestamp = (name: string) => name === 'timestamp' || name === 'timestamp_ntz';
+    if ((op === '+' || op === '-') && x === 'null' && y === 'interval') {
+      return this.#intervals(op, castTo(a, b.type, this.zone), b);
+    }
+    if ((op === '+' || op === '-') && x === 'interval' && y === 'null') {
+      return this.#intervals(op, a, castTo(b, a.type, this.zone));
+    }
     if (op === '+' && (y === 'date' || isTimestamp(y)) && x === 'interval') {
       return this.#temporal('+', b, a);
     }
@@ -501,7 +507,7 @@ export class Binder implements FunctionContext {
       return this.#scale(op, b, a);
     }
     if (op === '+' && x === 'interval' && y !== 'interval') {
-      return y === 'null' ? undefined : this.#shift('+', b, a);
+      return this.#shift('+', b, a);
     }
     if (op === '-' && (isTimestamp(x) || isTimestamp(y))) {
       const [end, start] = [a, b].map((side, i) =>

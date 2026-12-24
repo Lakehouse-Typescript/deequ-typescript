@@ -60,6 +60,8 @@ describe('intervals times numbers', () => {
     'make_interval(1, 1, 0, 3) * 1.5': '1 years 7 months 4 days 12 hours',
     'make_interval(1) / 0': null,
     'INTERVAL 1 DAY * NULL': null,
+    'INTERVAL 1 DAY + NULL': null,
+    'coalesce(NULL - INTERVAL 1 DAY, INTERVAL 2 DAYS)': "INTERVAL '2' DAY",
     "DATE '2024-01-31' + INTERVAL 1 MONTH * 2": '2024-03-31',
     "TIMESTAMP '2024-01-31 10:00:00' - INTERVAL 3 HOURS / 2": '2024-01-31 08:30:00',
     'day + n * INTERVAL 1 DAY': ['2024-04-11 00:00:00', '1969-12-24 00:00:00', null],
