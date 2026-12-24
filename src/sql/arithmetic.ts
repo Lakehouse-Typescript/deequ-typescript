@@ -400,7 +400,8 @@ export function negate(vector: Vector): Vector {
   } else {
     const limit = { byte: 128, short: 32_768, integer: 2_147_483_648 }[type.name as 'byte'] ?? 0;
     for (let i = 0; i < length; i++) {
-      values[i] = source[i] === -limit ? source[i] : -source[i];
+      // Integers have no negative zero, so 0 is subtracted from.
+      values[i] = source[i] === -limit ? source[i] : 0 - source[i];
     }
   }
   return new NumberVector(type, values, nulls);
