@@ -19,6 +19,7 @@ import {
   decimalFor,
 } from '../types/data-type.ts';
 import type { Schema } from '../types/schema.ts';
+import { withSimilarName } from '../types/similar.ts';
 import { type Cell, IntervalCell, type MapCell, wideCell } from '../vector/vector.ts';
 import { type ArithmeticOperator, arithmetic, arithmeticType, negate } from './arithmetic.ts';
 import type { BinaryOperator, CallExpr, Expr } from './ast.ts';
@@ -266,9 +267,8 @@ export class Binder implements FunctionContext {
       ? { column: parameter as Expression, rest: parts.slice(1) }
       : this.names.column(parts);
     if (!found) {
-      const names = closest(parts.join('.'), this.names.suggestions());
-      const hint = names.length === 0 ? '' : `. Did you mean one of: ${names.join(', ')}?`;
-      throw new SqlError(`Cannot resolve the column ${parts.map(quote).join('.')}${hint}`);
+      const message = `Cannot resolve the column ${parts.map(quote).join('.')}`;
+      throw new SqlError(withSimilarName(message, parts.join('.'), this.names.suggestions()));
     }
     const fieldOf = (base: Expression) =>
       found.rest.reduce((outer, name) => this.#field(outer, name), base);
@@ -725,9 +725,8 @@ export class Binder implements FunctionContext {
     }
     const definition = findFunction(call.name);
     if (!definition) {
-      const names = closest(call.name, [...functionNames()]).slice(0, 3);
-      const hint = names.length === 0 ? '' : `. Did you mean one of: ${names.join(', ')}?`;
-      throw new SqlError(`Cannot resolve the function ${quote(call.name)}${hint}`);
+      const message = `Cannot resolve the function ${quote(call.name)}`;
+      throw new SqlError(withSimilarName(message, call.name, functionNames()));
     }
     if (call.distinct || call.filter || call.over || call.withinGroup) {
       throw new SqlError(`${call.name} is not an aggregate or window function`);
@@ -843,27 +842,4 @@ function fieldIndex(type: StructType, name: string): number {
 
 function quote(name: string): string {
   return `\`${name}\``;
-}
-
-/** Up to five names, those most like the wanted one first. */
-export function closest(wanted: string, names: readonly string[]): string[] {
-  const target = wanted.toLowerCase();
-  return names
-    .map((name) => ({ name, distance: editDistance(target, name.toLowerCase()) }))
-    .sort((a, b) => a.distance - b.distance)
-    .slice(0, 5)
-    .map(({ name }) => name);
-}
-
-export function editDistance(a: string, b: string): number {
-  let previous = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i++) {
-    const current = [i];
-    for (let j = 1; j <= b.length; j++) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      current.push(Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost));
-    }
-    previous = current;
-  }
-  return previous[b.length];
 }

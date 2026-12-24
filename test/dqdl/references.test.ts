@@ -373,13 +373,13 @@ describe('AggregateMatch', () => {
           'AggregateMatch "sum(nonexistent)" "sum(amount)" = 1.0',
           'failed',
           {},
-          'Exception: Cannot resolve the column `nonexistent`. Did you mean one of: amount?',
+          'Exception: Cannot resolve the column `nonexistent`',
         ],
         [
           'AggregateMatch "sum(amount)" "sum(ref.amount)" > 0.5',
           'failed',
           {},
-          'Exception: Cannot resolve the column `amount`. Did you mean one of: other_column?',
+          'Exception: Cannot resolve the column `amount`',
         ],
         [
           'AggregateMatch "max(amount)" "sum(amount)" > 0.5',

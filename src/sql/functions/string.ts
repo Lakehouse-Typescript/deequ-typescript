@@ -7,6 +7,7 @@ import {
   LONG,
   STRING,
 } from '../../types/data-type.ts';
+import { editDistance } from '../../types/similar.ts';
 import {
   type Cell,
   cellAt,
@@ -507,20 +508,6 @@ library.define('levenshtein', {
     );
   },
 });
-
-/** The number of characters to insert, delete or replace to get from one text to the other. */
-function editDistance(a: readonly string[], b: readonly string[]): number {
-  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i++) {
-    const next = [i];
-    for (let j = 1; j <= b.length; j++) {
-      const replaced = row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1);
-      next.push(Math.min(row[j] + 1, next[j - 1] + 1, replaced));
-    }
-    row = next;
-  }
-  return row[b.length];
-}
 
 library.scalar('soundex', [{ exactly: STRING }], STRING, soundex);
 

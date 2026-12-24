@@ -17,8 +17,8 @@ function fails(cases: Readonly<Record<string, string>>): void {
 
 describe('names that cannot be resolved', () => {
   fails({
-    'SELECT id FROM sale': 'There is no table named sale. Did you mean one of: sales, shops?',
-    'SELECT amont FROM sales': 'Cannot resolve the column `amont`. Did you mean one of: amount,',
+    'SELECT id FROM sale': 'There is no table named sale among sales, shops',
+    'SELECT amont FROM sales': 'Cannot resolve the column `amont`. Did you mean `amount`?',
     'SELECT t.id FROM sales': 'Cannot resolve the column `t`.`id`',
     'SELECT foo(id) FROM sales': 'Cannot resolve the function `foo`',
     'SELECT shop FROM sales, shops': 'The column shop is ambiguous: sales.shop, shops.shop',

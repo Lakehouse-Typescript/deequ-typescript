@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { editDistance, similarName, withSimilarName } from '../../src/types/similar.ts';
+
+describe('similar names', () => {
+  it('finds the name that was probably meant, regardless of case', () => {
+    assert.equal(similarName('amont', ['id', 'Amount', 'status']), 'Amount');
+    assert.equal(similarName('statuss', ['state', 'status']), 'status');
+    assert.equal(similarName('ID ', ['id', 'name']), 'id');
+  });
+
+  it('finds nothing when no name is close', () => {
+    assert.equal(similarName('missing', ['id', 'amount', 'status']), undefined);
+    assert.equal(similarName('a', ['b', 'c']), undefined);
+    assert.equal(similarName('c1', []), undefined);
+  });
+
+  it('adds the name to a message', () => {
+    const names = ['amount', 'id'];
+    const hint = 'Did you mean `amount`?';
+    assert.equal(withSimilarName('No column amont!', 'amont', names), `No column amont! ${hint}`);
+    assert.equal(withSimilarName('No column amont', 'amont', names), `No column amont. ${hint}`);
+    assert.equal(withSimilarName('No column price', 'price', names), 'No column price');
+  });
+
+  it('counts the characters to change', () => {
+    assert.equal(editDistance('kitten', 'sitting'), 3);
+    assert.equal(editDistance('', 'abc'), 3);
+    assert.equal(editDistance('abc', 'abc'), 0);
+  });
+});

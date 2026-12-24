@@ -6,7 +6,7 @@ import { allOf } from '../vector/batch.ts';
 import type { Batch } from '../vector/vector.ts';
 import { checkComparable } from './aggregates.ts';
 import type { Expr, Query, QueryBody, SortItem } from './ast.ts';
-import { Binder, closest, equality } from './bind.ts';
+import { Binder, equality } from './bind.ts';
 import { widerCommonType, widerTypeForTwo } from './coercion.ts';
 import { type TimeZone, UTC } from './datetime.ts';
 import { castTo, ColumnReference, constantValue, type Expression } from './expression.ts';
@@ -170,9 +170,8 @@ class QueryBinder {
     const dataset = this.#tables.get(key);
     if (!dataset) {
       const names = [...this.#tables.keys(), ...this.#commonTables.keys()];
-      throw new SqlError(
-        `There is no table named ${name}. Did you mean one of: ${closest(name, names).join(', ')}?`,
-      );
+      const known = names.length === 0 ? '' : ` among ${names.join(', ')}`;
+      throw new SqlError(`There is no table named ${name}${known}`);
     }
     const { fields } = dataset.schema;
     const types = fields.map(({ type }) => type);

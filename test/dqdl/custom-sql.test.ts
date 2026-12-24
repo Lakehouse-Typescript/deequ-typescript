@@ -119,8 +119,7 @@ describe('a statement that returns rows', () => {
       ],
       [
         'SELECT nonexistent FROM primary',
-        'Error executing SQL statement: Cannot resolve the column `nonexistent`. ' +
-          'Did you mean one of: name, id?',
+        'Error executing SQL statement: Cannot resolve the column `nonexistent`',
       ],
     ]) {
       await testRules(data, [[sql(statement), 'failed', {}, reason]], { ref });
