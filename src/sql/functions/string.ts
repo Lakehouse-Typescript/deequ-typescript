@@ -28,6 +28,7 @@ import {
 import { toTitleCode } from '../java-char.ts';
 import { testTexts } from '../predicates.ts';
 import { type FunctionContext, FunctionLibrary, implicitCast, implicitCasts } from './library.ts';
+import { checkTextLength, joinBytes, joinTexts } from './limits.ts';
 import {
   countBytes,
   countCharacters,
@@ -241,13 +242,10 @@ for (const [name, isLeft] of [
       const type = isBinary ? BINARY : STRING;
       const filler = pad ?? new Literal(type, isBinary ? new Uint8Array(1) : ' ');
       const args = implicitCasts(name, [value, length, filler], [type, INTEGER, type], zone);
-      return isBinary
-        ? new RowExpression(name, args, type, (bytes, size, fill) =>
-            padBytes(bytes, size, fill, isLeft),
-          )
-        : new RowExpression(name, args, type, (text, size, fill) =>
-            padText(text, size, fill, isLeft),
-          );
+      return new RowExpression(name, args, type, (cell, size, fill) => {
+        checkTextLength(name, size);
+        return isBinary ? padBytes(cell, size, fill, isLeft) : padText(cell, size, fill, isLeft);
+      });
     },
   });
 }
@@ -280,18 +278,17 @@ function padBytes(bytes: Uint8Array, length: number, pad: Uint8Array, isLeft: bo
   return result;
 }
 
-const MAX_LENGTH = 2 ** 29 - 24;
-
 library.scalar('repeat', [STRING, INTEGER], STRING, (text, times) => {
   if (times <= 0) {
     return '';
   }
-  if (text.length * times > MAX_LENGTH) {
-    throw new SqlError(`The result of repeat is too long`);
-  }
+  checkTextLength('repeat', text.length * times);
   return text.repeat(times);
 });
-library.scalar('space', [INTEGER], STRING, (count) => ' '.repeat(Math.max(count, 0)));
+library.scalar('space', [INTEGER], STRING, (count) => {
+  checkTextLength('space', count);
+  return ' '.repeat(Math.max(count, 0));
+});
 
 library.define('replace', {
   arity: [2, 3],
@@ -302,11 +299,19 @@ library.define('replace', {
       [STRING, STRING, STRING],
       zone,
     );
-    return new RowExpression('replace', args, STRING, (text, from, to) =>
-      from === '' ? text : text.replaceAll(from, () => to),
-    );
+    return new RowExpression('replace', args, STRING, replaceText);
   },
 });
+
+function replaceText(text: string, from: string, to: string): string {
+  if (from === '') {
+    return text;
+  }
+  // Only a long result needs the check, for which the text is split.
+  return text.length * to.length < 1_000_000
+    ? text.replaceAll(from, () => to)
+    : joinTexts('replace', text.split(from), to);
+}
 
 library.scalarFor('translate', [STRING, STRING, STRING], STRING, () => {
   let last = '';
@@ -376,7 +381,7 @@ function overlayBytes(
   const skipped = length >= 0 ? length : part.length;
   const head = sliceBytes(bytes, 1, (position - 1) | 0);
   const tail = sliceBytes(bytes, (position + skipped) | 0, MAX_INT);
-  return Uint8Array.of(...head, ...part, ...tail);
+  return joinBytes('overlay', [head, part, tail]);
 }
 
 library.scalar('find_in_set', [STRING, STRING], INTEGER, (word: string, list: string) =>
@@ -451,16 +456,16 @@ library.define('concat_ws', {
 });
 
 function joinRow(vectors: readonly Vector[], row: number, separator: string): string {
-  const parts: Cell[] = [];
+  const parts: string[] = [];
   for (let i = 1; i < vectors.length; i++) {
-    const cell = cellAt(vectors[i], row);
-    if (Array.isArray(cell)) {
-      parts.push(...(cell as Cell[]).filter((part) => part !== null));
-    } else if (cell !== null) {
-      parts.push(cell);
+    const cell = cellAt(vectors[i], row) as string | null | readonly (string | null)[];
+    for (const part of Array.isArray(cell) ? cell : [cell]) {
+      if (part !== null) {
+        parts.push(part);
+      }
     }
   }
-  return parts.join(separator);
+  return joinTexts('concat_ws', parts, separator);
 }
 
 library.define('elt', {

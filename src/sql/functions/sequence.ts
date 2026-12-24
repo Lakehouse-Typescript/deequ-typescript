@@ -19,8 +19,8 @@ import {
 import { castTo, type Expression, RowExpression } from '../expression.ts';
 import { dayTimeMicros, negateInterval } from '../interval.ts';
 import { addToTimestamp } from '../temporal.ts';
-import { checkLength } from './elements.ts';
 import { FunctionLibrary } from './library.ts';
+import { checkArrayLength } from './limits.ts';
 
 const library = new FunctionLibrary();
 export { library as sequenceFunctions };
@@ -75,7 +75,7 @@ function checkSteps(from: bigint, to: bigint, by: bigint): number {
     throw new SqlError(`A sequence cannot go from ${from} to ${to} in steps of ${by}`);
   }
   const length = from === to ? 1 : 1 + Number((to - from) / by);
-  checkLength(length);
+  checkArrayLength('sequence', length);
   return length;
 }
 

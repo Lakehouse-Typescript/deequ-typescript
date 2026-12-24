@@ -8,8 +8,13 @@ interface Unscaled {
   readonly scale: number;
 }
 
+/** Java writes no more digits than these, except for decimals. */
+const MOST_INTEGER = 309;
+const MOST_FRACTION = 340;
+
 /** A number pattern of `java.text.DecimalFormat` such as `#,##0.00`, for the US. */
 export class DecimalFormat {
+  readonly #type: DataType;
   readonly #minInteger: number;
   readonly #minFraction: number;
   readonly #maxFraction: number;
@@ -19,7 +24,9 @@ export class DecimalFormat {
   readonly #positive: readonly [string, string];
   readonly #negative: readonly [string, string];
 
-  constructor(pattern: string) {
+  /** `type` is the type of the numbers to write. */
+  constructor(pattern: string, type: DataType) {
+    this.#type = type;
     const [prefix, digits, suffix, negative] = splitPattern(pattern);
     const point = digits.indexOf('.');
     const whole = (point < 0 ? digits : digits.slice(0, point)).replaceAll(',', '');
@@ -31,10 +38,13 @@ export class DecimalFormat {
     if (minInteger === 0 && !fraction.includes('0') && point > 0 && whole !== '') {
       minInteger = 1;
     }
-    this.#minInteger = minInteger;
+    const isDecimal = type.name === 'decimal';
+    this.#minInteger = isDecimal ? minInteger : Math.min(minInteger, MOST_INTEGER);
+    const mostFraction = isDecimal ? fraction.length : MOST_FRACTION;
     const isOnlyFraction = point === 0 && !digits.includes('0') && fraction !== '';
-    this.#minFraction = isOnlyFraction ? 1 : fraction.replaceAll('#', '').length;
-    this.#maxFraction = fraction.length;
+    const minFraction = isOnlyFraction ? 1 : fraction.replaceAll('#', '').length;
+    this.#minFraction = Math.min(minFraction, mostFraction);
+    this.#maxFraction = Math.min(fraction.length, mostFraction);
     const comma = digits.lastIndexOf(',');
     this.#groupSize = comma < 0 ? 0 : (point < 0 ? digits.length : point) - comma - 1;
     this.#alwaysHasPoint = point >= 0 && fraction === '';
@@ -44,7 +54,8 @@ export class DecimalFormat {
     this.#negative = negative && !isSame ? negative : [`-${prefix.text}`, suffix.text];
   }
 
-  format(cell: number | bigint, type: DataType): string {
+  format(cell: number | bigint): string {
+    const type = this.#type;
     if (type.name === 'double' || type.name === 'float') {
       const value = (cell as number) * this.#multiplier;
       if (value !== value) {

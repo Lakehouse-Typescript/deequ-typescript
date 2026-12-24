@@ -4,9 +4,6 @@ import { type Cell, MapCell } from '../../vector/vector.ts';
 import { isOrderable } from '../aggregates.ts';
 import { cellKey, compareCells } from '../compare.ts';
 
-/** Java arrays, and with them Spark's, cannot be longer. */
-export const MAX_LENGTH = 2_147_483_632;
-
 type Key = ReturnType<typeof cellKey>;
 
 /** Tells whether two values of a type are equal; NaN equals NaN and -0 equals 0. */
@@ -34,12 +31,6 @@ export function setKey(type: DataType): (cell: Cell) => Key {
 export function checkOrderable(name: string, type: DataType): void {
   if (!isOrderable(type)) {
     throw new SqlError(`${name} cannot compare values of type ${sqlTypeName(type)}`);
-  }
-}
-
-export function checkLength(length: number): void {
-  if (length > MAX_LENGTH) {
-    throw new SqlError(`An array cannot have ${length} elements`);
   }
 }
 

@@ -28,8 +28,9 @@ import {
   VolatileExpression,
 } from '../expression.ts';
 import { unify } from './conditional.ts';
-import { checkLength, checkOrderable, equality, setKey } from './elements.ts';
+import { checkOrderable, equality, setKey } from './elements.ts';
 import { FunctionLibrary, implicitCast, implicitCasts } from './library.ts';
+import { checkArrayLength, joinArrays, joinTexts } from './limits.ts';
 
 /** Functions for arrays. */
 const library = new FunctionLibrary();
@@ -204,7 +205,7 @@ function insertAt(cells: Cells | null, position: number | null, value: Cell): Ce
   }
   const { length } = cells;
   const index = position > 0 ? position - 1 : length + position + 1;
-  checkLength(Math.max(length + 1, Math.abs(position)));
+  checkArrayLength('array_insert', Math.max(length + 1, Math.abs(position)));
   if (index > length) {
     return [...cells, ...new Array<Cell>(index - length).fill(null), value];
   }
@@ -226,7 +227,7 @@ library.scalar(
     if (count === null) {
       return null;
     }
-    checkLength(count);
+    checkArrayLength('array_repeat', count);
     return new Array<Cell>(Math.max(count, 0)).fill(value);
   },
   { acceptsNull: true },
@@ -330,10 +331,13 @@ library.define('array_join', {
       args,
       STRING,
       (cells: readonly (string | null)[], delimiter: string, ofNull?: string) =>
-        (ofNull === undefined
-          ? cells.filter((cell) => cell !== null)
-          : cells.map((cell) => cell ?? ofNull)
-        ).join(delimiter),
+        joinTexts(
+          'array_join',
+          ofNull === undefined
+            ? cells.filter((cell) => cell !== null)
+            : cells.map((cell) => cell ?? ofNull),
+          delimiter,
+        ),
     );
   },
 });
@@ -427,7 +431,7 @@ library.define('flatten', {
       [array],
       type.element,
       (cells: readonly (Cells | null)[]) =>
-        cells.includes(null) ? null : (cells as Cells[]).flat(),
+        cells.includes(null) ? null : joinArrays('flatten', cells as Cells[]),
     );
   },
 });

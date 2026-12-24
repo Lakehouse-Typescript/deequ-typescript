@@ -14,6 +14,7 @@ import { unify } from './conditional.ts';
 import { DecimalFormat } from './decimal-format.ts';
 import { JavaFormat } from './java-format.ts';
 import { type FunctionContext, FunctionLibrary, implicitCast, implicitCasts } from './library.ts';
+import { checkTextLength } from './limits.ts';
 import { unhex } from './math.ts';
 import { NumberPattern } from './number-pattern.ts';
 import { remember } from './remember.ts';
@@ -329,14 +330,16 @@ library.define('format_number', {
       zone,
     );
     const { type } = args[0];
-    const compile = remember((pattern: string) => new DecimalFormat(pattern));
+    const compile = remember((pattern) => new DecimalFormat(pattern, type));
     return new RowExpression('format_number', args, STRING, (value, digits: number | string) => {
-      if (typeof digits === 'number') {
-        return digits < 0
-          ? null
-          : compile(`#,##0${digits > 0 ? '.' : ''}${'0'.repeat(digits)}`).format(value, type);
+      if (typeof digits === 'string') {
+        return compile(digits === '' ? '#,##0' : digits).format(value);
       }
-      return compile(digits === '' ? '#,##0' : digits).format(value, type);
+      if (digits < 0) {
+        return null;
+      }
+      checkTextLength('format_number', digits);
+      return compile(`#,##0${digits > 0 ? '.' : ''}${'0'.repeat(digits)}`).format(value);
     });
   },
 });

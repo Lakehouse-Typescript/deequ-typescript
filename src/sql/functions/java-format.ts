@@ -5,6 +5,7 @@ import { formatCell } from '../cast.ts';
 import { UTC } from '../datetime.ts';
 import { parseDecimal, pow10 } from '../decimal.ts';
 import { formatDouble } from '../format.ts';
+import { checkTextLength } from './limits.ts';
 import { divideRounded } from './rounding.ts';
 
 /** `%[argument$][flags][width][.precision]conversion` */
@@ -78,6 +79,7 @@ function parseFormat(format: string): Piece[] {
       precision: precision === undefined ? undefined : Number(precision),
       conversion,
     };
+    checkTextLength('format_string', Math.max(piece.width, piece.precision ?? 0));
     checkSpecifier(piece, width !== undefined);
     if (conversion === 'n') {
       pieces.push('\n');
@@ -272,15 +274,18 @@ function withPoint(digits: string): string {
 }
 
 function fixed(text: string, precision: number): string {
-  const { unscaled, scale } = parseDecimal(text) as { unscaled: bigint; scale: number };
+  const parsed = parseDecimal(text) as { unscaled: bigint; scale: number };
+  const scale = Math.max(Math.min(parsed.scale, precision), 0);
+  const extra = parsed.scale - scale;
   const rounded =
-    scale > precision
-      ? divideRounded(unscaled, scale - precision, 'half-up')
-      : unscaled * pow10(precision - scale);
-  const digits = String(rounded).padStart(precision + 1, '0');
+    extra > 0
+      ? divideRounded(parsed.unscaled, extra, 'half-up')
+      : parsed.unscaled * pow10(-extra);
+  const digits = String(rounded).padStart(scale + 1, '0');
+  const point = digits.length - scale;
   return precision === 0
     ? digits
-    : `${digits.slice(0, -precision)}.${digits.slice(-precision)}`;
+    : `${digits.slice(0, point)}.${digits.slice(point).padEnd(precision, '0')}`;
 }
 
 function scientific(text: string, precision: number): string {

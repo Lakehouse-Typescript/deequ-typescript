@@ -15,6 +15,7 @@ import { castTo, type Expression, Literal, VectorExpression } from '../expressio
 import { choice, firstValue } from '../lazy.ts';
 import { caseWhen, isNull } from '../predicates.ts';
 import { type FunctionContext, FunctionLibrary, implicitCast } from './library.ts';
+import { checkTextLength, joinArrays, joinBytes } from './limits.ts';
 
 const library = new FunctionLibrary();
 export { library as conditionalFunctions };
@@ -175,8 +176,8 @@ library.define('concat', {
               return null;
             }
             return type.name === 'array'
-              ? (cells as Cell[][]).flat()
-              : joinBytes(cells as Uint8Array[]);
+              ? joinArrays('concat', cells as Cell[][])
+              : joinBytes('concat', cells as Uint8Array[]);
           }),
         ),
       );
@@ -197,6 +198,7 @@ library.define('concat', {
             if (cell === null) {
               return null;
             }
+            checkTextLength('concat', text.length + (cell as string).length);
             text += cell as string;
           }
           return text;
@@ -205,13 +207,3 @@ library.define('concat', {
     );
   },
 });
-
-function joinBytes(parts: readonly Uint8Array[]): Uint8Array {
-  const joined = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
-  let at = 0;
-  for (const part of parts) {
-    joined.set(part, at);
-    at += part.length;
-  }
-  return joined;
-}
