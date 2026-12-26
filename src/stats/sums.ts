@@ -1,10 +1,35 @@
-import { castCell } from '../sql/cast.ts';
-import { UTC } from '../sql/datetime.ts';
-import { fits } from '../sql/decimal.ts';
-import { type DataType, DOUBLE, decimal, isFloating } from '../types/data-type.ts';
-import type { Vector } from '../vector/vector.ts';
+import { fits, pow10, type ParsedDecimal } from '../sql/decimal.ts';
+import { type DataType, isFloating, MAX_PRECISION } from '../types/data-type.ts';
+import { decimalToDouble, type Vector } from '../vector/vector.ts';
 
-const SUM_PRECISION = 38;
+/** Floating-point totals and Deequ files hold doubles. In memory keep exact digits until the end. */
+export type Total = number | (ParsedDecimal & { readonly precision?: number });
+
+/** Round once, after all partitions have contributed. An overflowing decimal has no metric. */
+export function asDouble(total: Total | undefined): number | undefined {
+  if (typeof total !== 'object') return total;
+  const { unscaled, scale, precision } = total;
+  return precision !== undefined && !fits(unscaled, precision)
+    ? undefined
+    : decimalToDouble(unscaled, scale);
+}
+
+export function addTotals(a: Total, b: Total): Total {
+  if (typeof a === 'number' || typeof b === 'number') {
+    const value = (t: Total) =>
+      typeof t === 'number' ? t : decimalToDouble(t.unscaled, t.scale);
+    return value(a) + value(b);
+  }
+  const scale = Math.max(a.scale, b.scale);
+  const unscaled = a.unscaled * pow10(scale - a.scale) + b.unscaled * pow10(scale - b.scale);
+  if (a.precision === undefined && b.precision === undefined) return { unscaled, scale };
+  // Allow for different decimal scales after a schema change.
+  const digits = Math.max(
+    (a.precision ?? MAX_PRECISION) - a.scale,
+    (b.precision ?? MAX_PRECISION) - b.scale,
+  );
+  return { unscaled, scale, precision: Math.min(digits + scale, MAX_PRECISION) };
+}
 
 /** Adds numbers: integers and decimals exactly, and floating-point ones in order. */
 export class SumAccumulator {
@@ -59,22 +84,19 @@ export class SumAccumulator {
     this.#count += count;
   }
 
-  /** The sum as a double; undefined without any number, or when a decimal sum has no room. */
-  toDouble(): number | undefined {
+  /** The sum, or undefined if no value was added. */
+  result(): Total | undefined {
     if (this.#count === 0) {
       return undefined;
     }
     if (!this.#isExact) {
       return this.#running;
     }
-    const total = this.#settled + BigInt(this.#running);
+    const unscaled = this.#settled + BigInt(this.#running);
     if (this.#type.name !== 'decimal') {
-      return Number(total);
+      return { unscaled, scale: 0 };
     }
     const { precision, scale } = this.#type;
-    const type = decimal(Math.min(precision + 10, SUM_PRECISION), scale);
-    return fits(total, type.precision)
-      ? (castCell(total, type, DOUBLE, UTC) as number)
-      : undefined;
+    return { unscaled, scale, precision: Math.min(precision + 10, MAX_PRECISION) };
   }
 }

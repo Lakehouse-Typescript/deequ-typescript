@@ -55,9 +55,10 @@ function matchScan(
     },
     result: () => {
       const total = rows.result();
-      return known === 0 || total === undefined
+      // NULL predicates do not match, but their rows belong in the denominator of a later merge.
+      return total === undefined || (known === 0 && total === 0)
         ? undefined
-        : new NumMatchesAndCount(matches, total);
+        : new NumMatchesAndCount(matches, total, known > 0);
     },
   };
 }
@@ -173,12 +174,6 @@ export class Compliance<Column extends string = never> extends StandardScanShare
       resolve: (data) =>
         filteredOutcome(data, data.resolveCondition(this.predicate), this, 'filtered'),
     };
-  }
-
-  override computeMetricFrom(state: NumMatchesAndCount | undefined): DoubleMetric {
-    return state === undefined && this.where !== undefined
-      ? this.emptyMetric()
-      : super.computeMetricFrom(state);
   }
 
   toString(): string {

@@ -260,6 +260,39 @@ describe('state providers', () => {
 describe('storing the state of an analyzer again', () => {
   const analyzers: readonly Analyzer[] = [new Uniqueness('att1'), new Size()];
 
+  test('an unrepresentable state leaves the last good file alone', async () => {
+    const prefix = join(await newFolder(), 'state');
+    const files = new FileSystemStateProvider(prefix, { allowOverwrite: true });
+    const part = (...values: (string | null)[]) =>
+      table('x DECIMAL(38,0)', values.map((x) => [x]));
+    const nines = '9'.repeat(38);
+    const cases: [Analyzer, Dataset, string][] = [
+      [new Sum('x'), part(nines, '1'), 'EMPTY_STATE'],
+      [new Mean('x'), part(nines, '1'), 'EMPTY_STATE'],
+      [new Compliance('positive', 'x > 0'), part(null, null), 'UNSUPPORTED'],
+    ];
+    for (const [analyzer, invalid, code] of cases) {
+      const saved = await stateOf(analyzer, part('1'));
+      await files.persist(analyzer, saved);
+      const result = await analyzer.calculate(invalid, { saveStatesWith: files });
+      assert.equal(result.error?.code, code);
+      assert.equal(analyzer.computeMetricFrom(await files.load(analyzer)).get(), 1);
+    }
+  });
+
+  test('NULL predicates contribute to a count loaded from disk', async () => {
+    const prefix = join(await newFolder(), 'state');
+    const files = new FileSystemStateProvider(prefix, { allowOverwrite: true });
+    const analyzer = new Compliance('positive', 'x > 0');
+    await analyzer.calculate(table('x INT', [[1]]), { saveStatesWith: files });
+    const combined = await analyzer.calculate(table('x INT', [[null], [null]]), {
+      aggregateWith: files,
+      saveStatesWith: files,
+    });
+    assert.equal(combined.get(), 1 / 3);
+    assert.equal(analyzer.computeMetricFrom(await files.load(analyzer)).get(), 1 / 3);
+  });
+
   test('fails by default', async () => {
     const provider = new FileSystemStateProvider(join(await newFolder(), 'state'));
     for (const analyzer of analyzers) {

@@ -94,6 +94,14 @@ describe('aggregates: logic and bits', () => {
 });
 
 describe('aggregates: statistics', () => {
+  check('SELECT regr_r2(5, id), regr_r2(id, 5), regr_r2(5, 5) FROM sales', [[1, null, null]]);
+  for (const scale of ['1e100', '1e-100']) {
+    check(
+      `SELECT round(corr(x, y), 12), round(regr_r2(y, x), 12), corr(x, 0)
+       FROM (VALUES (0D, 0D), (${scale}, -${scale})) AS t(x, y)`,
+      [[-1, 1, null]],
+    );
+  }
   check('SELECT stddev(amount), stddev_pop(amount), variance(amount), var_pop(amount) FROM sales', [
     [1.51657508881031, 1.3844373104863459, 2.3, 1.9166666666666667],
   ]);

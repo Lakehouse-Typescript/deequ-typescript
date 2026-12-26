@@ -57,11 +57,11 @@ const WITHOUT_METRIC: Analyzer[] = [
   new KLLSketch('a'),
   new MinLength('text'),
   new MaxLength('text'),
-  new Compliance('rule', 'a > 0'),
 ];
 
 /** Analyzers that have a state, but no metric without a value. */
-const WITHOUT_GROUPS: Analyzer[] = [
+const WITH_EMPTY_STATE: Analyzer[] = [
+  new Compliance('rule', 'a > 0'),
   new Entropy('text'),
   new Uniqueness('text'),
   new UniqueValueRatio('text'),
@@ -77,6 +77,10 @@ describe('columns with nothing but NULL', () => {
   });
 
   test('have a state for analyzers that count', async () => {
+    assert.deepEqual(
+      await new Compliance('rule', 'a > 0').computeStateFrom(nulls),
+      new NumMatchesAndCount(0, 8, false),
+    );
     assert.deepEqual(await new Size().computeStateFrom(nulls), new NumMatches(8));
     assert.deepEqual(
       await new Completeness('text').computeStateFrom(nulls),
@@ -95,7 +99,7 @@ describe('columns with nothing but NULL', () => {
   test('fail for want of a value, alone and together with others', async () => {
     const analyzers = [
       ...WITHOUT_METRIC,
-      ...WITHOUT_GROUPS,
+      ...WITH_EMPTY_STATE,
       new Correlation('a', 'c'),
     ];
     const context = await AnalysisRunner.onData(nulls).addAnalyzers(analyzers).run();
@@ -129,7 +133,7 @@ describe('data without rows', () => {
   test('fails for most analyzers', async () => {
     const analyzers = [
       ...WITHOUT_METRIC,
-      ...WITHOUT_GROUPS,
+      ...WITH_EMPTY_STATE,
       new Completeness('text'),
       new PatternMatch('text', '.*'),
     ];

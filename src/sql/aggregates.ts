@@ -1,7 +1,7 @@
 import { SqlError } from '../errors.ts';
 import { BIAS_TABLES } from '../stats/hll-tables.ts';
 import { HyperLogLog } from '../stats/hyperloglog.ts';
-import type { CoMoments, Moments } from '../stats/moments.ts';
+import { type CoMoments, correlationDivisor, type Moments } from '../stats/moments.ts';
 import {
   arrayOf,
   BOOLEAN,
@@ -383,7 +383,7 @@ for (const [names, evaluate] of MOMENTS) {
 const CO_MOMENTS: readonly [string, (moments: CoMoments) => number | null][] = [
   ['covar_pop', ({ n, ck }) => ck / n],
   ['covar_samp', ({ n, ck }) => (n === 1 ? null : ck / (n - 1))],
-  ['corr', ({ n, ck, xMk, yMk }) => (n === 1 ? null : ratio(ck, Math.sqrt(xMk * yMk)))],
+  ['corr', ({ n, ck, xMk, yMk }) => (n === 1 ? null : ratio(ck, correlationDivisor(xMk, yMk)))],
 ];
 
 for (const [name, evaluate] of CO_MOMENTS) {
@@ -420,11 +420,11 @@ for (const [name, evaluate] of [
   ['regr_sxy', ({ ck }: CoMoments) => ck],
   [
     'regr_r2',
-    ({ ck, xMk, yMk }: CoMoments) => {
-      if (xMk === 0 || yMk === 0) {
-        return xMk === 0 ? null : 1;
+    ({ ck, xMk: dependent, yMk: independent }: CoMoments) => {
+      if (independent === 0 || dependent === 0) {
+        return independent === 0 ? null : 1;
       }
-      const correlation = ratio(ck, Math.sqrt(xMk * yMk));
+      const correlation = ratio(ck, correlationDivisor(dependent, independent));
       return correlation === null ? null : correlation * correlation;
     },
   ],

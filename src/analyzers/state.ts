@@ -1,6 +1,8 @@
 import { DeequError, require } from '../errors.ts';
+import { compareNumbers } from '../sql/compare.ts';
 import {
   type CoMoments,
+  correlationDivisor,
   mergeCoMoments,
   mergeMoments,
   type Moments,
@@ -8,6 +10,7 @@ import {
 import type { HyperLogLog } from '../stats/hyperloglog.ts';
 import type { KllSketch } from '../stats/kll.ts';
 import type { PercentileDigest } from '../stats/percentile-digest.ts';
+import { addTotals, asDouble, type Total } from '../stats/sums.ts';
 import type { ByteReader, ByteWriter } from './bytes.ts';
 
 /**
@@ -18,9 +21,9 @@ export interface State<S> {
   sum(other: S): S;
 }
 
-/** A state from which a single number is computed. */
-export interface DoubleValuedState<S> extends State<S> {
-  metricValue(): number;
+/** Some states still contribute to a merge even when they have no metric on their own. */
+export interface DoubleValuedState<S, Value extends number | undefined = number> extends State<S> {
+  metricValue(): Value;
 }
 
 /** Writes a state to bytes and reads it again; the layout is the one of Deequ. */
@@ -50,25 +53,39 @@ export class NumMatches implements DoubleValuedState<NumMatches> {
   };
 }
 
-export class NumMatchesAndCount implements DoubleValuedState<NumMatchesAndCount> {
+export class NumMatchesAndCount implements DoubleValuedState<NumMatchesAndCount, number | undefined> {
   readonly numMatches: number;
   readonly count: number;
+  readonly hasKnown: boolean;
 
-  constructor(numMatches: number, count: number) {
+  constructor(numMatches: number, count: number, hasKnown = true) {
     this.numMatches = numMatches;
     this.count = count;
+    this.hasKnown = hasKnown;
   }
 
   sum(other: NumMatchesAndCount): NumMatchesAndCount {
-    return new NumMatchesAndCount(this.numMatches + other.numMatches, this.count + other.count);
+    return new NumMatchesAndCount(
+      this.numMatches + other.numMatches,
+      this.count + other.count,
+      this.hasKnown || other.hasKnown,
+    );
   }
 
-  metricValue(): number {
+  metricValue(): number | undefined {
+    if (!this.hasKnown) return undefined;
     return this.count === 0 ? NaN : this.numMatches / this.count;
   }
 
   static readonly codec: StateCodec<NumMatchesAndCount> = {
     write: (state, out) => {
+      if (!state.hasKnown) {
+        throw new DeequError(
+          'UNSUPPORTED',
+          'Deequ files cannot distinguish all NULL predicates from all false. ' +
+            'Use InMemoryStateProvider to merge this partition.',
+        );
+      }
       out.long(state.numMatches);
       out.long(state.count);
     },
@@ -84,7 +101,7 @@ export class MinState implements DoubleValuedState<MinState> {
   }
 
   sum(other: MinState): MinState {
-    return new MinState(Math.min(this.minValue, other.minValue));
+    return compareNumbers(this.minValue, other.minValue) <= 0 ? this : other;
   }
 
   metricValue(): number {
@@ -105,7 +122,7 @@ export class MaxState implements DoubleValuedState<MaxState> {
   }
 
   sum(other: MaxState): MaxState {
-    return new MaxState(Math.max(this.maxValue, other.maxValue));
+    return compareNumbers(this.maxValue, other.maxValue) >= 0 ? this : other;
   }
 
   metricValue(): number {
@@ -129,8 +146,8 @@ export class RangeState implements DoubleValuedState<RangeState> {
 
   sum(other: RangeState): RangeState {
     return new RangeState(
-      Math.min(this.minValue, other.minValue),
-      Math.max(this.maxValue, other.maxValue),
+      compareNumbers(this.minValue, other.minValue) <= 0 ? this.minValue : other.minValue,
+      compareNumbers(this.maxValue, other.maxValue) >= 0 ? this.maxValue : other.maxValue,
     );
   }
 
@@ -147,71 +164,90 @@ export class RangeState implements DoubleValuedState<RangeState> {
   };
 }
 
-export class SumState implements DoubleValuedState<SumState> {
-  readonly total: number;
+/** Deequ writes totals as doubles. Never save an overflowing decimal as a valid result. */
+function writeTotal(out: ByteWriter, total: number | undefined): void {
+  if (total === undefined) {
+    throw new DeequError('EMPTY_STATE', 'The decimal sum exceeds its precision.');
+  }
+  out.double(total);
+}
 
-  constructor(total: number) {
-    this.total = total;
+export class SumState implements DoubleValuedState<SumState, number | undefined> {
+  readonly #total: Total;
+  readonly total: number | undefined;
+
+  constructor(total: Total) {
+    this.#total = total;
+    this.total = asDouble(total);
   }
 
   sum(other: SumState): SumState {
-    return new SumState(this.total + other.total);
+    return new SumState(addTotals(this.#total, other.#total));
   }
 
-  metricValue(): number {
+  metricValue(): number | undefined {
     return this.total;
   }
 
   static readonly codec: StateCodec<SumState> = {
-    write: (state, out) => out.double(state.total),
+    write: (state, out) => writeTotal(out, state.total),
     read: (input) => new SumState(input.double()),
   };
 }
 
-export class MeanState implements DoubleValuedState<MeanState> {
-  readonly total: number;
+export class MeanState implements DoubleValuedState<MeanState, number | undefined> {
+  readonly #total: Total;
+  readonly total: number | undefined;
   readonly count: number;
 
-  constructor(total: number, count: number) {
-    this.total = total;
+  constructor(total: Total, count: number) {
+    this.#total = total;
+    this.total = asDouble(total);
     this.count = count;
   }
 
   sum(other: MeanState): MeanState {
-    return new MeanState(this.total + other.total, this.count + other.count);
+    return new MeanState(addTotals(this.#total, other.#total), this.count + other.count);
   }
 
-  metricValue(): number {
-    return this.count === 0 ? NaN : this.total / this.count;
+  metricValue(): number | undefined {
+    if (this.count === 0) return NaN;
+    return this.total === undefined ? undefined : this.total / this.count;
   }
 
   static readonly codec: StateCodec<MeanState> = {
     write: (state, out) => {
-      out.double(state.total);
+      writeTotal(out, state.total);
       out.long(state.count);
     },
     read: (input) => new MeanState(input.double(), input.long()),
   };
 }
 
-export class RatioOfSumsState implements DoubleValuedState<RatioOfSumsState> {
-  readonly numerator: number;
-  readonly denominator: number;
+export class RatioOfSumsState implements DoubleValuedState<RatioOfSumsState, number | undefined> {
+  readonly #above: Total | undefined;
+  readonly #below: Total | undefined;
+  readonly numerator: number | undefined;
+  readonly denominator: number | undefined;
 
-  constructor(numerator: number, denominator: number) {
-    this.numerator = numerator;
-    this.denominator = denominator;
+  constructor(numerator: Total | undefined, denominator: Total | undefined) {
+    this.#above = numerator;
+    this.#below = denominator;
+    this.numerator = asDouble(numerator);
+    this.denominator = asDouble(denominator);
   }
 
   sum(other: RatioOfSumsState): RatioOfSumsState {
-    return new RatioOfSumsState(
-      this.numerator + other.numerator,
-      this.denominator + other.denominator,
-    );
+    const add = (a: Total | undefined, b: Total | undefined) =>
+      a === undefined || b === undefined ? a ?? b : addTotals(a, b);
+    return new RatioOfSumsState(add(this.#above, other.#above), add(this.#below, other.#below));
   }
 
-  metricValue(): number {
-    return this.numerator / this.denominator;
+  metricValue(): number | undefined {
+    const { numerator, denominator } = this;
+    return numerator === undefined || denominator === undefined
+      ? undefined
+      : numerator / denominator;
   }
 }
 
@@ -333,7 +369,7 @@ export class CorrelationState implements DoubleValuedState<CorrelationState> {
 
   metricValue(): number {
     const { ck, xMk, yMk } = this.moments;
-    return ck / Math.sqrt(xMk * yMk);
+    return ck / correlationDivisor(xMk, yMk);
   }
 
   static readonly codec: StateCodec<CorrelationState> = {

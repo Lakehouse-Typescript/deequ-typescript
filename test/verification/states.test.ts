@@ -28,6 +28,28 @@ function statesOf(check: Check<any, any>, parts: readonly Dataset[]) {
   );
 }
 
+test('a partition of unknown predicates still counts towards compliance', async () => {
+  const schema = 'x INT, selected BOOLEAN';
+  const unknown = table(schema, [[null, true], [null, true], [4, false]]);
+  const positive = table(schema, [[1, true]]);
+  const check = new Check('error', 'positive').satisfies('x > 0', 'rule', { where: 'selected' });
+  const full = await suite.onData(unknown.union(positive)).addCheck(check).run();
+  assert.equal(full.status, 'error');
+  assert.equal(full.successMetricsAsRows()[0].value, 1 / 3);
+  for (const parts of [[unknown, positive], [positive, unknown]]) {
+    const states = await statesOf(check, parts);
+    const incremental = await suite.onData(parts[1]).addCheck(check).aggregateWith(states[0]).run();
+    assert.equal(incremental.status, 'error');
+    assert.equal(incremental.successMetricsAsJson(), full.successMetricsAsJson());
+    const merged = await suite.runOnAggregatedStates(schema, [check], states);
+    assert.equal(merged.successMetricsAsJson(), full.successMetricsAsJson());
+  }
+  const states = await statesOf(check, [unknown, unknown]);
+  const empty = await suite.runOnAggregatedStates(schema, [check], states);
+  assert.equal(empty.metrics.allMetrics[0].error?.code, 'EMPTY_STATE');
+  assert.equal(empty.successMetricsAsRows().length, 0);
+});
+
 test('a table in two partitions', async () => {
   const partitions = {
     partitionA: table(SCHEMA, [

@@ -57,7 +57,7 @@ export class Sum<Column extends string = string> extends NumericColumnAnalyzer<S
     return {
       update: (scope) => sum.update(scope),
       result: () => {
-        const total = sum.accumulator.toDouble();
+        const total = sum.accumulator.result();
         return total === undefined ? undefined : new SumState(total);
       },
     };
@@ -77,7 +77,7 @@ export class Mean<Column extends string = string> extends NumericColumnAnalyzer<
     return {
       update: (scope) => sum.update(scope),
       result: () => {
-        const total = sum.accumulator.toDouble();
+        const total = sum.accumulator.result();
         return total === undefined ? undefined : new MeanState(total, sum.accumulator.count);
       },
     };
@@ -115,9 +115,9 @@ export class RatioOfSums<Column extends string = string> extends StandardScanSha
         denominator.update(scope);
       },
       result: () => {
-        const above = numerator.accumulator.toDouble();
-        const below = denominator.accumulator.toDouble();
-        return above === undefined || below === undefined
+        const above = numerator.accumulator.result();
+        const below = denominator.accumulator.result();
+        return above === undefined && below === undefined
           ? undefined
           : new RatioOfSumsState(above, below);
       },

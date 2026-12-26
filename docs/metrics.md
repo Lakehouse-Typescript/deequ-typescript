@@ -118,8 +118,16 @@ again. Each partition must supply every requested state. Analyzers that share fr
 only one copy of that state per partition. Schema checks need no saved state. With
 `allowMissingStates: true`, different metrics may cover different subsets of the partitions.
 
-`FileSystemStateProvider` from `deequ-typescript/node` keeps states in files that Deequ on Spark
-reads and writes as well.
+A partition can contribute to a metric even when it has no result of its own. For example,
+`RatioOfSums` keeps a sum from either column until both are available. For `Compliance`, rows
+with a NULL predicate count towards the total. Two NULLs followed by one true give a share of
+1/3. If every predicate is NULL the metric still fails with `EMPTY_STATE`.
+
+`InMemoryStateProvider` keeps integer and decimal sums exact across partitions. The final
+metrics are JavaScript numbers. `FileSystemStateProvider` from `deequ-typescript/node` uses
+Deequ's file format, which stores totals as doubles and can lose precision. It cannot save
+`RatioOfSums` or a standalone `Compliance` state with only NULL predicates. Merge these in
+memory first. A combined `Compliance` state with at least one true or false can be saved.
 
 ## Repositories: metrics over time
 

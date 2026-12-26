@@ -81,6 +81,15 @@ export interface CoMoments {
   readonly yMk: number;
 }
 
+/** Keep the usual rounding unless multiplying the two sums of squares loses their scale. */
+export function correlationDivisor(xMk: number, yMk: number): number {
+  const product = xMk * yMk;
+  if (product >= 2 ** -1022 && Number.isFinite(product)) {
+    return Math.sqrt(product);
+  }
+  return xMk === yMk && xMk >= 0 ? xMk : Math.sqrt(xMk) * Math.sqrt(yMk);
+}
+
 const NO_CO_MOMENTS: CoMoments = { n: 0, xAvg: 0, yAvg: 0, ck: 0, xMk: 0, yMk: 0 };
 
 /** Collects pairs of values with the update formulas of Spark. */

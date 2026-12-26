@@ -195,7 +195,7 @@ export abstract class ScanShareableAnalyzer<
 
 /** A scan-shareable analyzer whose metric is a single number computed by the state. */
 export abstract class StandardScanShareableAnalyzer<
-  S extends DoubleValuedState<S>,
+  S extends DoubleValuedState<S, number | undefined>,
   Column extends string = string,
 > extends ScanShareableAnalyzer<S, DoubleMetric, Column> {
   /** The name of the metric. */
@@ -211,9 +211,10 @@ export abstract class StandardScanShareableAnalyzer<
   }
 
   computeMetricFrom(state: S | undefined): DoubleMetric {
-    return state === undefined
+    const value = state?.metricValue();
+    return value === undefined
       ? this.emptyMetric()
-      : doubleMetric(this.entity, this.name, this.instance, succeeded(state.metricValue()));
+      : doubleMetric(this.entity, this.name, this.instance, succeeded(value));
   }
 
   /** The metric for data without any value to look at. */
@@ -240,7 +241,7 @@ export function entityFrom(columns: readonly string[]): Entity {
 
 /** A standard analyzer of a single column of numbers. */
 export abstract class NumericColumnAnalyzer<
-  S extends DoubleValuedState<S>,
+  S extends DoubleValuedState<S, number | undefined>,
   Column extends string = string,
 > extends StandardScanShareableAnalyzer<S, Column> {
   readonly column: Column;

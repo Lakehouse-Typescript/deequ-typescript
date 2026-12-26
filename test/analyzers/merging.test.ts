@@ -3,6 +3,7 @@ import { describe, test } from 'node:test';
 import type { Analyzer } from '../../src/analyzers/analyzer.ts';
 import { ColumnCount, ColumnExists } from '../../src/analyzers/columns.ts';
 import { Size } from '../../src/analyzers/counts.ts';
+import { Maximum, Minimum, Range } from '../../src/analyzers/extremes.ts';
 import {
   CountDistinct,
   Distinctness,
@@ -11,12 +12,13 @@ import {
   UniqueValueRatio,
 } from '../../src/analyzers/grouping.ts';
 import { Histogram } from '../../src/analyzers/histogram.ts';
-import { Mean, Sum } from '../../src/analyzers/sums.ts';
+import { Correlation } from '../../src/analyzers/spread.ts';
+import { Mean, RatioOfSums, Sum } from '../../src/analyzers/sums.ts';
 import type { Dataset } from '../../src/data/dataset.ts';
 import type { Metric } from '../../src/metrics/metric.ts';
 import { AnalysisRunner } from '../../src/runners/analysis-runner.ts';
 import { InMemoryStateProvider } from '../../src/states/in-memory.ts';
-import { column, table } from '../helpers.ts';
+import { assertClose, assertFailed, column, table } from '../helpers.ts';
 
 /** The metric of an analyzer over two datasets, by way of their states. */
 async function merged<M extends Metric>(
@@ -57,6 +59,94 @@ test('sums of longs keep growing', async () => {
   const data = column('x BIGINT', [2n ** 62n, 2n ** 62n]);
   assert.equal((await merged(new Sum('x'), data, data)).get(), 2 ** 64);
   assert.equal((await merged(new Mean('x'), data, data)).get(), 2 ** 62);
+});
+
+describe('numeric states across partitions', () => {
+  test('the public totals remain numbers when a state is printed as JSON', async () => {
+    const data = table('x BIGINT, y DECIMAL(20,2)', [[3n, '1.25'], [2n, '0.25']]);
+    const json = async (analyzer: Analyzer) =>
+      JSON.parse(JSON.stringify(await analyzer.computeStateFrom(data)));
+    assert.deepEqual(await json(new Sum('x')), { total: 5 });
+    assert.deepEqual(await json(new Mean('y')), { total: 1.5, count: 2 });
+    assert.deepEqual(await json(new RatioOfSums('x', 'y')), { numerator: 5, denominator: 1.5 });
+  });
+
+  test('a partition of NaNs has the largest minimum, even above infinity', async () => {
+    const nan = column('x DOUBLE', [NaN, NaN]);
+    for (const value of [4, Infinity, -Infinity]) {
+      const number = column('x DOUBLE', [value]);
+      for (const [a, b] of [[nan, number], [number, nan]]) {
+        assert.equal((await merged(new Minimum('x'), a, b)).get(), value);
+        assert.equal((await merged(new Maximum('x'), a, b)).get(), NaN);
+        const range = new Range('x');
+        const state = range.mergeStates(
+          (await range.computeStateFrom(a))!,
+          (await range.computeStateFrom(b))!,
+        );
+        assert.equal(state.minValue, value);
+        assert.equal(state.maxValue, NaN);
+      }
+    }
+    assert.equal((await merged(new Minimum('x'), nan, nan)).get(), NaN);
+  });
+
+  test('a ratio keeps each side until both have values', async () => {
+    const schema = 'a INT, b INT, include BOOLEAN';
+    const above = table(schema, [[10, null, true], [2, 100, false]]);
+    const below = table(schema, [[null, 5, true]]);
+    const both = table(schema, [[2, 4, true]]);
+    const ratio = new RatioOfSums('a', 'b', { where: 'include' });
+    for (const part of [above, below]) {
+      assertFailed(await ratio.calculate(part), 'EMPTY_STATE');
+      assertFailed(await merged(ratio, part, part), 'EMPTY_STATE');
+    }
+    for (const [a, b] of [[above, below], [below, above], [above, both], [both, above]]) {
+      assert.equal((await merged(ratio, a, b)).get(), (await ratio.calculate(a.union(b))).get());
+    }
+    const loaders = [new InMemoryStateProvider(), new InMemoryStateProvider()];
+    await ratio.calculate(above, { saveStatesWith: loaders[0] });
+    await ratio.calculate(below, { saveStatesWith: loaders[1] });
+    const context = await AnalysisRunner.runOnAggregatedStates(schema, [ratio], loaders);
+    assert.equal(context.metric(ratio)?.get(), 2);
+    const zero = table(schema, [[null, 0, true]]);
+    assert.equal((await merged(ratio, above, zero)).get(), Infinity);
+  });
+
+  test('opposite totals cancel before rounding to double', async () => {
+    const large = 2n ** 60n;
+    const a = table('n BIGINT, d DECIMAL(30,2)', [[large + 1n, `${large}.01`]]);
+    const b = table('n BIGINT, d DECIMAL(30,3)', [[-large, `-${large}.005`]]);
+    for (const [first, second] of [[a, b], [b, a]]) {
+      assert.equal((await merged(new Sum('n'), first, second)).get(), 1);
+      assert.equal((await merged(new Mean('n'), first, second)).get(), 0.5);
+      assert.equal((await merged(new Sum('d'), first, second)).get(), 0.005);
+      assert.equal((await merged(new Mean('d'), first, second)).get(), 0.0025);
+      assert.equal((await merged(new RatioOfSums('n', 'd'), first, second)).get(), 200);
+    }
+  });
+
+  test('decimal overflow can be cancelled by a later partition', async () => {
+    const nines = '9'.repeat(38);
+    const part = (...values: string[]) => column('n DECIMAL(38,0)', values);
+    for (const analyzer of [new Sum('n'), new Mean('n')]) {
+      assertFailed(await merged(analyzer, part(nines), part('1')), 'EMPTY_STATE');
+      const restored = await merged(analyzer, part(nines, '1'), part(`-${nines}`));
+      assert.equal(restored.get(), analyzer instanceof Sum ? 1 : 1 / 3);
+    }
+  });
+
+  test('correlation stays finite when the product of the two variances does not fit', async () => {
+    const schema = 'a DOUBLE, b DOUBLE';
+    const origin = table(schema, [[0, 0]]);
+    const correlation = new Correlation('a', 'b');
+    for (const scale of [1e100, 1e-100, 1e-80]) {
+      for (const sign of [-1, 1]) {
+        const point = table(schema, [[scale, sign * 3 * scale]]);
+        assertClose((await correlation.calculate(origin.union(point))).get(), sign);
+        assertClose((await merged(correlation, origin, point)).get(), sign);
+      }
+    }
+  });
 });
 
 describe('runs on saved states', () => {
