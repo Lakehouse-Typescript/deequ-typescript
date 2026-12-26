@@ -1,11 +1,8 @@
-# deequ-typescript
+# Deequ TypeScript — Data quality checks and profiling
 
-Unit tests for data, in TypeScript. This package brings [Deequ](https://github.com/awslabs/deequ),
-Amazon's data quality library, to Node.js and the browser: checks, metrics, column profiles,
-suggested constraints, anomaly detection and the DQDL rule language of AWS Glue. It has an engine of
-its own that reads data in batches and understands Spark SQL, so it runs wherever JavaScript does.
+Profile datasets, validate constraints, and detect anomalies with Deequ data quality checks in TypeScript. Use AWS Glue DQDL rules or build checks from suggested constraints. The batch engine supports Spark SQL in Node.js and browsers and follows [Deequ](https://github.com/awslabs/deequ), Amazon’s data quality library.
 
-[Quick start](#quick-start) · [What is inside](#what-is-inside) · [Guides](#guides) ·
+[Quick start](#quick-start) · [Features](https://github.com/Lakehouse-Typescript/deequ-typescript/blob/main/FEATURES.md) · [Overview](#what-is-inside) · [Guides](#guides) ·
 [Speed](#speed) · [Development](#development) · [License](#license)
 
 ## Quick start

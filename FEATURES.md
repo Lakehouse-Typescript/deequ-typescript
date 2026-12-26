@@ -1,4 +1,6 @@
-# Deequ features
+# Deequ TypeScript features
+
+[Quick start](README.md#quick-start) · [deequ-typescript](README.md)
 
 ## Check a dataset
 

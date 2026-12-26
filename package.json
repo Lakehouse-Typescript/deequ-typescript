@@ -1,7 +1,7 @@
 {
   "name": "deequ-typescript",
   "version": "0.1.0",
-  "description": "Unit tests for data: Deequ's checks, metrics, profiles, suggestions and DQDL rules for Node.js and the browser",
+  "description": "Profile datasets, validate constraints, and detect anomalies with Deequ data quality checks in TypeScript.",
   "keywords": [
     "deequ",
     "data-quality",
