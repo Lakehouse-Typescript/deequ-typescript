@@ -160,8 +160,11 @@ export class VerificationRunBuilder<Row extends object = any> {
   }
 
   /** Merges states of earlier data into the metrics. */
-  aggregateWith(stateLoader: StateLoader): this {
-    return this.#set({ aggregateWith: stateLoader });
+  aggregateWith(
+    stateLoader: StateLoader,
+    options: { readonly allowMissingStates?: boolean } = {},
+  ): this {
+    return this.#set({ aggregateWith: stateLoader, allowMissingStates: options.allowMissingStates });
   }
 
   /** Saves the states of this run. */

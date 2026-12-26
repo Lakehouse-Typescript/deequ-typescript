@@ -17,10 +17,13 @@ import { DeequError, require } from '../errors.ts';
 import type { Metric } from '../metrics/metric.ts';
 import type { MetricsRepository, ResultKey } from '../repository/repository.ts';
 import { Scope } from '../sql/expression.ts';
+import { InMemoryStateProvider } from '../states/in-memory.ts';
 import { Schema, type SchemaInput } from '../types/schema.ts';
 import { AnalyzerContext } from './analyzer-context.ts';
 
 export interface AnalysisRunOptions extends CalculateOptions {
+  /** When merging prior data, allow a subset of the requested states. */
+  readonly allowMissingStates?: boolean;
   readonly repository?: MetricsRepository;
   /** Takes the metrics that are stored under this key instead of computing them again. */
   readonly reuseExistingResultsForKey?: ResultKey;
@@ -69,6 +72,10 @@ export async function runAnalyzers(
 
   const metrics = new Map<Analyzer, Metric>();
   const passed = splitOffFailures(missing, data.schema, metrics);
+  if (options.aggregateWith && !options.allowMissingStates) {
+    const aggregateWith = await incrementalStates(passed, options.aggregateWith);
+    options = { ...options, aggregateWith };
+  }
   await runScans(
     data,
     passed.filter((analyzer) => analyzer instanceof ScanShareableAnalyzer),
@@ -259,6 +266,45 @@ async function loadState<S>(
   return undefined;
 }
 
+function stateGroups(passed: readonly Analyzer[]): Analyzer[][] {
+  const groupings = groupBy(
+    passed.filter((analyzer) => analyzer instanceof FrequencyBasedAnalyzer),
+    (analyzer) => analyzer.grouping,
+  );
+  const others = passed.filter(
+    (analyzer) =>
+      !(analyzer instanceof FrequencyBasedAnalyzer) && !(analyzer instanceof SchemaAnalyzer),
+  );
+  return [...groupings.values(), ...others.map((analyzer) => [analyzer])];
+}
+
+/** Read once, before a run can overwrite the provider it is also reading. */
+async function incrementalStates(analyzers: readonly Analyzer[], loader: StateLoader): Promise<StateLoader> {
+  const groups = stateGroups(analyzers);
+  if (groups.length < 2) return loader;
+
+  const saved = new InMemoryStateProvider();
+  const missing: Analyzer[] = [];
+  for (const group of groups) {
+    const state = await loadState(group, loader);
+    if (state === undefined) {
+      missing.push(group[0]);
+    } else {
+      for (const analyzer of group) saved.persist(analyzer, state);
+    }
+  }
+  // An empty provider starts a new series. Partial history would give the
+  // metrics different starting points within the same run.
+  if (missing.length > 0 && missing.length < groups.length) {
+    throw new DeequError(
+      'MISSING_STATES',
+      `Missing historical state for ${missing.join(', ')}. ` +
+        'Set allowMissingStates to use partial history.',
+    );
+  }
+  return saved;
+}
+
 /** Stores results next to those that are already under the key. */
 export async function saveOrAppend(
   results: AnalyzerContext,
@@ -290,20 +336,12 @@ async function runOnStates(
   const pending = new Map<readonly Analyzer[], unknown>();
   const metrics = new Map<Analyzer, Metric>();
   const passed = splitOffFailures(analyzers, schema, metrics);
-  const groupings = groupBy(
-    passed.filter((analyzer) => analyzer instanceof FrequencyBasedAnalyzer),
-    (analyzer) => analyzer.grouping,
-  );
-  const others = passed.filter(
-    (analyzer) =>
-      !(analyzer instanceof FrequencyBasedAnalyzer) && !(analyzer instanceof SchemaAnalyzer),
-  );
   for (const analyzer of passed) {
     if (analyzer instanceof SchemaAnalyzer) {
       metrics.set(analyzer, analyzer.computeMetricFrom(schema));
     }
   }
-  for (const group of [...groupings.values(), ...others.map((analyzer) => [analyzer])]) {
+  for (const group of stateGroups(passed)) {
     try {
       const state = await mergeStates(stateLoaders, group, options.allowMissingStates);
       if (state !== undefined) {
@@ -397,8 +435,11 @@ export class AnalysisRunBuilder<Row extends object = any> {
   }
 
   /** Merges states of earlier data into the results. */
-  aggregateWith(stateLoader: StateLoader): this {
-    return this.#set({ aggregateWith: stateLoader });
+  aggregateWith(
+    stateLoader: StateLoader,
+    options: { readonly allowMissingStates?: boolean } = {},
+  ): this {
+    return this.#set({ aggregateWith: stateLoader, allowMissingStates: options.allowMissingStates });
   }
 
   /** Saves the states of this run. */

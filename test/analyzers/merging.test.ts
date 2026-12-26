@@ -118,6 +118,27 @@ describe('runs on saved states', () => {
     assert.equal(result.metric(unique)?.get(), 0);
   });
 
+  test('do not mix new rows with partially saved history', async () => {
+    const mean = new Mean('b');
+    const unique = new Uniqueness('a');
+    const saved = new InMemoryStateProvider();
+    await mean.calculate(data, { saveStatesWith: saved });
+    const next = table('a INT, b INT', [[1, 6]]);
+    const run = () => AnalysisRunner.onData(next).addAnalyzers([mean, unique]);
+    await assert.rejects(run().aggregateWith(saved).saveStatesWith(saved).run(), {
+      code: 'MISSING_STATES',
+      message: /Uniqueness/,
+    });
+    assert.equal(saved.load(unique), undefined);
+    const partial = await run().aggregateWith(saved, { allowMissingStates: true }).run();
+    assert.equal(partial.metric(mean)?.get(), 3);
+    assert.equal(partial.metric(unique)?.get(), 1);
+    await unique.calculate(data, { saveStatesWith: saved });
+    const complete = await run().aggregateWith(saved).run();
+    assert.equal(complete.metric(mean)?.get(), 3);
+    assert.equal(complete.metric(unique)?.get(), 1 / 4);
+  });
+
   test('accept a shared frequency state under either analyzer in each partition', async () => {
     const unique = new Uniqueness('a');
     const distinct = new Distinctness('a');

@@ -106,6 +106,11 @@ console.log(both.metric(analyzers[0])?.get(), both.metric(analyzers[1])?.get());
 30 0.3333333333333333
 ```
 
+An empty provider starts a new series. If only some requested states exist, `aggregateWith`
+throws `MISSING_STATES` before updating the provider. Use
+`aggregateWith(states, { allowMissingStates: true })` to deliberately combine metrics that cover
+different periods.
+
 With one provider for each partition, `AnalysisRunner.runOnAggregatedStates(schema, analyzers,
 providers)` merges all of them, and `new VerificationSuite().runOnAggregatedStates(schema, checks,
 providers)` evaluates checks on the result. When a partition changes, only its states are computed
