@@ -12,13 +12,13 @@
     "metrics",
     "typescript"
   ],
-  "homepage": "https://github.com/fallintoplace/deequ-typescript#readme",
+  "homepage": "https://github.com/Lakehouse-Typescript/deequ-typescript#readme",
   "bugs": {
-    "url": "https://github.com/fallintoplace/deequ-typescript/issues"
+    "url": "https://github.com/Lakehouse-Typescript/deequ-typescript/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/fallintoplace/deequ-typescript.git"
+    "url": "git+https://github.com/Lakehouse-Typescript/deequ-typescript.git"
   },
   "license": "Apache-2.0",
   "type": "module",
@@ -28,6 +28,8 @@
   },
   "files": [
     "dist",
+    "docs",
+    "FEATURES.md",
     "NOTICE"
   ],
   "exports": {

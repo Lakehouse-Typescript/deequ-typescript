@@ -10,11 +10,14 @@ its own that reads data in batches and understands Spark SQL, so it runs whereve
 
 ## Quick start
 
+Use Node.js 22.15 or later.
+
 ```sh
 npm install deequ-typescript
 ```
 
-Say what you expect of your data, then run the checks:
+Save this example as `items.mts` and run `node --experimental-strip-types items.mts`.
+One item has a missing name. The report shows which checks caught it and how many rows had names.
 
 ```ts
 import { Check, Dataset, VerificationSuite } from 'deequ-typescript';
@@ -113,6 +116,7 @@ cases are part of the test suite, and results are compared with the original on 
 
 ## Guides
 
+- [Features](FEATURES.md)
 - [Data](docs/data.md): objects, columns, streams, CSV and Parquet files, types and time zones
 - [Checks](docs/checks.md): all constraints, conditions, row-level results
 - [Metrics](docs/metrics.md): analyzers, states, repositories, analyzers of your own
@@ -121,9 +125,9 @@ cases are part of the test suite, and results are compared with the original on 
 - [DQDL rules](docs/dqdl.md)
 - [Comparing datasets](docs/comparison.md)
 - [SQL](docs/sql.md): what conditions and queries can contain
-- [Coming from Deequ in Scala or Python](docs/from-deequ.md)
+- [Use Deequ checks across TypeScript, Scala and Python](docs/from-deequ.md)
 
-The folder [examples](examples) holds Deequ's examples as TypeScript programs.
+The folder [examples](https://github.com/Lakehouse-Typescript/deequ-typescript/tree/main/examples) holds Deequ's examples as TypeScript programs.
 
 ## Speed
 

@@ -1,4 +1,4 @@
-# Coming from Deequ in Scala or Python
+# Use Deequ checks across TypeScript, Scala and Python
 
 Classes, methods and metrics have the names that you know. Overloads and `Option` arguments of Scala
 have become objects with named options, and results are promises.
