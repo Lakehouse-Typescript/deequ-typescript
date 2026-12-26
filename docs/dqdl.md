@@ -110,16 +110,17 @@ rows that pass. Use `where "price is not null"` to leave them out.
 
 **Other datasets** can have any name but `primary`, which stands for the data itself.
 
-### Read, but not evaluated
+### Rules that use files or prior runs
 
-Every ruleset of the language can be read and written, but some parts need more than the data:
+The parser reads and writes every rule. The following checks require additional inputs.
 
 - `FileFreshness`, `FileMatch`, `FileSize` and `FileUniqueness` look at files in S3.
 - `DetectAnomalies`, and functions as in `RowCount > avg(last(3))`, need the results of earlier
   runs. [Anomaly checks](anomalies.md) do that with a repository.
 
-These rules have failed, and `failureReason` says why. The sections `Analyzers`, `Metadata` and
-`DataSources` have no effect: datasets come with `additionalDataSources`, by the names in the rules.
+The dataset evaluator marks these rules as failed and explains why in `failureReason`.
+Pass named datasets in `additionalDataSources`. The evaluator skips the `Analyzers`,
+`Metadata` and `DataSources` sections.
 
 ## Reading and writing rulesets
 
