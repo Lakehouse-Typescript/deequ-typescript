@@ -245,7 +245,7 @@ describe('states of partitions', () => {
       sales.schema,
       [...analyzers, new Mean('nope'), new Mean('sales')],
       loaders,
-      { saveStatesWith: target },
+      { saveStatesWith: target, allowMissingStates: true },
     );
     const direct = await AnalysisRunner.onData(sales).addAnalyzers(analyzers).run();
     assert.equal(context.successMetricsAsJson(analyzers), direct.successMetricsAsJson());

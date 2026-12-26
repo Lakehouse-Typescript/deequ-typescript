@@ -38,8 +38,8 @@ export interface AggregatedStatesOptions {
   /** Adds the results to what the repository has stored under this key. */
   readonly saveOrAppendResultsWithKey?: ResultKey;
   /**
-   * Accepts loaders that have no state for any of the analyzers. By default that is an error,
-   * because it mostly means a wrong path, and the metrics would silently cover less data.
+   * Allows individual states to be missing. Otherwise every loader must supply each
+   * requested state, including one per group of analyzers that share frequencies.
    */
   readonly allowMissingStates?: boolean;
 }
@@ -287,7 +287,7 @@ async function runOnStates(
     return AnalyzerContext.empty;
   }
   const { saveStatesWith, repository, saveOrAppendResultsWithKey } = options;
-  const used = new Set<StateLoader>();
+  const pending = new Map<readonly Analyzer[], unknown>();
   const metrics = new Map<Analyzer, Metric>();
   const passed = splitOffFailures(analyzers, schema, metrics);
   const groupings = groupBy(
@@ -304,25 +304,24 @@ async function runOnStates(
     }
   }
   for (const group of [...groupings.values(), ...others.map((analyzer) => [analyzer])]) {
-    const [first] = group;
     try {
-      const state = await mergeStates(stateLoaders, first, async (loader) => {
-        const loaded = await loadState(group, loader);
-        if (loaded !== undefined) {
-          used.add(loader);
-        }
-        return loaded;
-      });
+      const state = await mergeStates(stateLoaders, group, options.allowMissingStates);
       if (state !== undefined) {
-        await persistAll(group, state, saveStatesWith);
+        if (saveStatesWith) pending.set(group, state);
         computeAll(group, state, metrics);
       }
     } catch (error) {
+      if (error instanceof DeequError && error.code === 'MISSING_STATES') throw error;
       failAll(group, error, metrics);
     }
   }
-  if (!options.allowMissingStates && others.length + groupings.size > 0) {
-    requireStates(stateLoaders, used);
+  // A later group may still reveal an incomplete partition.
+  for (const [group, state] of pending) {
+    try {
+      await persistAll(group, state, saveStatesWith);
+    } catch (error) {
+      failAll(group, error, metrics);
+    }
   }
   const results = new AnalyzerContext(
     analyzers
@@ -333,27 +332,22 @@ async function runOnStates(
   return results;
 }
 
-function requireStates(loaders: readonly StateLoader[], used: ReadonlySet<StateLoader>): void {
-  const position = loaders.findIndex((loader) => !used.has(loader));
-  if (position >= 0) {
-    throw new DeequError(
-      'MISSING_STATES',
-      `State loader ${position + 1} of ${loaders.length} has no state for any of the analyzers. ` +
-        'Set allowMissingStates to go on with the states of the others.',
-    );
-  }
-}
-
 async function mergeStates<S>(
   loaders: readonly StateLoader[],
-  analyzer: Analyzer<S>,
-  load: (loader: StateLoader) => S | undefined | Promise<S | undefined>,
+  group: readonly Analyzer<S>[],
+  allowMissing = false,
 ): Promise<S | undefined> {
   let merged: S | undefined;
-  for (const loader of loaders) {
-    const state = await load(loader);
+  for (const [index, loader] of loaders.entries()) {
+    const state = await loadState(group, loader);
     if (state !== undefined) {
-      merged = merged === undefined ? state : analyzer.mergeStates(merged, state);
+      merged = merged === undefined ? state : group[0].mergeStates(merged, state);
+    } else if (!allowMissing) {
+      throw new DeequError(
+        'MISSING_STATES',
+        `State loader ${index + 1} of ${loaders.length} has no state for ${group.join(', ')}. ` +
+          'Set allowMissingStates to go on with the states of the others.',
+      );
     }
   }
   return merged;

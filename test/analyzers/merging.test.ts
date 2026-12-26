@@ -95,6 +95,45 @@ describe('runs on saved states', () => {
     assert.deepEqual(context.allMetrics.map((metric) => metric.get()), [2, 1, 6]);
   });
 
+  test('reject partial partitions before publishing any merged state', async () => {
+    const mean = new Mean('b');
+    const unique = new Uniqueness('a');
+    const complete = new InMemoryStateProvider();
+    const partial = new InMemoryStateProvider();
+    const target = new InMemoryStateProvider();
+    await AnalysisRunner.onData(data).addAnalyzers([mean, unique]).saveStatesWith(complete).run();
+    await unique.calculate(data, { saveStatesWith: partial });
+    const loaders = [complete, partial];
+    await assert.rejects(
+      AnalysisRunner.runOnAggregatedStates(schema, [mean, unique], loaders, {
+        saveStatesWith: target,
+      }),
+      { code: 'MISSING_STATES', message: /loader 2 of 2 has no state for Mean/ },
+    );
+    assert.equal(target.load(unique), undefined);
+    const result = await AnalysisRunner.runOnAggregatedStates(schema, [mean, unique], loaders, {
+      allowMissingStates: true,
+    });
+    assert.equal(result.metric(mean)?.get(), 2);
+    assert.equal(result.metric(unique)?.get(), 0);
+  });
+
+  test('accept a shared frequency state under either analyzer in each partition', async () => {
+    const unique = new Uniqueness('a');
+    const distinct = new Distinctness('a');
+    const left = new InMemoryStateProvider();
+    const right = new InMemoryStateProvider();
+    await unique.calculate(data, { saveStatesWith: left });
+    await distinct.calculate(data, { saveStatesWith: right });
+    const context = await AnalysisRunner.runOnAggregatedStates(
+      schema,
+      [unique, distinct],
+      [left, right],
+    );
+    assert.equal(context.metric(unique)?.get(), 0);
+    assert.equal(context.metric(distinct)?.get(), 1 / 3);
+  });
+
   test('need a state from every loader', async () => {
     const analyzer = new UniqueValueRatio('a');
     const states = new InMemoryStateProvider();
@@ -102,7 +141,7 @@ describe('runs on saved states', () => {
     const loaders = [states, new InMemoryStateProvider()];
     await assert.rejects(AnalysisRunner.runOnAggregatedStates(schema, [analyzer], loaders), {
       code: 'MISSING_STATES',
-      message: /^State loader 2 of 2 has no state for any of the analyzers\./,
+      message: /^State loader 2 of 2 has no state for UniqueValueRatio/,
     });
     const context = await AnalysisRunner.runOnAggregatedStates(schema, [analyzer], loaders, {
       allowMissingStates: true,
