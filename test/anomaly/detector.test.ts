@@ -67,6 +67,14 @@ test('detector: a new point', () => {
   assert.deepEqual(missing.isNewPointAnomalous(data, { time: 9 }), { anomalies: [] });
 });
 
+test('detector: appending a point preserves equal-time order and the input history', () => {
+  const history = Object.freeze(points([[2, 4], [1], [2, 3], [0, 5]]));
+  const detector = detectorFor([5, 4, 3, 9], [3, 4], [3]);
+  const { anomalies } = detector.isNewPointAnomalous(history, { time: 3, value: 9 });
+  assert.deepEqual(found(anomalies), [[3, 9]]);
+  assert.deepEqual(history.map((point) => point.time), [2, 1, 2, 0]);
+});
+
 test('detector: a new point needs an older history', () => {
   const detector = new AnomalyDetector(new SimpleThresholdStrategy({ upperBound: 1 }));
   invalid(

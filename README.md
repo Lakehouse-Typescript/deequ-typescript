@@ -61,6 +61,10 @@ CompletenessConstraint(Completeness(name,None,None)): Value: 0.8 does not meet t
 CompletenessConstraint(Completeness(name,Some(numViews > 0),None)): Value: 0.6666666666666666 does not meet the constraint requirement! names come from the catalog
 ```
 
+Four of five rows have names (80%). Among the three rows with views, two
+have names (about 67%). Both failures point to item 3. Give it a name and
+run the same check again to see the status change to `success`.
+
 The compiler knows the columns of `Item`: `isComplete('nmae')` is a type error.
 
 The same rules in DQDL, for example from a file that is shared with AWS Glue:

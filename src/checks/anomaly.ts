@@ -71,7 +71,7 @@ async function findAnomalies(
       time: resultKey.dataSetDate,
       value: analyzerContext.metric(analyzer)?.value,
     }));
-  const time = Math.max(...results.map(({ resultKey }) => resultKey.dataSetDate)) + 1;
+  const time = history.reduce((latest, point) => Math.max(latest, point.time), -Infinity) + 1;
   const detector = new AnomalyDetector(strategy);
   const { anomalies } = detector.isNewPointAnomalous(history, { time, value });
   return anomalies.map(([, anomaly]) => anomaly);

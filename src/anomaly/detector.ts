@@ -37,7 +37,8 @@ export class AnomalyDetector {
       `Can't decide which range to use for anomaly detection. New data point with time ` +
         `${newPoint.time} is in history range (${first} - ${last})!`,
     );
-    return this.detectAnomaliesInHistory([...sorted, newPoint], [newPoint.time, Infinity]);
+    sorted.push(newPoint);
+    return this.#detectSorted(sorted, newPoint.time, Infinity);
   }
 
   /** Searches the points between two times, or all points; missing values are left out. */
@@ -49,9 +50,13 @@ export class AnomalyDetector {
       start <= end,
       'The first interval element has to be smaller or equal to the last.',
     );
+    return this.#detectSorted(dataSeries.toSorted((a, b) => a.time - b.time), start, end);
+  }
+
+  #detectSorted(sorted: readonly DataPoint[], start: number, end: number): DetectionResult {
     const times: number[] = [];
     const values: number[] = [];
-    for (const { time, value } of dataSeries.toSorted((a, b) => a.time - b.time)) {
+    for (const { time, value } of sorted) {
       if (value !== undefined) {
         times.push(time);
         values.push(value);
