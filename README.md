@@ -149,6 +149,12 @@ runs, without the start of Spark.
 | Profile of all columns               |         3.5 |         10.1 |           93.1 |
 | 7 DQDL rules                         |         1.0 |          3.2 |            0.8 |
 
+## Handle errors
+
+Import `DeequError` and `isDeequError` from
+`deequ-typescript/errors`. Use `isDeequError(error, 'INVALID_SQL')` to narrow a caught value and its
+`code` in TypeScript. The guard checks the error class and the exact code.
+
 ## Development
 
 ```sh
