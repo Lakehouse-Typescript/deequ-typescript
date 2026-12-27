@@ -41,6 +41,15 @@ describe('fromParquet', () => {
     }
   });
 
+  test('preserves leading U+FEFF in Parquet column names', async () => {
+    const fields: ParquetField[] = [
+      { name: 'id', type: 'long' },
+      { name: '\uFEFFid', type: 'long' },
+    ];
+    const data = await fromParquet(writeParquet(fields, [{ id: 1n, '\uFEFFid': 2n }]));
+    assert.deepEqual(await data.toRows(), [{ id: 1, '\uFEFFid': 2 }]);
+  });
+
   test('gives batches of the wanted size', async () => {
     const data = await fromParquet([file(0, 5), file(5, 5), file(5, 6)], { batchSize: 2 });
     const sizes: number[] = [];

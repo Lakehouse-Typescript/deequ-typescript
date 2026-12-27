@@ -65,6 +65,10 @@ Four of five rows have names (80%). Among the three rows with views, two
 have names (about 67%). Both failures point to item 3. Give it a name and
 run the same check again to see the status change to `success`.
 
+Use the `where` option for checks on a subset. Here it changes the denominator
+for just the final check. The size, uniqueness and whole-table completeness
+checks still see all five items.
+
 The compiler knows the columns of `Item`: `isComplete('nmae')` is a type error.
 
 The same rules in DQDL, for example from a file that is shared with AWS Glue:

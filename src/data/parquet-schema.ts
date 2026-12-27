@@ -21,6 +21,8 @@ import {
 import { type Cell, MapCell, wideCell } from '../vector/vector.ts';
 import { ThriftReader, type ThriftStruct, type ThriftValue } from './thrift.ts';
 
+const fieldNameDecoder = new TextDecoder('utf-8', { ignoreBOM: true });
+
 /** A file of which parts can be read. */
 export interface RangeSource {
   /** What messages call the file. */
@@ -112,7 +114,7 @@ class SchemaTree {
       children.push(this.read());
     }
     return {
-      name: new TextDecoder().decode(element.get(4) as Uint8Array),
+      name: fieldNameDecoder.decode(element.get(4) as Uint8Array),
       physical: element.get(1) as number | undefined,
       isRepeated: element.get(3) === 2,
       annotation: annotationOf(element),
