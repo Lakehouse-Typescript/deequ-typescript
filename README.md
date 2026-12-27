@@ -151,9 +151,10 @@ runs, without the start of Spark.
 
 ## Handle errors
 
-Import `DeequError` and `isDeequError` from
-`deequ-typescript/errors`. Use `isDeequError(error, 'INVALID_SQL')` to narrow a caught value and its
-`code` in TypeScript. The guard checks the error class and the exact code.
+Import `DeequError` and `isDeequError` from `deequ-typescript` or
+`deequ-typescript/errors`. Use `isDeequError(error, 'INVALID_SQL')` to narrow
+a caught value and its `code` in TypeScript. The guard checks the error class
+and the exact code.
 
 ## Development
 

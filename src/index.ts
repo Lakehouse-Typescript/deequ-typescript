@@ -60,3 +60,4 @@ export * from './profiles/index.ts';
 export * from './suggestions/index.ts';
 export * from './comparison/index.ts';
 export * from './schema/index.ts';
+export { isDeequError } from './error-catalog.ts';
