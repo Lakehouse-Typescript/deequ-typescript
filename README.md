@@ -167,6 +167,16 @@ npm run docs:check
 
 `npm run docs:check` runs every code block of these pages and compares what it prints.
 
+### Check numeric precision
+
+Use consecutive long values above 2⁵³ and a 38-digit decimal to exercise
+exact aggregation. The fixtures also cover signed zero, NaN and the range of
+a squared double.
+
+```sh
+node --experimental-strip-types --test test/analyzers/numeric-limits.test.ts
+```
+
 ## License
 
 Apache-2.0. This package is derived from [Deequ](https://github.com/awslabs/deequ) and
