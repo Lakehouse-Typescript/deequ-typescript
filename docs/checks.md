@@ -74,7 +74,7 @@ the message of a failure.
 | Uniqueness                                   |                                                         |
 | -------------------------------------------- | ------------------------------------------------------- |
 | `isUnique(c)`, `areUnique(cs)`, `hasUniqueness(cs, f)` | values occur exactly once                     |
-| `isPrimaryKey(cs)`                           | the same; `areComplete(cs)` adds that no part is missing |
+| `isPrimaryKey(cs)`                           | unique keys. Add `areComplete(cs)` to require every part |
 | `hasDistinctness(cs, f)`                     | distinct values, relative to all rows                   |
 | `hasUniqueValueRatio(cs, f)`                 | values that occur once, relative to distinct values     |
 | `hasDuplicateRowCount(cs, f)`                | the number of rows that occur more than once            |
@@ -102,7 +102,7 @@ the message of a failure.
 `doesDatasetMatch` compares with another dataset; see [Comparing datasets](comparison.md).
 
 Uniqueness, distinctness and entropy look at the rows with a value in at least one of the columns, and
-for patterns a NULL counts as a text without a match.
+pattern checks count NULL as a nonmatch.
 
 A column can be a field of a nested object, such as `isComplete('address.city')`. Names with spaces,
 dots or other special characters work as they are; in [SQL conditions](sql.md) they stand in
@@ -124,11 +124,10 @@ console.log(await rows.select('id', 'orders').toRows());
 ]
 ```
 
-The result has a boolean column for every check, which is true for the rows that satisfy all of its
-constraints. Constraints on the dataset as a whole, such as `hasSize`, have no say in it. A
-constraint that cannot be evaluated, for example because of its column's type, is met by no row. The
-options `filteredRow` and `nullBehavior` of a constraint decide how rows outside of `where` and
-NULLs count.
+Each check adds a boolean column. A row gets `true` when it satisfies every row-level constraint.
+Dataset-wide constraints such as `hasSize` contribute to the overall result separately.
+A constraint evaluation error, such as a column type mismatch, gives every row `false`.
+Use `filteredRow` for rows outside the `where` selection and `nullBehavior` for NULL values.
 
 ## Which checks fit a dataset
 
@@ -150,7 +149,7 @@ CompletenessConstraint(Completeness(statuss,None,None)): Input data does not inc
 MeanConstraint(Mean(email,None)): Expected type of column email to be one of (ByteType,ShortType,IntegerType,LongType,FloatType,DoubleType,DecimalType), but found StringType instead!
 ```
 
-## Constraints without a dataset at hand
+## Define constraints before loading data
 
 Checks can be written before the rows are known. The compiler collects the columns that a check
 reads and compares them when the check meets its data:
@@ -173,8 +172,7 @@ console.log(status);
 success
 ```
 
-`Check` without type arguments is a check of any columns, which suits functions that build checks
-from names they are given:
+The default `Check` type accepts any column names. Use it to build checks from a list of names.
 
 ```ts
 function complete(columns: readonly string[]): Check {

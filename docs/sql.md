@@ -103,8 +103,8 @@ Queries can have all kinds of joins, subqueries anywhere, common table expressio
 
 ## Errors
 
-A statement that cannot be read or does not fit the data throws an `SqlError` with the code
-`INVALID_SQL`, which says what is wrong and where, and which name may have been meant:
+For syntax or schema errors, catch `SqlError` with the code `INVALID_SQL`. Its message
+identifies the location and suggests a matching name when one is available.
 
 ```ts
 import { SqlError } from 'deequ-typescript';

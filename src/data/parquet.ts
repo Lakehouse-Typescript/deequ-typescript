@@ -16,11 +16,20 @@ import { batchSizeOf } from './rows.ts';
 
 export type { RangeSource } from './parquet-schema.ts';
 
+/** A positioned reader shared by storage providers and file formats. */
+export interface ParquetReadRangeSource {
+  readonly name?: string;
+  readonly size: number;
+  readRange(offset: number, length: number, signal?: AbortSignal): Uint8Array | Promise<Uint8Array>;
+}
+
 /** The content of a Parquet file, or a file of which ranges can be read. */
-export type ParquetSource = Uint8Array | ArrayBuffer | Blob | RangeSource;
+export type ParquetSource = Uint8Array | ArrayBuffer | Blob | RangeSource | ParquetReadRangeSource;
 
 /** How to read Parquet files. */
 export interface ParquetOptions {
+  /** Cancels schema discovery and all subsequent passes over the files. */
+  readonly signal?: AbortSignal;
   /** The columns to read; leaving out the ones that are not needed saves time. Default: all. */
   readonly columns?: readonly string[];
   /** The zone in which SQL reads and shows timestamps. Default: UTC. */
@@ -31,6 +40,7 @@ export interface ParquetOptions {
 
 interface ParquetFile {
   readonly source: RangeSource;
+  readonly signal?: AbortSignal;
   readonly footer: () => Promise<ParquetFooter>;
 }
 
@@ -42,11 +52,13 @@ export async function fromParquet<Row extends object = AnyRow>(
   source: ParquetSource | readonly ParquetSource[],
   options: ParquetOptions = {},
 ): Promise<Dataset<Row>> {
+  const { signal } = options;
+  signal?.throwIfAborted();
   await loadParquet();
   const sources = Array.isArray(source) ? (source as readonly ParquetSource[]) : [source];
   require(sources.length > 0, 'There is no Parquet file to read');
   const batchSize = batchSizeOf(options.batchSize);
-  const files = (sources as readonly ParquetSource[]).map(openFile);
+  const files = (sources as readonly ParquetSource[]).map((input) => openFile(input, signal));
   const schema = await readSchema(files[0], options.columns);
   return Dataset.fromBatches(
     schema,
@@ -72,7 +84,8 @@ async function readSchema(file: ParquetFile, names?: readonly string[]): Promise
 }
 
 /** Adds the name of the file to an error about its content. */
-function inFile({ source: { name } }: ParquetFile, error: unknown): unknown {
+function inFile({ source: { name }, signal }: ParquetFile, error: unknown): unknown {
+  signal?.throwIfAborted();
   // The errors of the package have an `icebergCode`; all others come from reading the bytes.
   const isAboutContent =
     error instanceof DeequError || (error instanceof Error && 'icebergCode' in error);
@@ -84,13 +97,36 @@ function inFile({ source: { name } }: ParquetFile, error: unknown): unknown {
   return new DeequError(code, message, { cause: error });
 }
 
-function openFile(input: ParquetSource): ParquetFile {
-  const source = rangeSource(input);
+function openFile(input: ParquetSource, signal?: AbortSignal): ParquetFile {
+  const reader = rangeSource(input);
+  const { size, name } = reader;
+  require(Number.isSafeInteger(size) && size >= 0, 'Expected a safe nonnegative Parquet file size');
+  const source: RangeSource = {
+    size,
+    name,
+    async read(offset, length, request) {
+      const active = signal && request && request !== signal
+        ? AbortSignal.any([signal, request])
+        : (request ?? signal);
+      active?.throwIfAborted();
+      try {
+        const bytes = 'readRange' in reader
+          ? await reader.readRange(offset, length, active)
+          : await reader.read(offset, length, active);
+        if (!(bytes instanceof Uint8Array) || bytes.byteLength !== length) {
+          throw new DeequError('IO', `Expected ${length} Parquet bytes at offset ${offset}`);
+        }
+        return bytes;
+      } finally {
+        active?.throwIfAborted();
+      }
+    },
+  };
   let footer: ParquetFooter | undefined;
-  return { source, footer: async () => (footer ??= await readParquetFooter(source)) };
+  return { source, signal, footer: async () => (footer ??= await readParquetFooter(source)) };
 }
 
-function rangeSource(source: ParquetSource): RangeSource {
+function rangeSource(source: ParquetSource): RangeSource | ParquetReadRangeSource {
   if (source instanceof ArrayBuffer) {
     return rangeSource(new Uint8Array(source));
   }
@@ -135,11 +171,12 @@ function lookupOf({ names, column }: ParquetFooter): (name: string) => ParquetCo
 }
 
 async function* readBatches(
-  { source, footer }: ParquetFile,
+  { source, footer, signal }: ParquetFile,
   schema: Schema,
   needed: Needed,
   batchSize: number,
 ): AsyncGenerator<Batch, void, undefined> {
+  signal?.throwIfAborted();
   const metadata = await footer();
   const found = matchColumns(metadata, schema);
   const stored = [...needed].flatMap((i) => {
@@ -161,6 +198,7 @@ async function* readBatches(
   };
   if (stored.length === 0) {
     for (let start = 0; start < metadata.rowCount; start += batchSize) {
+      signal?.throwIfAborted();
       yield batchOf(Math.min(batchSize, metadata.rowCount - start), []);
     }
     return;
@@ -170,7 +208,8 @@ async function* readBatches(
   const columns = stored.map(({ column }) => column.name);
   let builders = newBuilders();
   let length = 0;
-  for await (const row of streamParquet(source, { columns })) {
+  for await (const row of streamParquet(source, { columns, signal })) {
+    signal?.throwIfAborted();
     for (let at = 0; at < stored.length; at++) {
       const { column } = stored[at];
       builders[at].append(column.toCell(row[column.name]));

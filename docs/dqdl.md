@@ -38,8 +38,8 @@ failed ReferentialIntegrity "customer" "customers.id" >= 0.9 Value: 0.6666666666
 passed (RowCount > 0) AND (IsComplete "price")
 ```
 
-There is one outcome for each rule, in the order of the ruleset. A rule that cannot be evaluated,
-for example because a column does not exist, has failed and says why. `evaluatedMetrics` holds the
+Outcomes follow the order of the ruleset. Each rule reports its own result, including a
+`failed` status and a reason for evaluation errors such as an unknown column. `evaluatedMetrics` holds the
 numbers behind an outcome, and `ruleOutcomesAsRows` gives the table that Glue shows:
 
 ```ts
@@ -91,7 +91,7 @@ with one of these four names, the outcomes replace them.
 | `IsUnique`, `Uniqueness`, `IsPrimaryKey`, `UniqueValueRatio`, `DistinctValuesCount` | uniqueness       |
 | `ColumnValues`, `ColumnLength`                                        | single values                  |
 | `Mean`, `Sum`, `StandardDeviation`, `Variance`, `Entropy`, `ColumnCorrelation` | statistics            |
-| `Range`, `InterquartileRange`, `Skewness`, `Kurtosis`, `ZerosCount`   | statistics that Glue does not have |
+| `Range`, `InterquartileRange`, `Skewness`, `Kurtosis`, `ZerosCount`   | additional descriptive statistics |
 | `DataFreshness`                                                       | the age of dates               |
 | `CustomSql`                                                           | a query over the table `primary` |
 | `RowCountMatch`, `SchemaMatch`, `ReferentialIntegrity`, `DatasetMatch`, `AggregateMatch` | other datasets |
@@ -101,12 +101,12 @@ Rules can be combined with `and` and `or`, limited with `where "..."`, labelled 
 parentheses, as in `(IsUnique "a") and (IsUnique "b")`. Rulesets can declare variables and default
 labels.
 
-**Dates.** Conditions on dates compare days: a time of the day in the data does not count, and
+**Dates.** Date conditions compare calendar days. The time of day is ignored and
 `now()` is the day of the evaluation in UTC. In a list of dates, a text such as `"10:30"` means a
 time of today, so it stands for today as well. `CustomSql` can compare times.
 
-**Missing values** do not pass conditions such as `between 0 and 10`; the metric is the share of all
-rows that pass. Use `where "price is not null"` to leave them out.
+**Missing values** count toward the total row count for `between 0 and 10`. Only values in
+the range contribute to the passing count. Use `where "price is not null"` to evaluate populated rows.
 
 **Other datasets** can have any name but `primary`, which stands for the data itself.
 
@@ -153,7 +153,7 @@ Rules = [
 ]
 ```
 
-A ruleset that cannot be read throws an error with the line and the column of the problem:
+Syntax errors identify the exact line and column to edit.
 
 ```ts
 try {

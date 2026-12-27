@@ -1,6 +1,6 @@
 # Data
 
-A `Dataset` is a table with typed columns. It never changes: methods such as `where` return a new
+A `Dataset` is an immutable table with typed columns. Methods such as `where` return a new
 dataset, and rows are read when a result is needed. Checks, metrics and profiles take a dataset or
 simply an array of objects.
 
@@ -60,8 +60,8 @@ id INT, price DECIMAL(10,2), day DATE
 | `struct<a: t, …>`            | objects                                 | object                               |
 
 `null`, `undefined` and missing properties are NULL, and NULL comes out as `null`. So an optional
-field `note?: string` is `string | null` in the rows of `toRows()`. A value that does not fit the
-type of its column is an error that names the column and the row.
+field `note?: string` is `string | null` in the rows of `toRows()`. For type mismatches,
+the error identifies both the column and the row.
 
 `toRows()` gives all rows at once, a loop one after the other:
 
@@ -149,15 +149,15 @@ Line 3 of .docs-check/orders.csv, column price: 'free' is no value of type DECIM
 { id: 1, price: '12.50' } 3
 ```
 
-By default, a value that does not fit its type and a line with too few or too many values are
-errors. With `mode: 'permissive'` such a value is NULL, short lines are filled up with NULL and long
-ones cut off, as Spark does; checks such as `isComplete` then count what is missing.
+The default reader validates each field's type and the number of fields on every line.
+For Spark-style recovery, choose `mode: 'permissive'`. The reader substitutes NULL for a type
+mismatch, pads short rows with NULL and trims extra fields. Use `isComplete` to count populated values.
 
 Other details of the format:
 
-- Nothing between two delimiters is NULL, and `""` is an empty text; `nullValue` names another text
+- An unquoted empty field represents NULL and `""` represents empty text. Use `nullValue` to name another text
   for NULL. Quotes in quotes are doubled or follow a backslash.
-- Columns without a name are called `_c0`, `_c1` and so on by their position, which is also added
+- Blank headers receive positional names such as `_c0` and `_c1`. The reader also adds the position
   to names that occur more than once: `a,b,a` gives `a0`, `b` and `a2`.
 - Whole numbers become `int`, `bigint` or, beyond 64 bits, `decimal`, so that they keep all their
   digits. `12:30` and `1,234` stay text.
@@ -181,8 +181,28 @@ const orders = await readParquetFile('warehouse/orders', { columns: ['id', 'amou
 const upload = await fromParquet(fileInput.files[0]);
 ```
 
-`fromParquet` also takes an object with a `size` and a function `read(offset, length)`, which is
-all it takes to read from object storage. A `name` in it shows up in error messages.
+`fromParquet` also takes a file's byte `size` and a `readRange(offset, length, signal?)` method
+on the same object. The method returns exactly the requested bytes as a `Uint8Array` or a
+promise. The existing `read(offset, length, signal?)` method works too. An optional `name`
+identifies the file in error messages.
+
+```js
+import { fromParquet } from 'deequ-typescript';
+import { Operator } from 'opendal-typescript';
+
+const store = new Operator('fs', { root: './warehouse' });
+try {
+  const source = await store.openRangeSource('orders.parquet');
+  const orders = await fromParquet(source, { columns: ['id', 'amount'] });
+  console.log(await orders.count());
+} finally {
+  await store.close();
+}
+```
+
+Deequ reads the schema when you call `fromParquet` and loads columns on each pass. Keep the source
+open until your checks finish. Pass `{ signal }` to `fromParquet` to cancel schema discovery and
+later passes together.
 
 The row type is up to you: `readParquetFile<Order>(path)` gives a `Dataset<Order>`, and the same
 goes for `readCsvFile`. Otherwise a row can have any columns.

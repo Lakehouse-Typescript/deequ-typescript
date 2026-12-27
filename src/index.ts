@@ -4,6 +4,7 @@ export type { CsvOptions } from './data/csv.ts';
 export {
   fromParquet,
   type ParquetOptions,
+  type ParquetReadRangeSource,
   type ParquetSource,
   type RangeSource,
 } from './data/parquet.ts';

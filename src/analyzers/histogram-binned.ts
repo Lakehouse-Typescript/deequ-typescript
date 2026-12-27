@@ -190,7 +190,17 @@ export class HistogramBinned<Column extends string = string> extends Analyzer<
     }
     const count = this.binCount! - (this.includeOverflowBins ? 2 : 0);
     const width = (max - min) / count;
-    return this.#withOverflow(Array.from({ length: count + 1 }, (_, i) => min + i * width));
+    const finite = Number.isFinite(min) && Number.isFinite(max);
+    const edges = Array.from({ length: count + 1 }, (_, i) => {
+      if (!finite) return min + i * width;
+      // Keep the observed endpoints exact, even when count * width overflows.
+      if (i === 0) return min;
+      if (i === count) return max;
+      if (!Number.isFinite(width)) return min * ((count - i) / count) + max * (i / count);
+      if (width < 2 ** -1022) return min + (max - min) * (i / count);
+      return min + i * width;
+    });
+    return this.#withOverflow(edges);
   }
 
   computeMetricFrom(state: BinnedFrequencies | undefined): HistogramBinnedMetric {
@@ -263,7 +273,13 @@ async function rangeOf(
 function equalWidthBins(edges: readonly number[]): (value: number) => number {
   const last = edges.length - 2;
   const min = edges[0];
-  const width = (edges[edges.length - 1] - min) / (edges.length - 1);
+  const max = edges[edges.length - 1];
+  const width = (max - min) / (edges.length - 1);
+  // With extreme finite ranges, compare the stored edges instead of dividing by
+  // an overflowing or subnormal width.
+  if (Number.isFinite(min) && Number.isFinite(max) && (!Number.isFinite(width) || width < 2 ** -1022)) {
+    return (value) => findBin(edges, value, false);
+  }
   return (value) => {
     const bin = Math.floor((value - min) / width);
     // Spark turns NaN into 0 where it needs a whole number.

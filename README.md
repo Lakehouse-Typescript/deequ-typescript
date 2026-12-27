@@ -3,7 +3,7 @@
 Profile datasets, validate constraints, and detect anomalies with Deequ data quality checks in TypeScript. Use AWS Glue DQDL rules or build checks from suggested constraints. The batch engine supports Spark SQL in Node.js and browsers and follows [Deequ](https://github.com/awslabs/deequ), Amazon’s data quality library.
 
 [Quick start](#quick-start) · [Features](https://github.com/Lakehouse-Typescript/deequ-typescript/blob/main/FEATURES.md) · [Overview](#what-is-inside) · [Guides](#guides) ·
-[Speed](#speed) · [Development](#development) · [License](#license)
+[Performance](#speed) · [Numeric precision](#check-numeric-precision) · [Development](#development) · [License](#license)
 
 ## Quick start
 
@@ -14,7 +14,7 @@ npm install deequ-typescript
 ```
 
 Save this example as `items.mts` and run `node --experimental-strip-types items.mts`.
-One item has a missing name. The report shows which checks caught it and how many rows had names.
+Item 3 starts with `name: null`. The report measures name completeness across all rows and again for items with views.
 
 ```ts
 import { Check, Dataset, VerificationSuite } from 'deequ-typescript';
@@ -62,7 +62,7 @@ CompletenessConstraint(Completeness(name,Some(numViews > 0),None)): Value: 0.666
 ```
 
 Four of five rows have names (80%). Among the three rows with views, two
-have names (about 67%). Both failures point to item 3. Give it a name and
+have names (about 67%). Both checks point to item 3. Give it a name and
 run the same check again to see the status change to `success`.
 
 Use the `where` option for checks on a subset. Here it changes the denominator
@@ -136,9 +136,9 @@ The folder [examples](https://github.com/Lakehouse-Typescript/deequ-typescript/t
 
 ## Speed
 
-Seconds for 5 million rows with six columns, on 4 cores of a cloud machine with Node.js 22. Deequ
-runs on Spark 3.5.8 with 4 threads and reads the same Parquet files; times are the best of several
-runs, without the start of Spark.
+Each run processes 5 million rows and six columns on a four-core cloud machine. Node.js 22 and
+Deequ on Spark 3.5.8 read the same Parquet files. Spark uses four threads. The table shows the
+best time in seconds across several runs, with timing starting after Spark initialization.
 
 | Work                                 | From memory | From Parquet | Deequ on Spark |
 | ------------------------------------ | ----------: | -----------: | -------------: |

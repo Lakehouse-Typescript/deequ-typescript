@@ -10,6 +10,14 @@ export async function readParquetFile<Row extends object = AnyRow>(
   path: PathLike,
   options: ParquetOptions = {},
 ): Promise<Dataset<Row>> {
-  const files = await dataFiles(toPath(path));
-  return fromParquet(await Promise.all(files.map(openRange)), options);
+  const { signal } = options;
+  signal?.throwIfAborted();
+  try {
+    const files = await dataFiles(toPath(path));
+    signal?.throwIfAborted();
+    const sources = await Promise.all(files.map(openRange));
+    return await fromParquet<Row>(sources, options);
+  } finally {
+    signal?.throwIfAborted();
+  }
 }

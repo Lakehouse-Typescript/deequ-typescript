@@ -33,6 +33,27 @@ function assertEdges(distribution: DistributionBinned, expected: number[]): void
 }
 
 describe('HistogramBinned with bins of equal width', () => {
+  test('keeps finite endpoints and assigns values across an overflowing span', async () => {
+    const values = [-1e308, -5e307, 0, 5e307, 1e308];
+    const histogram = await binned(values, { binCount: 4 });
+    assert.deepEqual(edgesOf(histogram), values);
+    assert.deepEqual(frequencies(histogram), [1, 1, 1, 2]);
+    const outer = await binned(values, { binCount: 6, includeOverflowBins: true });
+    assert.deepEqual(edgesOf(outer), [-Infinity, ...values, Infinity]);
+    assert.deepEqual(frequencies(outer), [0, 1, 1, 1, 2, 0]);
+  });
+
+  test('uses the observed maximum when multiplying a rounded width changes it', async () => {
+    const max = Number.MAX_VALUE;
+    const large = await binned([0, 1, max], { binCount: 3 });
+    assert.equal(edgesOf(large).at(-1), max);
+    assert.deepEqual(frequencies(large), [2, 0, 1]);
+    const tiny = Number.MIN_VALUE;
+    const small = await binned([0, tiny, 2 * tiny, 3 * tiny], { binCount: 2 });
+    assert.deepEqual(edgesOf(small), [0, 2 * tiny, 3 * tiny]);
+    assert.deepEqual(frequencies(small), [2, 2]);
+  });
+
   test('of integers', async () => {
     const distribution = await binned(INTEGERS, { binCount: 5 }, 'INT');
     assert.equal(distribution.numberOfBins, 5);

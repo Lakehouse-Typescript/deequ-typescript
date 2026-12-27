@@ -79,8 +79,8 @@ The two libraries read each other's files:
 
 Values, names and messages follow Deequ 2.1.0. In some places this package goes a step further:
 
-- **Each constraint stands on its own.** A condition with a mistake or a column of the wrong type
-  fails its own constraint, and all others are evaluated as usual.
+- **Each constraint stands on its own.** A syntax or type error applies to its own constraint.
+  Evaluation continues for all the others.
 - **`where` works everywhere**, also when a single grouping analyzer is computed. Saved states are
   kept apart by it, histograms and data types give shares of the selected rows, and no selected row
   is a size of 0. A `where` in the options and a `.where()` behind it both apply.
@@ -89,7 +89,7 @@ Values, names and messages follow Deequ 2.1.0. In some places this package goes 
   length; value lists are quoted properly and hold next to NULLs. A run without rules applies
   `Rules.DEFAULT`.
 - **Comparisons compare values**, as SQL does. They support columns with different names and tables
-  that consist of keys only, and say why two datasets cannot be compared. `subsetCheck` gives the
+  that consist of keys only, and explain any differences in the input schemas. `subsetCheck` gives the
   share of rows with a match, `columnMatch` counts rows with a partner.
 - **Anomaly checks explain themselves**: the message ends with what the strategy found. A deviation
   factor of null leaves a side open, and Holt-Winters looks past rounding errors.
@@ -100,12 +100,12 @@ Values, names and messages follow Deequ 2.1.0. In some places this package goes 
   `>=`. A mistake in a ruleset comes with its line and column.
 - **Row-level schemas** accept NULL in a nullable column that has a minimum, keep fractions of
   seconds and take regular expressions of JavaScript.
-- **CSV files are read strictly.** Columns are matched with a schema by their names, and a value
-  that does not fit its type is an error with its line and column. `mode: 'permissive'` reads NULL
-  for it, as Spark does. Whole numbers beyond 64 bits keep all their digits.
+- **CSV files are read strictly.** The reader matches columns by name and reports each type
+  mismatch with its line and column. Choose `mode: 'permissive'` to read that value as NULL,
+  as Spark does. Whole numbers beyond 64 bits keep all their digits.
 - **SQL** reads the doubled quote in `'O''Brien'` as a quote. `rand(42)` gives the same rows in every
   pass over the data, regular expressions such as `(a+)+b` finish on every text, and casts to and
-  from intervals give NULL for a value that does not fit, as all other casts do.
+  from intervals return NULL on a type mismatch, like other casts.
 - **States** of a column whose type has changed keep all values, sums of `bigint` columns grow
   beyond 64 bits, and `runOnAggregatedStates` asks for a state from every provider.
 - **Fields of nested objects** such as `address.city` can be checked like columns, and an unknown

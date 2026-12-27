@@ -125,9 +125,9 @@ with a NULL predicate count towards the total. Two NULLs followed by one true gi
 
 `InMemoryStateProvider` keeps integer and decimal sums exact across partitions. The final
 metrics are JavaScript numbers. `FileSystemStateProvider` from `deequ-typescript/node` uses
-Deequ's file format, which stores totals as doubles and can lose precision. It cannot save
-`RatioOfSums` or a standalone `Compliance` state with only NULL predicates. Merge these in
-memory first. A combined `Compliance` state with at least one true or false can be saved.
+Deequ's file format, which rounds totals to double precision. Keep `RatioOfSums` and
+standalone `Compliance` states with all-NULL predicates in memory. To save a combined
+`Compliance` state, merge it with a state that contains at least one true or false predicate.
 
 ## Repositories: metrics over time
 

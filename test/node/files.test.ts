@@ -180,6 +180,17 @@ describe('reading a path without data', () => {
 });
 
 describe('readParquetFile', () => {
+  test('preserves cancellation before and during file discovery', async () => {
+    const missing = join(await newFolder(), 'missing.parquet');
+    const reason = new Error('stop discovery');
+    const cancelled = (error: unknown) => error === reason;
+    await assert.rejects(readParquetFile(missing, { signal: AbortSignal.abort(reason) }), cancelled);
+    const controller = new AbortController();
+    const pending = readParquetFile(missing, { signal: controller.signal });
+    controller.abort(reason);
+    await assert.rejects(pending, cancelled);
+  });
+
   test('reads all types of a folder that Spark has written', async () => {
     const data = await readParquetFile(fixture('types.parquet'));
     assert.equal(

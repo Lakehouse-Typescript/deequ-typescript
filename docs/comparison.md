@@ -42,8 +42,8 @@ The third argument maps the key columns of the first dataset to those of the sec
 the options does the same for the columns to compare; by default all others are compared.
 `passedCount` is the number of rows of the first dataset that have an equal partner.
 
-Two datasets that cannot be compared give the status `failed` as well, and `errorMessage` says why,
-for example that a key column is missing or that the row counts differ.
+The status `failed` also covers input mismatches. Look in `errorMessage` for details such as
+the required key column or the row count of each dataset.
 
 The same comparison as part of a check is `doesDatasetMatch`:
 
@@ -176,5 +176,5 @@ console.log(await invalidRows.toRows());
 ]
 ```
 
-A NULL fits every column that is not declared with `isNullable: false`. `matches` takes a regular
+Columns accept NULL by default. Set `isNullable: false` to require a value. `matches` takes a regular
 expression of JavaScript or, as a string, one of Java.
