@@ -30,6 +30,7 @@
     "dist",
     "docs",
     "FEATURES.md",
+    "GUIDE.md",
     "NOTICE"
   ],
   "main": "./dist/index.js",

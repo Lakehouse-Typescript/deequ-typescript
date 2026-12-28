@@ -2,11 +2,9 @@
 
 Check the quality of JavaScript data, CSV files and Parquet datasets with TypeScript or AWS Glue DQDL rules. Profile columns, suggest constraints and compare metrics over time in Node.js or a browser.
 
-[`deequ-typescript` on npm](https://www.npmjs.com/package/deequ-typescript) · [Features](https://github.com/Lakehouse-Typescript/deequ-typescript/blob/main/FEATURES.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs)
+Node.js 22.15+ · [`deequ-typescript` on npm](https://www.npmjs.com/package/deequ-typescript) · [Quick start](#quick-start) · [Features](https://github.com/Lakehouse-Typescript/deequ-typescript/blob/main/FEATURES.md) · [Guide](https://github.com/Lakehouse-Typescript/deequ-typescript/blob/main/GUIDE.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE) · [Notice](NOTICE)
 
 ## Quick start
-
-Use Node.js 22.15+ and install the package.
 
 ```sh
 npm install deequ-typescript
@@ -39,12 +37,10 @@ console.log(result.status);
 success
 ```
 
-Use a `where` condition to check a subset of rows. For example, `hasCompleteness('name', share => share >= 0.9, { where: 'id > 1' })` evaluates names only for products with IDs above 1.
+Use a `where` condition to check a subset of rows. For example, `hasCompleteness('name', share => share >= 0.9, { where: 'id > 1' })` evaluates names for products with IDs above 1.
 
 ## Guides
 
 [Data sources](docs/data.md) · [Checks](docs/checks.md) · [Metrics](docs/metrics.md) · [Profiles](docs/profiles.md) · [Anomaly detection](docs/anomalies.md) · [DQDL rules](docs/dqdl.md) · [Benchmarks and development](https://github.com/Lakehouse-Typescript/deequ-typescript/blob/main/GUIDE.md)
 
 This independent project builds on [Deequ](https://github.com/awslabs/deequ) and [DQDL](https://github.com/awslabs/dqdl) by Amazon, Apache Spark and Breeze. See [cross-language examples](docs/from-deequ.md) for use with Spark.
-
-[Apache 2.0](LICENSE) · [NOTICE](NOTICE)
