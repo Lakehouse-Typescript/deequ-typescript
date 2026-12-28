@@ -153,7 +153,9 @@ Line 3 of .docs-check/orders.csv, column price: 'free' is no value of type DECIM
 { id: 1, price: '12.50' } 3
 ```
 
-The default reader validates each field's type and the number of fields on every line.
+The default reader validates every field in the dataset schema and the width of every row it
+reads, including during counts and checks on a single column. To validate a subset of fields,
+pass a schema with just those columns.
 For Spark-style recovery, choose `mode: 'permissive'`. The reader substitutes NULL for a type
 mismatch, pads short rows with NULL and trims extra fields. Use `isComplete` to count populated values.
 

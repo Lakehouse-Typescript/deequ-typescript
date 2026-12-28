@@ -129,7 +129,7 @@ describe('readCsvFile', () => {
     });
     await assert.rejects(data.count(), {
       code: 'INVALID_DATA',
-      message: `Line 4 of ${path} has 1 value instead of 2`,
+      message: `Line 3 of ${path}, column price: 'abc' is no value of type DOUBLE`,
     });
     const permissive = await readCsvFile(path, { schema, mode: 'permissive' });
     assert.deepEqual(await permissive.toRows(), [
@@ -140,6 +140,53 @@ describe('readCsvFile', () => {
     await assert.rejects(readCsvFile(path, { schema: 'id int, tags array<int>' }), {
       code: 'UNSUPPORTED',
     });
+  });
+
+  test('validates row width even when counting without reading vectors', async () => {
+    const path = join(await newFolder(), 'orders.csv');
+    await writeFile(path, 'id,price\n1,2\n2,4\n3\n');
+    const data = await readCsvFile(path, { schema: 'id int, price double' });
+    await assert.rejects(data.count(), {
+      code: 'INVALID_DATA',
+      message: `Line 4 of ${path} has 1 value instead of 2`,
+    });
+  });
+
+  test('validates the declared schema for counts, projections and quality checks', async () => {
+    const path = join(await newFolder(), 'orders.csv.gz');
+    const text = 'note,Price,ID\nfirst,1.25,1\nsecond,NA,2\nlast,free,3\n';
+    await writeFile(path, gzipSync(text));
+    const options = {
+      schema: { id: 'int', price: 'decimal(10,2)', note: 'string' },
+      batchSize: 1,
+      nullValue: 'NA',
+    } as const;
+    const message = (file: string) =>
+      `Line 4 of ${file}, column price: 'free' is no value of type DECIMAL(10,2)`;
+    assert.throws(() => Dataset.fromCsv(text, options), {
+      code: 'INVALID_DATA',
+      message: message('the CSV text'),
+    });
+    const expected = { code: 'INVALID_DATA', message: message(path) };
+    const data = await readCsvFile(path, options);
+    await assert.rejects(data.count(), expected);
+    await assert.rejects(data.select('note', 'id').toRows(), expected);
+    await assert.rejects(valueOf(new Completeness('id'), data), expected);
+    const strict = await readCsvFile(path, { ...options, mode: 'failfast' });
+    await assert.rejects(strict.select('id').toRows(), expected);
+
+    const subset = await readCsvFile(path, { schema: { id: 'int' } });
+    assert.deepEqual(await subset.toRows(), [{ id: 1 }, { id: 2 }, { id: 3 }]);
+    const permissive = await readCsvFile(path, { ...options, mode: 'permissive' });
+    assert.equal(await permissive.count(), 3);
+    assert.deepEqual(await permissive.select('note', 'id').toRows(), [
+      { note: 'first', id: 1 },
+      { note: 'second', id: 2 },
+      { note: 'last', id: 3 },
+    ]);
+    assert.deepEqual(await permissive.toRows(), await Dataset.fromCsv(text, {
+      ...options, mode: 'permissive',
+    }).toRows());
   });
 
   test('names a file that cannot be unpacked', async () => {

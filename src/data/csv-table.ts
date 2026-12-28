@@ -150,9 +150,10 @@ export class CsvTable {
   readonly #schema: Schema;
   readonly #options: CsvOptions;
   readonly #batchSize: number;
-  /** The columns that are read, and how to read their values. */
+  /** Parse in schema order so every projection reports the same first invalid value. */
   readonly #columns: readonly number[];
   readonly #parsers: readonly CsvParser[];
+  readonly #outputs: readonly number[];
   #builders: VectorBuilder[];
   #length = 0;
 
@@ -166,14 +167,22 @@ export class CsvTable {
     this.#schema = schema;
     this.#options = options;
     this.#batchSize = batchSize;
-    this.#columns = [...needed];
+    this.#outputs = [...needed];
+    // Strings accept every value. Other types still need validation in failfast mode.
+    this.#columns = options.mode === 'permissive'
+      ? this.#outputs
+      : schema.fields.flatMap((field, i) => needed.has(i) || field.type.name !== 'string' ? [i] : []);
     this.#parsers = this.#columns.map((i) => csvParser(schema.fields[i], zone));
     this.#builders = this.#newBuilders();
   }
 
   #newBuilders(): VectorBuilder[] {
     const { fields } = this.#schema;
-    return this.#columns.map((i) => new VectorBuilder(fields[i].type, this.#batchSize));
+    const builders: VectorBuilder[] = [];
+    for (const i of this.#outputs) {
+      builders[i] = new VectorBuilder(fields[i].type, this.#batchSize);
+    }
+    return builders;
   }
 
   open(file: string): CsvReader {
@@ -196,7 +205,7 @@ export class CsvTable {
           throw this.#misfit(text, this.#columns[i], file, line);
         }
       }
-      this.#builders[i].append(cell);
+      this.#builders[this.#columns[i]]?.append(cell);
     }
     if (++this.#length === this.#batchSize) {
       this.flush();
@@ -219,9 +228,9 @@ export class CsvTable {
       return;
     }
     const batch = { length: this.#length, vectors: [] as Batch['vectors'][number][] };
-    this.#columns.forEach((column, i) => {
-      batch.vectors[column] = this.#builders[i].build();
-    });
+    for (const column of this.#outputs) {
+      batch.vectors[column] = this.#builders[column].build();
+    }
     this.ready.push(batch);
     this.#builders = this.#newBuilders();
     this.#length = 0;
