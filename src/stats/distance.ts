@@ -163,57 +163,90 @@ function chiSquareDistance(
     sampleSum += expected.has(key) ? count : 0;
   }
   const expectedSum = sum(expected.values());
-  const observed = new Map(sample);
-  const scaled = new Map<string, number>();
+  const observed: number[] = [];
+  const scaled: number[] = [];
   for (const [key, count] of expected) {
-    scaled.set(key, (count / expectedSum) * sampleSum);
+    observed.push(sample.get(key) ?? 0);
+    scaled.push((count / expectedSum) * sampleSum);
   }
   joinSmallCategories(observed, scaled, options);
-  if (scaled.size < 2) {
+  const minimum = options.absThresholdCochran ?? 10;
+  if (scaled.length < 2 || (scaled.length === 2 && scaled.some((count) => count < minimum))) {
     return NaN;
   }
-  const keys = [...scaled.keys()];
-  const { statistic, pValue } = chiSquareTest(
-    keys.map((key) => observed.get(key) ?? 0),
-    keys.map((key) => scaled.get(key) ?? 0),
-  );
+  const { statistic, pValue } = chiSquareTest(observed, scaled);
   return options.result === 'statistic' ? statistic : pValue;
 }
 
 /** Joins the smallest category with the next one until few enough are below the threshold. */
 function joinSmallCategories(
-  observed: Map<string, number>,
-  expected: Map<string, number>,
-  { absThresholdYates = 5, percThresholdYates = 0.2, absThresholdCochran = 10 }: ChiSquareOptions,
+  observed: number[],
+  expected: number[],
+  { absThresholdYates = 5, percThresholdYates = 0.2 }: ChiSquareOptions,
 ): void {
-  while (expected.size >= 2) {
-    const threshold = expected.size > 2 ? absThresholdYates : absThresholdCochran;
-    const allowed = expected.size > 2 ? Math.trunc(percThresholdYates * expected.size) : 0;
-    let below = 0;
-    for (const count of expected.values()) {
-      below += count < threshold ? 1 : 0;
+  let below = 0;
+  for (const count of expected) {
+    if (count < absThresholdYates) {
+      below++;
     }
-    if (below <= allowed) {
-      return;
-    }
-    const [smallest, count] = minimum(expected);
-    const seen = observed.get(smallest) ?? 0;
-    expected.delete(smallest);
-    observed.delete(smallest);
-    const [next, nextCount] = minimum(expected);
-    expected.set(next, nextCount + count);
-    observed.set(next, seen + (observed.get(next) ?? 0));
   }
-}
+  const needsMerge = (size: number) => size > 2 && below > Math.trunc(percThresholdYates * size);
+  if (!needsMerge(expected.length)) {
+    return;
+  }
 
-function minimum(counts: ReadonlyMap<string, number>): [key: string, count: number] {
-  let result: [string, number] | undefined;
-  for (const entry of counts) {
-    if (result === undefined || entry[1] < result[1]) {
-      result = entry;
+  // A min-heap avoids scanning every category after each merge. The original index
+  // breaks ties in the same order as iterating the expected map.
+  const heap = expected.map((_, i) => i);
+  const removed = new Uint8Array(expected.length);
+  const before = (a: number, b: number) =>
+    expected[a] < expected[b] || (expected[a] === expected[b] && a < b);
+
+  function siftDown(i: number): void {
+    const index = heap[i];
+    while (2 * i + 1 < heap.length) {
+      let child = 2 * i + 1;
+      if (child + 1 < heap.length && before(heap[child + 1], heap[child])) {
+        child++;
+      }
+      if (before(index, heap[child])) {
+        break;
+      }
+      heap[i] = heap[child];
+      i = child;
     }
+    heap[i] = index;
   }
-  return result!;
+
+  for (let i = Math.floor(heap.length / 2) - 1; i >= 0; i--) {
+    siftDown(i);
+  }
+  while (needsMerge(heap.length)) {
+    const first = heap[0];
+    heap[0] = heap.pop()!;
+    siftDown(0);
+    const second = heap[0];
+    removed[first] = 1;
+    below -= expected[first] < absThresholdYates ? 1 : 0;
+    below -= expected[second] < absThresholdYates ? 1 : 0;
+    expected[second] += expected[first];
+    observed[second] += observed[first];
+    below += expected[second] < absThresholdYates ? 1 : 0;
+    siftDown(0);
+  }
+
+  // Keep the original summation order for the statistic.
+  let kept = 0;
+  for (let i = 0; i < expected.length; i++) {
+    if (removed[i]) {
+      continue;
+    }
+    expected[kept] = expected[i];
+    observed[kept] = observed[i];
+    kept++;
+  }
+  expected.length = kept;
+  observed.length = kept;
 }
 
 function sum(values: Iterable<number>): number {

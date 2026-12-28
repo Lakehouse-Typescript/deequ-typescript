@@ -25,22 +25,23 @@ export function chiSquareTest(
     statistic += (observed[i] - wanted) ** 2 / wanted;
   }
   const degrees = observed.length - 1;
-  return { statistic, pValue: 1 - regularizedGammaP(degrees / 2, statistic / 2) };
+  return { statistic, pValue: regularizedGammaQ(degrees / 2, statistic / 2) };
 }
 
-/** The regularized lower incomplete gamma function P(a, x). */
-export function regularizedGammaP(a: number, x: number): number {
+/** The regularized upper incomplete gamma function Q(a, x). */
+function regularizedGammaQ(a: number, x: number): number {
   if (Number.isNaN(x) || x < 0) {
     return NaN;
   }
   if (x === 0) {
-    return 0;
-  }
-  if (x === Infinity) {
     return 1;
   }
+  if (x === Infinity) {
+    return 0;
+  }
   const factor = Math.exp(a * Math.log(x) - x - logGamma(a));
-  return x >= a + 1 ? 1 - factor * upperFraction(a, x) : factor * lowerSeries(a, x);
+  // Compute small upper tails directly, since the lower tail can round to 1.
+  return x >= a + 1 ? factor * upperFraction(a, x) : 1 - factor * lowerSeries(a, x);
 }
 
 function lowerSeries(a: number, x: number): number {

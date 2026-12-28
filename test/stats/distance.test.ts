@@ -81,6 +81,14 @@ test('chi-square statistic and p-value', () => {
   );
 });
 
+test('chi-square keeps small upper-tail probabilities', () => {
+  const sample = counts({ a: 200, b: 0, c: 100 });
+  const expected = counts({ a: 100, b: 100, c: 100 });
+  // With two degrees of freedom the upper tail at x equals exp(-x / 2).
+  assert.equal(categoricalDistance(sample, expected, statisticOnly), 200);
+  near(categoricalDistance(sample, expected, chiSquare), Math.exp(-100));
+});
+
 test('chi-square joins small categories', () => {
   const statistic = (sample: Record<string, number>, expected: Record<string, number>) =>
     categoricalDistance(counts(sample), counts(expected), statisticOnly);
@@ -106,6 +114,36 @@ test('chi-square joins small categories', () => {
     ),
     6.827423492761593,
   );
+});
+
+test('chi-square breaks ties by the surviving category’s original position', () => {
+  const sample = counts({ a: 5, b: 4, c: 1, d: 2, e: 10, f: 10, g: 10, h: 8 });
+  const expected = counts({ a: 1, b: 1, c: 2, d: 2, e: 10, f: 10, g: 10, h: 14 });
+  // a joins b. Of the three twos, b then joins c and d stays separate.
+  near(
+    categoricalDistance(sample, expected, { ...statisticOnly, absThresholdYates: 4 }),
+    36 / 4 + 36 / 14,
+  );
+});
+
+test('chi-square applies the two-category threshold after a merge', () => {
+  const sample = counts({ a: 1, b: 1, c: 18 });
+  const expected = counts({ a: 3, b: 3, c: 14 });
+  assert.ok(Number.isNaN(categoricalDistance(sample, expected, chiSquare)));
+  near(
+    categoricalDistance(sample, expected, { ...statisticOnly, absThresholdCochran: 6 }),
+    16 / 6 + 16 / 14,
+  );
+});
+
+test('chi-square merges thousands of equally small categories', () => {
+  const sample = new Map<string, number>();
+  const expected = new Map<string, number>();
+  for (let i = 0; i < 4096; i++) {
+    sample.set(String(i), i % 2 === 0 ? 0 : 2);
+    expected.set(String(i), 1);
+  }
+  assert.equal(categoricalDistance(sample, expected, chiSquare), 1);
 });
 
 test('chi-square needs two categories', () => {
