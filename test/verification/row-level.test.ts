@@ -56,6 +56,41 @@ const metricsOf = (result: VerificationResult) =>
       .map(({ instance, name, value }) => [`${instance} ${name}`, value]),
   );
 
+test('a single header and a composite key keep separate results in either order', async () => {
+  const data = table({ 'last, first': 'string', last: 'string', first: 'string' }, [
+    ['same', 'Jones', 'Pat'],
+    ['same', 'Smith', 'Sam'],
+  ]);
+  const pair = rule('pair').isPrimaryKey(['last', 'first']);
+  const single = rule('single').isUnique('last, first');
+  for (const checks of [[pair, single], [single, pair]]) {
+    const { result, rows } = await run(data, checks);
+    assert.equal(result.status, 'error');
+    assert.equal(result.checkResults.get(pair)?.status, 'success');
+    assert.equal(result.checkResults.get(single)?.status, 'error');
+    assert.equal(result.metrics.entries.length, 2);
+    assert.deepEqual(rows.map(({ pair, single }) => [pair, single]), [[true, false], [true, false]]);
+  }
+  const together = rule().isPrimaryKey(['last', 'first']).isUnique('last, first');
+  assert.equal(together.requiredAnalyzers().length, 2);
+  assert.equal((await run(data, [together])).result.status, 'error');
+});
+
+test('pattern checks share results only for the same engine and flags', async () => {
+  const data = table('text STRING', [['🐧'], ['A']]);
+  const plain = rule('plain').hasPattern('text', /^.$/);
+  const unicode = rule('unicode').hasPattern('text', /^.$/u);
+  const java = rule('java').hasPattern('text', '^.$');
+  for (const checks of [[plain, unicode, java], [java, unicode, plain]]) {
+    const { result, rows } = await run(data, checks);
+    assert.deepEqual(result.failures.map(({ check }) => check.description), ['plain']);
+    assert.deepEqual(rows.map(({ plain, unicode, java }) => [plain, unicode, java]), [
+      [false, true, true],
+      [true, true, true],
+    ]);
+  }
+});
+
 test('a row is fine when all constraints of a check are met', async () => {
   const data = getDfCompleteAndInCompleteColumns();
   const both = rule('rule1').isComplete('att1').isComplete('att2');

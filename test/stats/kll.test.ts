@@ -5,6 +5,39 @@ import { JavaRandom } from '../anomaly/java-random.ts';
 
 const LENGTH = 1_000_000;
 
+test('cached ranks match a direct weighted scan before and after changes', () => {
+  const values = [-Infinity, -5, -0, 0, 1, 1, 2, 8, Infinity, NaN];
+  const verify = (sketch: KllSketch) => {
+    const levels = sketch.levels();
+    for (const probe of [...values, -0.5, 1.5, 9]) {
+      let inclusive = 0;
+      let exclusive = 0;
+      levels.forEach((level, height) => {
+        for (const item of level) {
+          if (!(item > probe)) inclusive += 2 ** height;
+          if (item < probe) exclusive += 2 ** height;
+        }
+      });
+      assert.equal(sketch.rank(probe), inclusive);
+      assert.equal(sketch.rankExclusive(probe), exclusive);
+    }
+  };
+  const sketch = new KllSketch(16);
+  verify(sketch);
+  const random = new JavaRandom(18);
+  for (let batch = 0; batch < 12; batch++) {
+    for (const value of random.shuffle(values)) sketch.add(value);
+    verify(sketch);
+  }
+  const restored = KllSketch.of(16, 0.64, [values, [NaN, 0, -0], [2, 1, 1]]);
+  verify(restored);
+  verify(sketch.merge(restored));
+  const large = Array.from({ length: 55 }, () => [] as number[]);
+  large[0] = [1, 2, 3];
+  large[54] = [-5];
+  verify(KllSketch.of(16, 0.64, large));
+});
+
 function assertRanks(sketch: KllSketch, k: number, length: number): void {
   const epsilon = 100 / k;
   const step = Math.ceil(Math.max(epsilon * 0.2 * length, 1));

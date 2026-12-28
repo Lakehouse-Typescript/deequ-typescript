@@ -234,6 +234,64 @@ test('row level: one row per row even if several texts are the same number', asy
   assert.deepEqual(await outcomes(result), [true, false, false]);
 });
 
+test('numeric flags stay on their own side when the column order changes', async () => {
+  const numbers = [{ id: 1, active: 1 }, { id: 2, active: 0 }, { id: 3, active: 2 }];
+  const flags = [{ enabled: false, id: 1 }, { enabled: false, id: 2 }, { enabled: true, id: 3 }];
+  const keys = { id: 'id' } as const;
+  const options = { compCols: { active: 'enabled' } } as const;
+  for (const right of [flags, flags.map(({ id, enabled }) => ({ id, enabled }))]) {
+    assert.deepEqual(await columnMatch(numbers, right, keys, always, options), matched(1, 3));
+    assert.deepEqual(await outcomes(await columnMatchRowLevel(numbers, right, keys, options)), [
+      false, true, false,
+    ]);
+    const reverse = { compCols: { enabled: 'active' } } as const;
+    assert.deepEqual(await columnMatch(right, numbers, keys, always, reverse), matched(1, 3));
+  }
+});
+
+test('strict keys catch collisions on either side before applying the assertion', async () => {
+  const ids = table('id|value', [['01', 'x'], ['1', 'x']]);
+  const numbers = table('id|value', [[1, 'x'], [2, 'y']]);
+  const keys = { id: 'id' } as const;
+  assert.deepEqual(await columnMatch(ids, numbers, keys, always), matched(2, 2));
+  for (const [left, right, side] of [[ids, numbers, 1], [numbers, ids, 2]] as const) {
+    const options = { strictKeys: true };
+    const result = await columnMatch(left, right, keys, () => assert.fail(), options);
+    assert(result.status === 'failed');
+    assert.match(result.errorMessage, /after SQL type conversion/);
+    assert.match(result.errorMessage, new RegExp(`Dataframe ${side}, there are 1 unique records`));
+    assert.equal(result.totalCount, undefined);
+    assert.deepEqual(await columnMatchRowLevel(left, right, keys, options), result);
+  }
+});
+
+test('strict keys compare complete tuples and keep NULL keys unmatched', async () => {
+  const left = table('tenant|code|name', [[1, '01', 'a'], [0, '1', 'b'], [null, '2', 'c']]);
+  const right = table(
+    'id|name|active',
+    [[1, 'b', false], [1, 'a', true], [2, 'c', null]],
+    'id int, name string, active boolean',
+  );
+  const keys = { tenant: 'active', code: 'id' };
+  const options = { strictKeys: true };
+  assert.deepEqual(await columnMatch(left, right, keys, always, options), matched(2, 3));
+  assert.deepEqual(await outcomes(await columnMatchRowLevel(left, right, keys, options)), [
+    true, true, false,
+  ]);
+  const extra = table('tenant|code|name', [[1, '1', 'd']]);
+  const duplicate = await columnMatchRowLevel(left.union(extra), right, keys, options);
+  assert(duplicate.status === 'failed');
+  assert.match(duplicate.errorMessage, /3 unique records and 4 rows/);
+});
+
+test('strict keys detect distinct long IDs that compare as the same double', async () => {
+  const left = [{ id: 9007199254740992n }, { id: 9007199254740993n }];
+  const right = [{ id: 9007199254740992 }, { id: 2 }];
+  const result = await columnMatch(left, right, { id: 'id' }, always, { strictKeys: true });
+  assert(result.status === 'failed');
+  assert.match(result.errorMessage, /after SQL type conversion/);
+});
+
 test('columns that SQL cannot compare', async () => {
   const numbers = table('id|n', [[1, 5]]);
   const dates = table('id|n', [[1, '2024-01-01']], 'id int, n date');

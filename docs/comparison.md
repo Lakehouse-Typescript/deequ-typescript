@@ -42,6 +42,24 @@ The third argument maps the key columns of the first dataset to those of the sec
 the options does the same for the columns to compare; by default all others are compared.
 `passedCount` is the number of rows of the first dataset that have an equal partner.
 
+For one-to-one reconciliation, set `strictKeys: true` to check that the keys in each dataset
+stay unique after SQL type conversion. For example, when matching text IDs against integers,
+`'01'` and `'1'` both become `1`. By default, each dataset checks uniqueness in its original
+types. Both comparison methods and `doesDatasetMatch` accept the option.
+
+```ts
+const incoming = [{ id: '01' }, { id: '02' }];
+const stored = [{ user: 1 }, { user: 2 }];
+const verified = await DataSynchronization.columnMatch(
+  incoming, stored, { id: 'user' }, (ratio) => ratio === 1, { strictKeys: true },
+);
+console.log(verified);
+```
+
+```text
+{ status: 'succeeded', passedCount: 2, totalCount: 2 }
+```
+
 The status `failed` also covers input mismatches. Look in `errorMessage` for details such as
 the required key column or the row count of each dataset.
 

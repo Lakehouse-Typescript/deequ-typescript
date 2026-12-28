@@ -222,6 +222,14 @@ test('row level: numbers are compared to texts as numbers', async () => {
   assert.deepEqual(await valuesOf(result.data, 'outcome'), [true, true, false]);
 });
 
+test('row level: numeric codes are checked against the mapped boolean column', async () => {
+  const rows = [{ code: 1 }, { code: 0 }, { code: null }];
+  const flags = [{ id: 1, enabled: false }];
+  const result = await subsetCheckRowLevel(rows, ['code'], flags, ['enabled']);
+  assert(result.status === 'succeeded');
+  assert.deepEqual(await valuesOf(result.data, 'outcome'), [false, true, false]);
+});
+
 test('row level: more columns than Deequ keeps in order, and one column twice', async () => {
   const data = table('a|b|c|d|e', [[1, 2, 3, 4, 5]]);
   const columns = ['a', 'b', 'c', 'd', 'e'];

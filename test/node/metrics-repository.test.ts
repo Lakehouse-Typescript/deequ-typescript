@@ -5,6 +5,7 @@ import { describe, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { Completeness, PatternMatch, Size } from '../../src/analyzers/counts.ts';
 import { Maximum } from '../../src/analyzers/extremes.ts';
+import { CountDistinct, Uniqueness } from '../../src/analyzers/grouping.ts';
 import { Histogram } from '../../src/analyzers/histogram.ts';
 import { Dataset } from '../../src/data/dataset.ts';
 import { doubleMetric, succeeded } from '../../src/metrics/metric.ts';
@@ -143,6 +144,36 @@ describe('the file of a FileSystemMetricsRepository', () => {
     await repository.save({ dataSetDate: 1 }, context);
     const stored = await repository.loadByKey({ dataSetDate: 1 });
     assert.deepEqual(stored?.analyzers, patterns);
+  });
+
+  test('reuses each column list and pattern independently of the display text', async () => {
+    const file = await newFile();
+    const key = { dataSetDate: 1 };
+    const data = Dataset.fromRows([
+      { 'last, first': 'same', last: 'Jones', first: 'Pat' },
+      { 'last, first': 'same', last: 'Smith', first: 'Sam' },
+    ]);
+    const analyzers = [
+      new Uniqueness('last, first'),
+      new Uniqueness(['last', 'first']),
+      new CountDistinct('last, first'),
+      new CountDistinct(['last', 'first']),
+      new PatternMatch('last', /Jones/),
+      new PatternMatch('last', '/Jones/'),
+    ] as const;
+    assert.equal(String(analyzers[0]), String(analyzers[1]));
+    assert.equal(analyzers[1].key, String(analyzers[1]));
+    await AnalysisRunner.onData(data)
+      .addAnalyzers(analyzers)
+      .useRepository(new FileSystemMetricsRepository(file))
+      .saveOrAppendResult(key)
+      .run();
+    const reused = await AnalysisRunner.onData(data)
+      .addAnalyzers(analyzers.toReversed())
+      .useRepository(new FileSystemMetricsRepository(file))
+      .reuseExistingResultsForKey(key, { failIfResultsMissing: true })
+      .run();
+    assert.deepEqual(analyzers.map((a) => reused.metric(a)?.get()), [0, 1, 1, 2, 0.5, 0]);
   });
 
   test('has to be a local one', () => {

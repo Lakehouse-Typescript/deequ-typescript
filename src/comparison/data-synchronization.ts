@@ -23,8 +23,14 @@ import {
 } from './result.ts';
 import { KeyCounter, RowMatcher } from './row-matcher.ts';
 
+/** How to check that each row has a distinct key. */
+export interface MatchKeyOptions {
+  /** Check uniqueness after SQL type conversion in each dataset. Default: check the original keys. */
+  readonly strictKeys?: boolean;
+}
+
 /** The options of {@link DataSynchronization}. */
-export interface ColumnMatchOptions<Left, Right> {
+export interface ColumnMatchOptions<Left, Right> extends MatchKeyOptions {
   /**
    * The columns to compare besides the keys, at least one. Default: all columns of the first
    * dataset that are not keys, with the columns of the same name in the second.
@@ -56,10 +62,10 @@ export const DataSynchronization = {
       return failed(keys);
     }
     const compared = findCompared(first, second, keys, options.compCols);
-    const reference = await readReference(first, second, keys, compared, '=');
+    const reference = await readReference(first, second, keys, compared, '=', options.strictKeys);
     const { matcher } = reference;
     const isMatched = matcher instanceof RowMatcher ? matcher.hasPartner() : undefined;
-    const counter = new KeyCounter(keys.left);
+    const counter = new KeyCounter(reference.firstKeys);
     let passedCount = 0;
     for await (const batch of first.batches(reference.reads)) {
       const scope = new Scope(batch);
@@ -67,7 +73,7 @@ export const DataSynchronization = {
       passedCount += isMatched ? countSelected(selection(scope.evaluate(isMatched))) : 0;
     }
     const problem =
-      duplicateKeys(colKeyMap, counter, reference.keys) ??
+      duplicateKeys(colKeyMap, counter, reference.keys, options.strictKeys) ??
       problemOf(compared) ??
       (counter.rows === reference.keys.rows
         ? undefined
@@ -108,14 +114,14 @@ export const DataSynchronization = {
       return failed(keys);
     }
     const compared = findCompared(first, second, keys, compCols);
-    const reference = await readReference(first, second, keys, compared, '<=>');
-    const counter = new KeyCounter(keys.left);
-    for await (const batch of first.batches(columnsOf(keys.left))) {
+    const reference = await readReference(first, second, keys, compared, '<=>', options.strictKeys);
+    const counter = new KeyCounter(reference.firstKeys);
+    for await (const batch of first.batches(columnsOf(reference.firstKeys))) {
       counter.add(new Scope(batch));
     }
     const { matcher } = reference;
     const problem =
-      duplicateKeys(colKeyMap, counter, reference.keys) ??
+      duplicateKeys(colKeyMap, counter, reference.keys, options.strictKeys) ??
       problemOf(compared) ??
       problemOf(matcher);
     return matcher instanceof RowMatcher && problem === undefined
@@ -182,6 +188,7 @@ function problemOf(found: object | string | undefined): string | undefined {
 }
 
 interface Reference {
+  readonly firstKeys: ColumnPairs['left'];
   readonly keys: KeyCounter;
   /** What the comparison reads of the first dataset. */
   readonly reads: Needed;
@@ -196,36 +203,42 @@ async function readReference(
   keys: ColumnPairs,
   compared: ColumnPairs | string,
   operator: '=' | '<=>',
+  strictKeys = false,
 ): Promise<Reference> {
-  const pairs = orProblem(() => [
-    ...castPairs(ds1, keys, '='),
-    ...(typeof compared === 'string' ? [] : castPairs(ds1, compared, operator)),
-  ]);
+  const keyPairs = orProblem(() => castPairs(ds1, keys, '='));
+  const pairs = typeof keyPairs === 'string' || typeof compared === 'string'
+    ? keyPairs
+    : orProblem(() => [...keyPairs, ...castPairs(ds1, compared, operator)]);
+  // Count the exact key expressions used by the join, independently of the compared values.
+  const converted = strictKeys && typeof keyPairs !== 'string' ? keyPairs : undefined;
+  const firstKeys = converted?.map((pair) => pair.left) ?? keys.left;
+  const secondKeys = converted?.map((pair) => pair.right) ?? keys.right;
   const all = typeof pairs === 'string' ? [] : pairs;
   const needed = columnsOf([...keys.right, ...all.map((pair) => pair.right)]);
   const reads = columnsOf([...keys.left, ...all.map((pair) => pair.left)]);
   const types = ds2.schema.fields.map((field) => field.type);
   const scope = new Scope(await materialize(new ScanPlan(ds2, types), needed));
-  const counter = new KeyCounter(keys.right);
+  const counter = new KeyCounter(secondKeys);
   counter.add(scope);
   if (typeof compared === 'string' || !counter.isUnique) {
-    return { keys: counter, reads };
+    return { firstKeys, keys: counter, reads };
   }
   const matcher = typeof pairs === 'string' ? pairs : new RowMatcher(pairs, scope);
-  return { keys: counter, reads, matcher };
+  return { firstKeys, keys: counter, reads, matcher };
 }
 
 function duplicateKeys(
   colKeyMap: object,
   first: KeyCounter,
   second: KeyCounter,
+  strictKeys = false,
 ): string | undefined {
   if (first.isUnique && second.isUnique) {
     return undefined;
   }
   return (
     'The selected columns are not comparable due to duplicates present in the dataset. ' +
-    'Comparison keys must be unique, but ' +
+    `Comparison keys must be unique${strictKeys ? ' after SQL type conversion' : ''}, but ` +
     `in Dataframe 1, there are ${first.distinct} unique records and ${first.rows} rows, and ` +
     `in Dataframe 2, there are ${second.distinct} unique records and ${second.rows} rows, ` +
     `based on the combination of keys {${Object.keys(colKeyMap).join(', ')}} in Dataframe 1 ` +

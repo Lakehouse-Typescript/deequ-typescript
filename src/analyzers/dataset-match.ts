@@ -1,4 +1,4 @@
-import { DataSynchronization } from '../comparison/data-synchronization.ts';
+import { DataSynchronization, type MatchKeyOptions } from '../comparison/data-synchronization.ts';
 import type { Dataset } from '../data/dataset.ts';
 import { DeequError } from '../errors.ts';
 import { type DoubleMetric, doubleMetric, failed, succeeded } from '../metrics/metric.ts';
@@ -31,7 +31,7 @@ export class DatasetMatchState implements DoubleValuedState<DatasetMatchState> {
 }
 
 /** Options of {@link DatasetMatchAnalyzer}. */
-export interface DatasetMatchOptions<Column extends string = string> {
+export interface DatasetMatchOptions<Column extends string = string> extends MatchKeyOptions {
   /** The columns to compare besides the keys; see `compCols` of {@link DataSynchronization}. */
   readonly matchColumnMappings?: { readonly [Name in Column]: string };
 }
@@ -47,6 +47,7 @@ export class DatasetMatchAnalyzer<
   readonly dfToCompare: Dataset<any>;
   readonly columnMappings: { readonly [Name in Key]: string };
   readonly assertion: (value: number) => boolean;
+  readonly strictKeys: boolean;
   readonly matchColumnMappings?: { readonly [Name in Column]: string };
   readonly columns: readonly (Key | Column)[];
 
@@ -64,6 +65,7 @@ export class DatasetMatchAnalyzer<
     this.dfToCompare = dfToCompare;
     this.columnMappings = columnMappings;
     this.assertion = assertion;
+    this.strictKeys = options.strictKeys ?? false;
     this.matchColumnMappings = options.matchColumnMappings;
     this.columns = [
       ...new Set([
@@ -79,7 +81,7 @@ export class DatasetMatchAnalyzer<
       this.dfToCompare,
       this.columnMappings,
       this.assertion,
-      { compCols: this.matchColumnMappings },
+      { compCols: this.matchColumnMappings, strictKeys: this.strictKeys },
     );
     const { passedCount = 0, totalCount } = result;
     if (result.status === 'failed' && totalCount === undefined) {
@@ -109,6 +111,7 @@ export class DatasetMatchAnalyzer<
       mapText(this.columnMappings),
       '<function1>',
       option(matchColumnMappings && mapText(matchColumnMappings)),
+      ...(this.strictKeys ? ['strictKeys=true'] : []),
     );
   }
 

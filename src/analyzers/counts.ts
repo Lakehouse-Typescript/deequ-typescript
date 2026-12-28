@@ -223,7 +223,7 @@ export class PatternMatch<Column extends string = string> extends StandardScanSh
   #matches(data: Dataset<any>): Expression {
     const test = patternTest(this.pattern);
     return new VectorExpression(
-      `matches ${patternText(this.pattern)}`,
+      `matches ${JSON.stringify(patternIdentity(this.pattern))}`,
       [columnOf(data, this.column)],
       BOOLEAN,
       ([texts], length) => {
@@ -267,10 +267,13 @@ export class PatternMatch<Column extends string = string> extends StandardScanSh
 
   override get key(): string {
     const { pattern, column, where } = this;
-    // Both kinds of patterns can look the same, but Java and JavaScript read some differently.
-    const text = typeof pattern === 'string' ? pattern : `/${pattern.source}/${flagsOf(pattern)}`;
-    return caseClass('PatternMatch', column, text, option(where));
+    return JSON.stringify(['PatternMatch', column, patternIdentity(pattern), where]);
   }
+}
+
+/** Java pattern text can itself look like a JavaScript literal, including the slashes. */
+function patternIdentity(pattern: string | RegExp): string | readonly [string, string] {
+  return typeof pattern === 'string' ? pattern : [pattern.source, flagsOf(pattern)];
 }
 
 /** The text by which a pattern is known; flags are written in front as in Java. */

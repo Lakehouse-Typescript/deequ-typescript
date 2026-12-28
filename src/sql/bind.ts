@@ -629,11 +629,13 @@ export class Binder implements FunctionContext {
     }
     let type = comparisonType(a.type, b.type);
     let [left, right] = [a, b];
-    if (!type && a.type.name === 'boolean' && isNumeric(b.type)) {
-      return this.#compareBoolean(op, a, b);
-    }
-    if (!type && b.type.name === 'boolean' && isNumeric(a.type)) {
-      return this.#compareBoolean(op, b, a);
+    // Each side can belong to a different dataset. Cast the flag to 0 or 1 in place.
+    if (op === '=' || op === '<=>' || op === '!=') {
+      if (a.type.name === 'boolean' && isNumeric(b.type)) {
+        type = b.type;
+      } else if (b.type.name === 'boolean' && isNumeric(a.type)) {
+        type = a.type;
+      }
     }
     if (!type && (a.type.name === 'decimal' || b.type.name === 'decimal')) {
       [left, right] = this.#mixDecimal(a, b);
@@ -674,22 +676,6 @@ export class Binder implements FunctionContext {
       return undefined;
     }
     return new Literal(BOOLEAN, whole > 0n === op.startsWith('<'));
-  }
-
-  /** `flag = 1` means `flag` and `flag = 0` means `NOT flag`; other numbers equal neither. */
-  #compareBoolean(
-    op: ComparisonOperator | '<=>',
-    flag: Expression,
-    number: Expression,
-  ): Expression {
-    if (op !== '=' && op !== '<=>') {
-      if (op === '!=') {
-        return negation(this.#compareBoolean('=', flag, number));
-      }
-      throw mismatch(op, flag, number);
-    }
-    const asNumber = castTo(flag, number.type, this.zone);
-    return this.compare(op, asNumber, number);
   }
 
   /** `value IN (options)`. */

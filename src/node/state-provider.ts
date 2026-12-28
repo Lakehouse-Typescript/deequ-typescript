@@ -3,12 +3,14 @@ import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Analyzer, StateLoader, StatePersister } from '../analyzers/analyzer.ts';
 import { ByteReader, ByteWriter } from '../analyzers/bytes.ts';
+import { PatternMatch } from '../analyzers/counts.ts';
 import { COUNT_COLUMN, FrequenciesAndNumRows } from '../analyzers/frequencies.ts';
 import { FrequencyBasedAnalyzer } from '../analyzers/grouping.ts';
 import { Histogram } from '../analyzers/histogram.ts';
 import { NumMatches, type StateCodec } from '../analyzers/state.ts';
 import { encodeParquet } from '../data/parquet-writer.ts';
 import { DeequError, messageOf } from '../errors.ts';
+import { unquoted } from '../sql/quote.ts';
 import { type Field, LONG } from '../types/data-type.ts';
 import { cellAt, NumberVector, type Vector } from '../vector/vector.ts';
 import {
@@ -50,7 +52,16 @@ export class FileSystemStateProvider implements StateLoader, StatePersister {
   async load<S>(analyzer: Analyzer<S>): Promise<S | undefined> {
     const path = this.#pathOf(analyzer);
     if (hasFrequencies(analyzer)) {
-      return (await this.#loadFrequencies(path)) as S | undefined;
+      const state = await this.#loadFrequencies(path);
+      // An earlier run could have stored one comma-separated header under a composite key.
+      if (state && analyzer instanceof FrequencyBasedAnalyzer && analyzer.columns.length > 0) {
+        const expected = analyzer.columns.map((column) => unquoted(column).toLowerCase()).sort();
+        const actual = state.columns.map(({ name }) => name.toLowerCase()).sort();
+        if (expected.length !== actual.length || expected.some((name, i) => name !== actual[i])) {
+          throw new DeequError('INVALID_DATA', `Stored columns at ${path} differ from ${analyzer}`);
+        }
+      }
+      return state as S | undefined;
     }
     if (analyzer.stateCodec === undefined) {
       throw withoutFormat('load', analyzer);
@@ -72,10 +83,20 @@ export class FileSystemStateProvider implements StateLoader, StatePersister {
   }
 
   #pathOf(analyzer: Analyzer): string {
-    const text =
-      analyzer instanceof Histogram && analyzer.binningFunction !== undefined
-        ? `${analyzer}${analyzer.binningFunction}`
-        : String(analyzer);
+    let text = String(analyzer);
+    if (analyzer instanceof Histogram && analyzer.binningFunction !== undefined) {
+      text += analyzer.binningFunction;
+    } else if (analyzer instanceof FrequencyBasedAnalyzer) {
+      text = analyzer.key;
+    } else if (
+      analyzer instanceof PatternMatch &&
+      (typeof analyzer.pattern !== 'string' ||
+        analyzer.column.includes(',') ||
+        analyzer.pattern.includes(',Some('))
+    ) {
+      // Scala's text omits the engine and does not escape field or filter separators.
+      text = analyzer.key;
+    }
     return `${this.locationPrefix}-${stringHash(text, HASH_SEED)}`;
   }
 

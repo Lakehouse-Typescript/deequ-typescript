@@ -63,7 +63,7 @@ export abstract class Analyzer<
   /** The metric that reports an error. */
   abstract toFailureMetric(error: unknown): M;
 
-  /** Identifies the analyzer; two analyzers with the same text compute the same metric. */
+  /** The human-readable description used in constraint names and Deequ output. */
   abstract toString(): string;
 
   /** Tells analyzers apart that print the same text but differ, for example in a function. */

@@ -129,6 +129,19 @@ Deequ's file format, which rounds totals to double precision. Keep `RatioOfSums`
 standalone `Compliance` states with all-NULL predicates in memory. To save a combined
 `Compliance` state, merge it with a state that contains at least one true or false predicate.
 
+### Upgrading saved checks
+
+Frequency analyzers keep a column named `last, first` separate from the pair `['last', 'first']`.
+Pattern checks also track the regular expression engine and its flags. Use a Java pattern string
+such as `'^.$'` to share state with Scala, or a JavaScript expression such as `/^.$/u` to use
+JavaScript's Unicode matching rules.
+
+JavaScript regular expressions and frequency checks on empty or comma-containing column names
+use new state filenames. The same applies to pattern checks on comma-containing names and Java
+patterns containing the filter separator `,Some(`. When upgrading, replay the original partitions with a
+fresh state prefix and save the new metrics under a fresh result key. This also refreshes any
+checks that previously shared a result because their display names matched.
+
 ## Repositories: metrics over time
 
 ```ts

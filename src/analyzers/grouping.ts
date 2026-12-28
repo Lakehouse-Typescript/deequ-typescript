@@ -109,6 +109,15 @@ export abstract class FrequencyBasedAnalyzer<
     this.where = options.where;
   }
 
+  override get key(): string {
+    // Scala prints both a header named "last, first" and two columns as List(last, first).
+    // Keep ordinary Deequ keys while retaining the actual boundaries for ambiguous names.
+    const text = this.toString();
+    return this.columns.some((name) => name === '' || name.includes(','))
+      ? JSON.stringify([text, this.columns, this.where])
+      : text;
+  }
+
   /** The analyzers with the same text here share their state. */
   get grouping(): string {
     return JSON.stringify([[...this.columns].sort(), this.where]);
@@ -139,7 +148,7 @@ export abstract class FrequencyBasedAnalyzer<
     const columns = grouping.map((column) => columnOf(data, column));
     const filter = new RowFilter(data, this.where);
     const keys = columns.map((column) => column.key).sort();
-    const key = `frequencies ${keys.join(',')} ${filter.condition?.key ?? ''}`;
+    const key = `frequencies ${JSON.stringify([keys, filter.condition?.key])}`;
     const names = grouping.map((column) => nameOf(data, column));
     return pool.share(key, () => new FrequencyScan(names, columns, filter));
   }

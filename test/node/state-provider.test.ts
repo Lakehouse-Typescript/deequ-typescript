@@ -61,7 +61,7 @@ const STORED: readonly (readonly [Analyzer, number])[] = [
   [new Completeness('att1'), -325401123],
   [new Completeness('att1', { where: 'count > 12' }), -465683450],
   [new Compliance('rule1', "att1 = 'b'", { columns: ['att1'] }), 984885745],
-  [new PatternMatch('att1', /[ab]/), 867779624],
+  [new PatternMatch('att1', '[ab]'), 867779624],
   [new Sum('price'), -203192211],
   [new Mean('price'), -1306315805],
   [new Minimum('price'), -1582657611],
@@ -197,6 +197,15 @@ describe('states written by this library', () => {
     assert.equal(await provider.load(byText), undefined);
     assert.ok((await provider.load(byLength)) !== undefined);
   });
+
+  test('detect a legacy state saved for a different set of columns', async () => {
+    const provider = new FileSystemStateProvider(join(await newFolder(), 'state'));
+    const data = table({ 'a, b': 'string' }, [['x'], ['x']]);
+    const pair = new Uniqueness(['a', 'b']);
+    // Earlier versions used the same file name for both column lists.
+    await provider.persist(pair, await stateOf(new Uniqueness('a, b'), data));
+    await assert.rejects(provider.load(pair), { code: 'INVALID_DATA', message: /Stored columns/ });
+  });
 });
 
 describe('state providers', () => {
@@ -211,6 +220,31 @@ describe('state providers', () => {
     'with files': async () => new FileSystemStateProvider(join(await newFolder(), 'state')),
   };
   for (const [name, create] of Object.entries(providers)) {
+    test(`separate states with the same display text ${name}`, async () => {
+      const provider = await create();
+      const data = table({ 'a, b': 'string', a: 'string', b: 'string' }, [
+        ['same', '🐧', 'one'],
+        ['same', 'A', 'two'],
+      ]);
+      const analyzers = [
+        new Uniqueness('a, b'),
+        new Uniqueness(['a', 'b']),
+        new PatternMatch('a', /^.$/),
+        new PatternMatch('a', /^.$/u),
+        new PatternMatch('a', '^.$'),
+        new PatternMatch('a, b', 'same'),
+        new PatternMatch('a', ' b,same'),
+      ];
+      const computed = await AnalysisRunner.onData(data)
+        .addAnalyzers(analyzers)
+        .saveStatesWith(provider)
+        .run();
+      const expected = [0, 1, 0.5, 1, 1, 1, 0];
+      assert.deepEqual(analyzers.map((a) => computed.metric(a)?.get()), expected);
+      const restored = await AnalysisRunner.runOnAggregatedStates(data.schema, analyzers, [provider]);
+      assert.deepEqual(analyzers.map((a) => restored.metric(a)?.get()), expected);
+    });
+
     test(`restore all states ${name}`, async () => {
       const provider = await create();
       for (const analyzer of ANALYZERS) {

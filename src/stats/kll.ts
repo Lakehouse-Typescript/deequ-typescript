@@ -60,6 +60,12 @@ class Compactor {
   }
 }
 
+interface RankIndex {
+  items: Float64Array;
+  upTo: Float64Array;
+  nanWeight: number;
+}
+
 /** The quantile sketch of Karnin, Lang and Liberty, without the sampling step, as in Deequ. */
 export class KllSketch {
   readonly sketchSize: number;
@@ -68,7 +74,8 @@ export class KllSketch {
   readonly #capacities: number[] = [];
   #capacity = 0;
   #size = 0;
-  #ranks: { items: Float64Array; upTo: Float64Array } | undefined;
+  #ranks: RankIndex | undefined;
+  #queried = false;
 
   constructor(sketchSize: number, shrinkingFactor = 0.64) {
     this.sketchSize = sketchSize;
@@ -95,6 +102,7 @@ export class KllSketch {
 
   add(value: number): void {
     this.#ranks = undefined;
+    this.#queried = false;
     this.#compactors[0].push(value);
     this.#size += 1;
     if (this.#size > this.#capacity) {
@@ -157,7 +165,7 @@ export class KllSketch {
     return this.#compactors.map((level) => [...level.view()]);
   }
 
-  #sorted(): { items: Float64Array; upTo: Float64Array } {
+  #sorted(): RankIndex {
     if (this.#ranks === undefined) {
       const entries: [item: number, weight: number][] = [];
       this.#compactors.forEach((level, height) => {
@@ -168,20 +176,43 @@ export class KllSketch {
       entries.sort((a, b) => compareDoubles(a[0], b[0]));
       const items = new Float64Array(entries.length);
       const upTo = new Float64Array(entries.length + 1);
+      let nanWeight = 0;
       entries.forEach(([item, weight], i) => {
         items[i] = item;
         upTo[i + 1] = upTo[i] + weight;
+        if (Number.isNaN(item)) nanWeight += weight;
       });
-      this.#ranks = { items, upTo };
+      this.#ranks = { items, upTo, nanWeight };
     }
     return this.#ranks;
   }
 
-  #weightOf(accepts: (item: number) => boolean): number {
+  #rank(value: number, inclusive: boolean): number {
+    // A single query between updates needs only a scan. Repeated queries share the
+    // sorted weights with rankMap and quantiles.
+    if (this.#queried || this.#ranks) {
+      const { items, upTo, nanWeight } = this.#sorted();
+      const total = upTo[items.length];
+      if (Number.isSafeInteger(total)) {
+        if (Number.isNaN(value)) return inclusive ? total : 0;
+        let low = 0;
+        let high = items.length;
+        while (low < high) {
+          const mid = Math.floor((low + high) / 2);
+          const item = items[mid];
+          if (item < value || (inclusive && item === value)) low = mid + 1;
+          else high = mid;
+        }
+        // NaNs sort last but satisfy !(item > value) for every value.
+        return upTo[low] + (inclusive ? nanWeight : 0);
+      }
+    }
+    // Preserve level order for restored sketches whose weights exceed exact integer precision.
+    this.#queried = true;
     let sum = 0;
     this.#compactors.forEach((level, height) => {
       for (const item of level.view()) {
-        sum += accepts(item) ? 2 ** height : 0;
+        if (inclusive ? !(item > value) : item < value) sum += 2 ** height;
       }
     });
     return sum;
@@ -189,12 +220,12 @@ export class KllSketch {
 
   /** About how many values are not greater than the given one; NaN counts as not greater. */
   rank(value: number): number {
-    return this.#weightOf((item) => !(item > value));
+    return this.#rank(value, true);
   }
 
   /** About how many values are less than the given one. */
   rankExclusive(value: number): number {
-    return this.#weightOf((item) => item < value);
+    return this.#rank(value, false);
   }
 
   /** The distinct items in ascending order, each with the number of values up to it. */
