@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { type ParquetField, writeParquet } from 'parquet-typescript';
+import { Completeness } from '../../src/analyzers/counts.ts';
+import { SchemaMatch } from '../../src/comparison/index.ts';
 import { Dataset } from '../../src/data/dataset.ts';
 import { encodeParquet } from '../../src/data/parquet-writer.ts';
 import { fromParquet } from '../../src/data/parquet.ts';
-import { table } from '../helpers.ts';
+import { table, valueOf } from '../helpers.ts';
 
 const SCHEMA: ParquetField[] = [
   { name: 'id', type: 'long', required: true },
@@ -74,6 +76,65 @@ describe('fromParquet', () => {
     const other = writeParquet([{ name: 'ID', type: 'long' }], [{ ID: 7n }]);
     const data = await fromParquet([file(0, 1), other]);
     assert.deepEqual((await data.toRows())[1], { id: 7, 'with.dot': null });
+  });
+
+  test('merged schemas expose new fields to schema checks and completeness in either order', async () => {
+    const early = writeParquet([SCHEMA[0]], [{ id: 1n }]);
+    const late = file(2, 3);
+    const expected = table('id bigint, `with.dot` string', []);
+    assert.deepEqual((await fromParquet([early, late])).columns, ['id']);
+    for (const parts of [[early, late], [late, early]]) {
+      const data = await fromParquet(parts, { mergeSchema: true });
+      const result = await SchemaMatch.matchSchema(data, expected, (ratio) => ratio === 1);
+      assert.deepEqual(result, { status: 'succeeded', ratio: 1 });
+      assert.equal(await valueOf(new Completeness('`with.dot`'), data), 0.5);
+    }
+    const projected = await fromParquet([early, late], {
+      mergeSchema: true, columns: ['WITH.DOT', 'ID'], batchSize: 1,
+    });
+    assert.deepEqual(projected.columns, ['with.dot', 'id']);
+    assert.deepEqual(await projected.toRows(), [
+      { 'with.dot': null, id: 1 },
+      { 'with.dot': 'row 2', id: 2 },
+    ]);
+  });
+
+  test('merges selected fields by name across empty parts and preserves first spelling', async () => {
+    const empty = writeParquet([{ name: 'ID', type: 'long' }], []);
+    const other = writeParquet([{ name: 'note', type: 'string' }], [{ note: 'new' }]);
+    const parts = [empty, other, file(3, 4)];
+    const data = await fromParquet(parts, { mergeSchema: true });
+    assert.deepEqual(data.columns, ['ID', 'note', 'with.dot']);
+    assert.deepEqual(await data.toRows(), [
+      { ID: null, note: 'new', 'with.dot': null },
+      { ID: 3, note: null, 'with.dot': 'row 3' },
+    ]);
+    await assert.rejects(fromParquet(parts, { mergeSchema: true, columns: ['notte'] }), {
+      code: 'NO_SUCH_COLUMN', message: /Did you mean `note`/,
+    });
+    assert.equal(await (await fromParquet(parts, { mergeSchema: true, columns: [] })).count(), 2);
+  });
+
+  test('checks merged types during discovery and skips fields outside the projection', async () => {
+    const bytes = writeParquet(
+      [{ name: 'ID', type: 'string' }, { name: 'at', type: 'time' }],
+      [{ ID: 'two', at: 3n }],
+    );
+    const named = {
+      name: 'part-2',
+      size: bytes.length,
+      readRange: (offset: number, length: number) => bytes.subarray(offset, offset + length),
+    };
+    const parts = [file(1, 2), named];
+    await assert.rejects(fromParquet(parts, { mergeSchema: true, columns: ['id'] }), {
+      code: 'INVALID_DATA', message: /part-2: .*id.*STRING.*BIGINT/i,
+    });
+    const data = await fromParquet(parts, { mergeSchema: true, columns: ['with.dot'] });
+    assert.deepEqual(await data.toRows(), [{ 'with.dot': 'row 1' }, { 'with.dot': null }]);
+    const ambiguous = writeParquet([SCHEMA[0], { name: 'ID', type: 'long' }], [{ id: 1n, ID: 2n }]);
+    await assert.rejects(fromParquet([file(1, 2), ambiguous], { mergeSchema: true }), {
+      code: 'INVALID_DATA', message: /ambiguous/i,
+    });
   });
 
   test('fails when files have different types', async () => {

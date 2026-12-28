@@ -125,17 +125,17 @@ const yesterday = await metricsOf(day(600, 400, 10));
 const today = await metricsOf(day(560, 440, 20));
 
 const [before, after] = [yesterday, today].map((metrics) => metrics.metric(channels)!.get());
-console.log(Distance.categoricalDistance(before, after, { correctForSampleSize: false }));
-console.log(Distance.categoricalDistance(before, after, { method: 'chi-square' }));
+console.log(Distance.categoricalDistance(before, after, { correctForSampleSize: false }).toFixed(6));
+console.log(Distance.categoricalDistance(before, after, { method: 'chi-square' }).toFixed(6));
 
 const [cheap, dear] = [yesterday, today].map((metrics) => metrics.metric(prices)!.get());
-console.log(Distance.numericalDistance(cheap, dear));
+console.log(Distance.numericalDistance(cheap, dear).toFixed(6));
 ```
 
 ```text
-0.03999999999999998
-0.010826921277131252
-0.11950155281000759
+0.040000
+0.010827
+0.119502
 ```
 
 By default the result is the largest difference between shares, less the difference that samples

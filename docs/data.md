@@ -126,6 +126,10 @@ name STRING, age INT, joined DATE
 [ { a: 1, b: 'x' }, { a: 2, b: null } ]
 ```
 
+Unique header names keep their spelling. Repeated names get their zero-based position, and blank
+headers get names like `_c0`. If a generated name is already taken, the reader adds a suffix.
+For example, `a,a,a0` becomes `a0_1,a1,a0`, so a check on `a0` reads the third column.
+
 `readCsvFile` takes a file, a compressed file ending in `.gz`, or a folder as Spark writes it. It
 finds the types by the rules of Spark, reading the whole file once. A `schema` saves this pass. The
 columns of the file are matched with it by their names, in any order and regardless of case, and
@@ -203,6 +207,37 @@ try {
 Deequ reads the schema when you call `fromParquet` and loads columns on each pass. Keep the source
 open until your checks finish. Pass `{ signal }` to `fromParquet` to cancel schema discovery and
 later passes together.
+
+### Check columns added over time
+
+By default, the first file defines the dataset schema. Pass `mergeSchema: true` to
+`fromParquet` or `readParquetFile` to discover top-level columns across all file footers.
+For example, when a newer part introduces `email`, earlier rows contribute NULL to its
+completeness check.
+
+```ts
+import { Completeness, Dataset, fromParquet } from 'deequ-typescript';
+import { writeParquet } from 'parquet-typescript';
+
+const id = { name: 'id', type: 'long' } as const;
+const first = writeParquet([id], [{ id: 1n }]);
+const next = writeParquet([id, { name: 'email', type: 'string' }], [
+  { id: 2n, email: 'sam@example.org' },
+]);
+const people: Dataset = await fromParquet([first, next], { mergeSchema: true });
+console.log(people.columns);
+console.log((await new Completeness('email').calculate(people)).get());
+```
+
+```text
+[ 'id', 'email' ]
+0.5
+```
+
+Names match regardless of case and keep their first spelling and order. Use `columns` to
+choose fields and their order. Each selected name must identify a single field per file,
+with the same SQL type wherever it appears, including the structure of nested values.
+Deequ checks these types during discovery and reuses the footers on subsequent passes.
 
 The row type is up to you: `readParquetFile<Order>(path)` gives a `Dataset<Order>`, and the same
 goes for `readCsvFile`. Otherwise a row can have any columns.

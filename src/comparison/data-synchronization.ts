@@ -1,7 +1,6 @@
-import { unquoted } from '../analyzers/preconditions.ts';
 import { Dataset } from '../data/dataset.ts';
 import { isOrderable } from '../sql/aggregates.ts';
-import { columnsOf, countSelected, Scope, selection } from '../sql/expression.ts';
+import { ColumnReference, columnsOf, countSelected, Scope, selection } from '../sql/expression.ts';
 import { formatDouble } from '../sql/format.ts';
 import { materialize, ScanPlan } from '../sql/plan.ts';
 import { sqlTypeName } from '../types/data-type.ts';
@@ -56,7 +55,7 @@ export const DataSynchronization = {
     if (typeof keys === 'string') {
       return failed(keys);
     }
-    const compared = findCompared(first, second, colKeyMap, options.compCols);
+    const compared = findCompared(first, second, keys, options.compCols);
     const reference = await readReference(first, second, keys, compared, '=');
     const { matcher } = reference;
     const isMatched = matcher instanceof RowMatcher ? matcher.hasPartner() : undefined;
@@ -108,7 +107,7 @@ export const DataSynchronization = {
     if (typeof keys === 'string') {
       return failed(keys);
     }
-    const compared = findCompared(first, second, colKeyMap, compCols);
+    const compared = findCompared(first, second, keys, compCols);
     const reference = await readReference(first, second, keys, compared, '<=>');
     const counter = new KeyCounter(keys.left);
     for await (const batch of first.batches(columnsOf(keys.left))) {
@@ -139,7 +138,7 @@ function findKeys(ds1: Dataset<any>, ds2: Dataset<any>, colKeyMap: object): Colu
 function findCompared(
   ds1: Dataset<any>,
   ds2: Dataset<any>,
-  colKeyMap: object,
+  keys: ColumnPairs,
   compCols: object | undefined,
 ): ColumnPairs | string {
   if (compCols !== undefined) {
@@ -147,8 +146,11 @@ function findCompared(
       ? 'Empty column comparison map provided.'
       : findPairs(ds1, ds2, compCols, 'columns');
   }
-  const keys = new Set(Object.keys(colKeyMap).map(unquoted));
-  const names = ds1.columns.filter((name) => !keys.has(name));
+  // Use the bound positions so quoting and case follow the same rules as key matching.
+  const indices = new Set(
+    keys.left.flatMap((key) => (key instanceof ColumnReference ? [key.index] : [])),
+  );
+  const names = ds1.columns.filter((_, index) => !indices.has(index));
   const [left, right] = [findColumns(ds1, names), findColumns(ds2, names)];
   return left.missing.length + right.missing.length === 0
     ? { left: left.found, right: right.found }

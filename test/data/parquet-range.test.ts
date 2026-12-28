@@ -53,6 +53,30 @@ test('checks size and byte counts and identifies the offending file', async () =
   }
 });
 
+test('merged discovery reuses footers and honors cancellation between parts', async () => {
+  const reads: number[] = [];
+  const part = (id: number, controller?: AbortController) => ({
+    size: bytes.length,
+    readRange(offset: number, length: number) {
+      reads.push(id);
+      controller?.abort(reason);
+      return bytes.subarray(offset, offset + length);
+    },
+  });
+  const reason = new Error('stop merging');
+  const data = await fromParquet([part(1), part(2)], { mergeSchema: true });
+  assert.deepEqual(reads, [1, 2]);
+  assert.equal(await data.count(), 4);
+  assert.deepEqual(reads, [1, 2]);
+  reads.length = 0;
+  const stop = new AbortController();
+  await assert.rejects(
+    fromParquet([part(1), part(2, stop), part(3)], { mergeSchema: true, signal: stop.signal }),
+    (error: unknown) => error === reason,
+  );
+  assert.deepEqual(reads, [1, 2]);
+});
+
 test('preserves cancellation during schema discovery and later passes', async () => {
   const reason = new Error('stop scan');
   const controller = new AbortController();

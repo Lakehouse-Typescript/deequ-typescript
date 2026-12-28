@@ -126,6 +126,18 @@ describe('the header of CSV', () => {
     assert.deepEqual(await data.toRows(), [{ a0: 1, b: 2, A2: 3, _c3: 4, _c4: 5 }]);
   });
 
+  it('keeps literal names available when numbering duplicate or missing headers', async () => {
+    const text = 'a,A,a0,A0_1,,_C4,-,_c6\n1,2,3,4,5,6,7,8\n2,1,3,4,6,,8,9';
+    const data = Dataset.fromCsv(text, { nullValue: '-' });
+    assert.deepEqual(data.columns, ['a0_2', 'A1', 'a0', 'A0_1', '_c4_1', '_C4', '_c6_1', '_c6']);
+    assert.deepEqual((await data.toRows()).map(Object.values), [
+      [1, 2, 3, 4, 5, 6, 7, 8],
+      [2, 1, 3, 4, 6, null, 8, 9],
+    ]);
+    const projected = Dataset.fromCsv(text, { schema: { a0: 'int', _c4: 'int' } });
+    assert.deepEqual(await projected.toRows(), [{ a0: 3, _c4: 6 }, { a0: 3, _c4: null }]);
+  });
+
   it('is matched with the names of a schema', async () => {
     const data = Dataset.fromCsv('name,Age,id\nAnn,31,1\n', { schema: { id: 'int', age: 'int' } });
     assert.deepEqual(await data.toRows(), [{ id: 1, age: 31 }]);

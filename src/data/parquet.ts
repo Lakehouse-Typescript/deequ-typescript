@@ -1,5 +1,5 @@
 import { DeequError, require } from '../errors.ts';
-import { type DataType, NULL, sameType, sqlTypeName } from '../types/data-type.ts';
+import { type DataType, type Field, NULL, sameType, sqlTypeName } from '../types/data-type.ts';
 import { Schema } from '../types/schema.ts';
 import { withSimilarName } from '../types/similar.ts';
 import type { Needed } from '../vector/batch.ts';
@@ -30,6 +30,8 @@ export type ParquetSource = Uint8Array | ArrayBuffer | Blob | RangeSource | Parq
 export interface ParquetOptions {
   /** Cancels schema discovery and all subsequent passes over the files. */
   readonly signal?: AbortSignal;
+  /** Discover top-level columns across all file footers. Default: use the first file's schema. */
+  readonly mergeSchema?: boolean;
   /** The columns to read; leaving out the ones that are not needed saves time. Default: all. */
   readonly columns?: readonly string[];
   /** The zone in which SQL reads and shows timestamps. Default: UTC. */
@@ -46,7 +48,8 @@ interface ParquetFile {
 
 /**
  * Creates a dataset from Parquet files, which are read again for every pass over the data. Several
- * files make up one table with the columns of the first. Needs the package `parquet-typescript`.
+ * files form one table. Use `mergeSchema` to include columns introduced in later files.
+ * Needs the package `parquet-typescript`.
  */
 export async function fromParquet<Row extends object = AnyRow>(
   source: ParquetSource | readonly ParquetSource[],
@@ -59,7 +62,9 @@ export async function fromParquet<Row extends object = AnyRow>(
   require(sources.length > 0, 'There is no Parquet file to read');
   const batchSize = batchSizeOf(options.batchSize);
   const files = (sources as readonly ParquetSource[]).map((input) => openFile(input, signal));
-  const schema = await readSchema(files[0], options.columns);
+  const schema = options.mergeSchema
+    ? await mergedSchema(files, options.columns)
+    : await readSchema(files[0], options.columns);
   return Dataset.fromBatches(
     schema,
     async function* (needed) {
@@ -81,6 +86,57 @@ async function readSchema(file: ParquetFile, names?: readonly string[]): Promise
   } catch (error) {
     throw inFile(file, error);
   }
+}
+
+/** Keep the first spelling of each field and convert only the requested Parquet types. */
+async function mergedSchema(files: ParquetFile[], names?: readonly string[]): Promise<Schema> {
+  const wanted = names && new Set(names.map((name) => name.toLowerCase()));
+  const available = new Set<string>();
+  const fields = new Map<string, Field>();
+  for (const file of files) {
+    try {
+      const footer = await file.footer();
+      const seen = new Set<string>();
+      for (const [index, name] of footer.names.entries()) {
+        const key = name.toLowerCase();
+        if (wanted) {
+          available.add(name);
+          if (!wanted.has(key)) {
+            continue;
+          }
+        }
+        if (seen.has(key)) {
+          throw new DeequError('INVALID_DATA', `Ambiguous Parquet column ${name} in the same file`);
+        }
+        seen.add(key);
+        const { type } = footer.column(index);
+        const first = fields.get(key);
+        if (!first) {
+          fields.set(key, { name, type, nullable: true });
+        } else if (!sameType(first.type, type)) {
+          throw new DeequError(
+            'INVALID_DATA',
+            `Column ${first.name} has type ${sqlTypeName(type)}, expected ${sqlTypeName(first.type)}`,
+          );
+        }
+      }
+    } catch (error) {
+      throw inFile(file, error);
+    }
+  }
+  if (!names) {
+    return new Schema([...fields.values()]);
+  }
+  return new Schema(
+    names.map((name) => {
+      const field = fields.get(name.toLowerCase());
+      if (!field) {
+        const message = `The Parquet files have no column ${name}, only ${[...available].join(', ')}`;
+        throw new DeequError('NO_SUCH_COLUMN', withSimilarName(message, name, available));
+      }
+      return field;
+    }),
+  );
 }
 
 /** Adds the name of the file to an error about its content. */

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
+import { writeParquet } from 'parquet-typescript';
 import { Completeness } from '../../src/analyzers/counts.ts';
 import { Dataset } from '../../src/data/dataset.ts';
 import { readCsvFile } from '../../src/node/csv-file.ts';
@@ -180,6 +181,17 @@ describe('reading a path without data', () => {
 });
 
 describe('readParquetFile', () => {
+  test('merges a folder with a column introduced in the second part', async () => {
+    const folder = await newFolder();
+    const id = { name: 'id', type: 'long' } as const;
+    await writeFile(join(folder, 'part-1'), writeParquet([id], [{ id: 1n }]));
+    await writeFile(join(folder, 'part-2'), writeParquet(
+      [id, { name: 'email', type: 'string' }], [{ id: 2n, email: 'new@example.org' }],
+    ));
+    const data = await readParquetFile(folder, { mergeSchema: true, columns: ['email'] });
+    assert.deepEqual(await data.toRows(), [{ email: null }, { email: 'new@example.org' }]);
+  });
+
   test('preserves cancellation before and during file discovery', async () => {
     const missing = join(await newFolder(), 'missing.parquet');
     const reason = new Error('stop discovery');

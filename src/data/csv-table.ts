@@ -57,14 +57,26 @@ function defaultName(_: unknown, index: number): string {
 function headerNames(record: CsvRecord, { nullValue }: CsvOptions): string[] {
   const counts = new Map<string, number>();
   for (const name of record) {
-    const key = name?.toLowerCase() ?? '';
+    if (!name || name === nullValue) {
+      continue;
+    }
+    const key = name.toLowerCase();
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
+  // A generated name must never take the place of a literal header later in the file.
+  const reserved = new Set(counts.keys());
   return record.map((name, i) => {
-    if (name === null || name === '' || name === nullValue) {
-      return defaultName(name, i);
+    const missing = !name || name === nullValue;
+    if (!missing && counts.get(name.toLowerCase()) === 1) {
+      return flatCopy(name);
     }
-    return flatCopy(counts.get(name.toLowerCase()) === 1 ? name : `${name}${i}`);
+    const base = missing ? defaultName(name, i) : `${name}${i}`;
+    let candidate = base;
+    for (let suffix = 1; reserved.has(candidate.toLowerCase()); suffix++) {
+      candidate = `${base}_${suffix}`;
+    }
+    reserved.add(candidate.toLowerCase());
+    return flatCopy(candidate);
   });
 }
 

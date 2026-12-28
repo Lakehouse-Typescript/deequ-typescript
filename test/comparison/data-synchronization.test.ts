@@ -299,6 +299,14 @@ test('names: case does not matter', async () => {
   }
 });
 
+test('names: default comparisons exclude the resolved keys after renaming', async () => {
+  const left = table('User.ID|REGION|city', [[1, 'eu', 'Rome'], [2, 'eu', 'Bonn']]);
+  const right = table('user|area|City', [[2, 'eu', 'Berlin'], [1, 'eu', 'Rome']]);
+  const keys = { '`user.id`': 'USER', region: 'area' };
+  assert.deepEqual(await columnMatch(left, right, keys, always), matched(1, 2));
+  assert.deepEqual(await outcomes(await columnMatchRowLevel(left, right, keys)), [true, false]);
+});
+
 test('names: columns that do not exist', async () => {
   const other = table('id|Name|State', PEOPLE);
   const noKey = (place: string, name: string) =>
