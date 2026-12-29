@@ -34,12 +34,10 @@ import {
   appendRows,
   BATCH_SIZE,
   batchSizeOf,
-  buildBatches,
-  checkRow,
-  inferSchema,
   isIterable,
   nameOf,
-  rowReaders,
+  readColumns,
+  readRows,
   RowStream,
 } from './rows.ts';
 import { inferType, mergeTypes, withoutNullType } from './values.ts';
@@ -106,12 +104,13 @@ export class Dataset<Row extends object = AnyRow> {
     options: DatasetOptions = {},
   ): Dataset<Row> {
     require(isIterable(rows), `Rows have to be an array or another iterable, not ${nameOf(rows)}`);
-    const list = Array.isArray(rows) ? (rows as readonly Row[]) : [...rows];
-    list.forEach(checkRow);
-    const schema = options.schema ? Schema.from(options.schema) : inferSchema(list);
     const timeZone = zoneOf(options.timeZone);
-    const readers = rowReaders(list, schema.fields);
-    const batches = buildBatches(schema, list.length, options.batchSize, timeZone, readers);
+    const { schema, batches } = readRows(
+      rows,
+      options.schema ? Schema.from(options.schema) : undefined,
+      batchSizeOf(options.batchSize),
+      timeZone,
+    );
     return new Dataset<Row>(schema, () => batches, timeZone);
   }
 
@@ -162,7 +161,7 @@ export class Dataset<Row extends object = AnyRow> {
       const values = columns[name];
       return (row: number) => values[row];
     });
-    const batches = buildBatches(schema, length, options.batchSize, timeZone, readers);
+    const batches = readColumns(schema, length, options.batchSize, timeZone, readers);
     return new Dataset(schema, () => batches, timeZone);
   }
 

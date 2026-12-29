@@ -126,6 +126,61 @@ export function withoutNullType(type: DataType): DataType {
   }
 }
 
+/** Look up literal names first, including class getters. Only inspect spellings on a miss. */
+export function fieldsOf(row: object): (name: string) => unknown {
+  const record = row as Record<string, unknown>;
+  let spellings: Map<string, string[]> | undefined;
+  return (name) => {
+    const value = name in Object.prototype && !Object.hasOwn(row, name) ? undefined : record[name];
+    if (value !== undefined) {
+      return value;
+    }
+    if (!spellings) {
+      spellings = new Map();
+      for (const field in row) {
+        const key = field.toLowerCase();
+        const names = spellings.get(key);
+        if (names) names.push(field);
+        else spellings.set(key, [field]);
+      }
+    }
+    for (const other of spellings.get(name.toLowerCase()) ?? []) {
+      if (other !== name) {
+        const alternate = record[other];
+        if (alternate !== undefined) return alternate;
+      }
+    }
+    return undefined;
+  };
+}
+
+/** Use the typed array operation even for Node buffers, whose own slice shares the input. */
+function copyBytes(bytes: Uint8Array): Uint8Array {
+  return Uint8Array.prototype.slice.call(bytes);
+}
+
+/** Keep values for schema inference while the iterator reuses its records and buffers. */
+export function captureRow(row: object): Record<string, unknown> {
+  const copy = Object.create(null) as Record<string, unknown>;
+  for (const name in row) {
+    copy[name] = captureValue((row as Record<string, unknown>)[name]);
+  }
+  return copy;
+}
+
+function captureValue(value: unknown): unknown {
+  if (value === null || typeof value !== 'object') return value;
+  if (value instanceof Date) return new Date(value.getTime());
+  if (value instanceof Uint8Array) return copyBytes(value);
+  if (Array.isArray(value) || ArrayBuffer.isView(value)) {
+    return Array.from(value as Iterable<unknown>, captureValue);
+  }
+  if (value instanceof Map) {
+    return new Map(Array.from(value, ([key, item]) => [captureValue(key), captureValue(item)]));
+  }
+  return captureRow(value);
+}
+
 /** Turns a JavaScript value into a cell, or throws when it does not fit the type. */
 export type ToCell = (value: unknown) => Cell;
 
@@ -196,7 +251,7 @@ function valueConverter(type: DataType, zone: TimeZone): ToCell {
     case 'string':
       return (value) => (typeof value === 'string' ? value : textOf(value));
     case 'binary':
-      return (value) => (value instanceof Uint8Array ? value : reject(value));
+      return (value) => (value instanceof Uint8Array ? copyBytes(value) : reject(value));
     case 'date':
       return (value) => {
         if (value instanceof Date && !Number.isNaN(value.getTime())) {
@@ -240,14 +295,16 @@ function valueConverter(type: DataType, zone: TimeZone): ToCell {
     }
     case 'struct': {
       const fields = type.fields.map((f) => ({ name: f.name, convert: cellConverter(f.type, zone) }));
-      return (value) =>
-        typeof value === 'object'
-          ? fields.map((field, i) =>
-              field.convert(
-                Array.isArray(value) ? value[i] : (value as Record<string, unknown>)[field.name],
-              ),
-            )
-          : reject(value);
+      return (value) => {
+        if (Array.isArray(value)) {
+          return fields.map((field, i) => field.convert(value[i]));
+        }
+        if (typeof value !== 'object' || value === null) {
+          return reject(value);
+        }
+        const read = fieldsOf(value);
+        return fields.map((field) => field.convert(read(field.name)));
+      };
     }
     default:
       return reject;
@@ -284,6 +341,8 @@ export function fromCell(cell: Cell, type: DataType): unknown {
     return null;
   }
   switch (type.name) {
+    case 'binary':
+      return copyBytes(cell as Uint8Array);
     case 'decimal':
       return formatBigDecimal(cell as number | bigint, type.scale);
     case 'date':

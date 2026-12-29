@@ -101,9 +101,12 @@ console.log(metrics.metric(new Mean('n'))?.get());
 ```
 
 The function is called for every pass and opens the rows from the start each time, for example with
-a new query of a database. The files below work the same way. A pass reads the columns that it
-needs; `await data.cache()` keeps everything in memory, which is faster when there are several
-passes.
+a new query of a database. A cursor can reuse the same object for every row. Both `fromStream`
+and `fromRows` capture each value before the cursor advances, including nested objects and binary
+data. Each `toRows()` call returns independent copies of the bytes.
+
+A pass reads just the columns it needs, including when reading files. Use `await data.cache()`
+to keep the data in memory for faster repeated passes.
 
 ## CSV
 

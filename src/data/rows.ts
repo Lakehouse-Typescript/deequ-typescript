@@ -5,8 +5,10 @@ import { Schema } from '../types/schema.ts';
 import { allOf, type Needed } from '../vector/batch.ts';
 import { type Batch, cellAt, type Vector, VectorBuilder } from '../vector/vector.ts';
 import {
+  captureRow,
   cellConverter,
   describe,
+  fieldsOf,
   fromCell,
   inferType,
   mergeTypes,
@@ -29,7 +31,7 @@ type AnyObject = Readonly<Record<string, unknown>>;
 export type Reader = (row: number) => unknown;
 
 /** Rejects rows that are no objects, which would only give NULLs. */
-export function checkRow(row: unknown, position: number): void {
+function checkRow(row: unknown, position: number): void {
   if (typeof row !== 'object' || row === null || Array.isArray(row)) {
     const what = Array.isArray(row) ? 'an array' : describe(row);
     throw new DeequError(
@@ -40,9 +42,10 @@ export function checkRow(row: unknown, position: number): void {
 }
 
 /** Finds the columns by looking at every value. */
-export function inferSchema(rows: readonly object[]): Schema {
+function inferSchema(rows: readonly object[]): Schema {
   const types = new Map<string, DataType>();
-  for (const row of rows) {
+  for (const [position, row] of rows.entries()) {
+    checkRow(row, position);
     for (const name in row) {
       const found = inferType((row as AnyObject)[name]);
       const known = types.get(name);
@@ -56,46 +59,92 @@ export function inferSchema(rows: readonly object[]): Schema {
   );
 }
 
-/** Reads columns from objects, some of which may spell a name in another case. */
-export function rowReaders(rows: readonly object[], fields: readonly Field[]): Reader[] {
-  let spellings: Map<string, Set<string>> | undefined;
-  return fields.map(({ name }) => {
-    let others: readonly string[] | undefined;
-    const readOther = (row: AnyObject): unknown => {
-      if (others === undefined) {
-        spellings ??= spellingsOf(rows);
-        others = [...(spellings.get(name.toLowerCase()) ?? [])].filter((other) => other !== name);
+/** Advance the cursor only after the selected cells belong to their vectors. */
+class RowBatch {
+  readonly #columns: {
+    index: number;
+    name: string;
+    convert: ToCell;
+    builder: VectorBuilder;
+  }[];
+  readonly #capacity: number;
+  #length = 0;
+  #offset = 0;
+
+  constructor(schema: Schema, needed: Needed, zone: TimeZone, size: number) {
+    this.#capacity = Math.min(size, 64);
+    this.#columns = [...needed].map((index) => {
+      const { name, type } = schema.fields[index];
+      const builder = new VectorBuilder(type, this.#capacity);
+      return { index, name, convert: cellConverter(type, zone), builder };
+    });
+  }
+
+  get length(): number {
+    return this.#length;
+  }
+
+  append(row: object): void {
+    const position = this.#offset + this.#length;
+    checkRow(row, position);
+    const read = fieldsOf(row);
+    for (const { name, convert, builder } of this.#columns) {
+      try {
+        builder.append(convert(read(name)));
+      } catch (error) {
+        const message = `Column ${name}, row ${position}: ${messageOf(error)}`;
+        throw new DeequError('INVALID_DATA', message, { cause: error });
       }
-      const key = others.find((other) => row[other] !== undefined);
-      return key === undefined ? undefined : row[key];
-    };
-    const isInherited = name in Object.prototype;
-    return (index) => {
-      const row = rows[index] as AnyObject;
-      const value = isInherited && !Object.hasOwn(row, name) ? undefined : row[name];
-      return value === undefined ? readOther(row) : value;
-    };
-  });
-}
-
-/** All names that occur in the rows, by their lower case. */
-function spellingsOf(rows: readonly object[]): Map<string, Set<string>> {
-  const names = new Set<string>();
-  for (const row of rows) {
-    for (const name in row) {
-      names.add(name);
     }
+    this.#length++;
   }
-  const spellings = new Map<string, Set<string>>();
-  for (const name of names) {
-    const key = name.toLowerCase();
-    spellings.set(key, (spellings.get(key) ?? new Set()).add(name));
+
+  flush(): Batch {
+    const vectors: Vector[] = [];
+    for (const column of this.#columns) {
+      vectors[column.index] = column.builder.build();
+      column.builder = new VectorBuilder(column.builder.type, this.#capacity);
+    }
+    const length = this.#length;
+    this.#offset += length;
+    this.#length = 0;
+    return { length, vectors };
   }
-  return spellings;
 }
 
-/** Converts all rows. */
-export function buildBatches(
+/** Schema inference needs a second pass over the values of a single-pass iterable. */
+function captured(row: object, position: number): object {
+  checkRow(row, position);
+  try {
+    return captureRow(row);
+  } catch (error) {
+    throw new DeequError('INVALID_DATA', `Row ${position}: ${messageOf(error)}`, { cause: error });
+  }
+}
+
+export function readRows(
+  rows: Iterable<object>,
+  schema: Schema | undefined,
+  size: number,
+  zone: TimeZone,
+): { schema: Schema; batches: Batch[] } {
+  if (!schema) {
+    const list: readonly object[] = Array.isArray(rows) ? rows : Array.from(rows, captured);
+    schema = inferSchema(list);
+    rows = list;
+  }
+  const result = new RowBatch(schema, allOf(schema.fields), zone, size);
+  const batches: Batch[] = [];
+  for (const row of rows) {
+    result.append(row);
+    if (result.length === size) batches.push(result.flush());
+  }
+  if (result.length) batches.push(result.flush());
+  return { schema, batches };
+}
+
+/** Column inputs can fill one vector at a time. */
+export function readColumns(
   schema: Schema,
   length: number,
   batchSize: number | undefined,
@@ -104,42 +153,26 @@ export function buildBatches(
 ): Batch[] {
   const size = batchSizeOf(batchSize);
   const converters = schema.fields.map(({ type }) => cellConverter(type, timeZone));
-  const all = allOf(schema.fields);
   const batches: Batch[] = [];
   for (let start = 0; start < length; start += size) {
     const end = Math.min(length, start + size);
-    batches.push(buildBatch(schema, all, converters, readers, start, end));
+    const vectors = schema.fields.map(({ name, type }, column) => {
+      const [read, convert] = [readers[column], converters[column]];
+      const builder = new VectorBuilder(type, end - start);
+      let row = start;
+      try {
+        for (; row < end; row++) {
+          builder.append(convert(read(row)));
+        }
+      } catch (error) {
+        const message = `Column ${name}, row ${row}: ${messageOf(error)}`;
+        throw new DeequError('INVALID_DATA', message, { cause: error });
+      }
+      return builder.build();
+    });
+    batches.push({ length: end - start, vectors });
   }
   return batches;
-}
-
-/** Converts the rows from `start` up to `end`; `offset` only shows in messages. */
-function buildBatch(
-  schema: Schema,
-  needed: Needed,
-  converters: readonly ToCell[],
-  readers: readonly Reader[],
-  start: number,
-  end: number,
-  offset = 0,
-): Batch {
-  const vectors: Vector[] = [];
-  for (const column of needed) {
-    const { name, type } = schema.fields[column];
-    const [read, convert] = [readers[column], converters[column]];
-    const builder = new VectorBuilder(type, end - start);
-    let row = start;
-    try {
-      for (; row < end; row++) {
-        builder.append(convert(read(row)));
-      }
-    } catch (error) {
-      const message = `Column ${name}, row ${offset + row}: ${messageOf(error)}`;
-      throw new DeequError('INVALID_DATA', message, { cause: error });
-    }
-    vectors[column] = builder.build();
-  }
-  return { length: end - start, vectors };
 }
 
 /** Reads the rows of every pass over a stream. */
@@ -147,7 +180,7 @@ export class RowStream {
   readonly #read: () => Iterable<object> | AsyncIterable<object>;
   readonly #schema: Schema;
   readonly #size: number;
-  readonly #converters: readonly ToCell[];
+  readonly #zone: TimeZone;
   readonly #used = new WeakSet<object>();
   #hadRows = false;
 
@@ -164,31 +197,24 @@ export class RowStream {
     this.#read = read;
     this.#schema = schema;
     this.#size = size;
-    this.#converters = schema.fields.map(({ type }) => cellConverter(type, timeZone));
+    this.#zone = timeZone;
   }
 
   async *batches(needed: Needed): AsyncGenerator<Batch, void, undefined> {
     const rows = this.#open();
-    let part: object[] = [];
-    let offset = 0;
-    const flush = (): Batch => {
-      const readers = rowReaders(part, this.#schema.fields);
-      const { length } = part;
-      const batch = buildBatch(this.#schema, needed, this.#converters, readers, 0, length, offset);
-      offset += length;
-      part = [];
-      return batch;
-    };
+    const batch = new RowBatch(this.#schema, needed, this.#zone, this.#size);
+    let empty = true;
     for await (const row of rows) {
-      checkRow(row, offset + part.length);
+      batch.append(row);
+      empty = false;
       this.#hadRows = true;
-      if (part.push(row) === this.#size) {
-        yield flush();
+      if (batch.length === this.#size) {
+        yield batch.flush();
       }
     }
-    if (part.length > 0) {
-      yield flush();
-    } else if (offset === 0 && this.#hadRows) {
+    if (batch.length) {
+      yield batch.flush();
+    } else if (empty && this.#hadRows) {
       throw usedUp();
     }
   }
@@ -241,7 +267,13 @@ export function appendRows(
   for (let r = 0; r < length; r++) {
     const row: Record<string, unknown> = {};
     for (let c = 0; c < fields.length; c++) {
-      row[fields[c].name] = fromCell(cellAt(vectors[c], r), fields[c].type);
+      const { name, type } = fields[c];
+      const value = fromCell(cellAt(vectors[c], r), type);
+      if (name === '__proto__') {
+        Object.defineProperty(row, name, { value, enumerable: true, writable: true, configurable: true });
+      } else {
+        row[name] = value;
+      }
     }
     rows.push(row);
   }
