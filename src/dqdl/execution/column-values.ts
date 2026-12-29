@@ -1,12 +1,15 @@
 import { isOne } from '../../checks/check.ts';
+import { fieldAt, pathParts } from '../../data/column-path.ts';
 import { messageOf } from '../../errors.ts';
 import type { Metric } from '../../metrics/metric.ts';
 import { quoted, textLiteral } from '../../sql/quote.ts';
+import { decimalFor, isIntegral } from '../../types/data-type.ts';
 import type { ComparisonOperator } from '../model/condition.ts';
 import type { DateBasedCondition } from '../model/date-condition.ts';
 import type { NumberBasedCondition } from '../model/number-condition.ts';
 import type { DQRule } from '../model/rule.ts';
 import type { StringBasedCondition, StringKeyword } from '../model/string-condition.ts';
+import { fixedPointSql } from './fixed-point.ts';
 import { checkPlan, type Planner, type RuleContext, type RulePlan, unsupported } from './plan.ts';
 import { filterOf, numberLiteral, parameter, thresholdAssertion } from './rule-parts.ts';
 import { emptyCheck } from './simple-rules.ts';
@@ -56,46 +59,55 @@ function numberPlan(rule: DQRule, context: RuleContext, condition: NumberBasedCo
       ? `${operator.toUpperCase()} requires two operands.`
       : `ColumnValues ${operator} requires one number.`,
   );
-  const name = quoted(column);
-  const literals = numbers.map(numberLiteral);
-  const sql =
-    operator === 'not between'
+  const { schema } = context.data;
+  const name = pathParts(schema, column).map(quoted).join('.');
+  const type = fieldAt(schema, column)?.type;
+  const exact =
+    type?.name === 'decimal' ||
+    (type !== undefined &&
+      isIntegral(type) &&
+      numbers.some((n) => !Number.isSafeInteger(n.value) || n.operand.includes('.')));
+  const predicate = () => {
+    if (exact) {
+      return fixedPointSql(name, decimalFor(type), operator, numbers, hasNull);
+    }
+    const literals = numbers.map(numberLiteral);
+    return operator === 'not between'
       ? `${name} IS NOT NULL AND (${name} <= ${literals[0]} OR ${name} >= ${literals[1]})`
       : comparisonSql(operator, name, name, literals, hasNull);
+  };
   const isSetLike = hasNull || ['!=', 'in', 'not in', 'not between'].includes(operator);
   if (isSetLike || rule.thresholdCondition !== undefined) {
-    return compliancePlan(rule, context, sql);
+    return compliancePlan(rule, context, predicate());
   }
   const where = filterOf(rule);
-  const assertion = (value: number) => condition.evaluate(value);
-  const minimum = `Column.${column}.Minimum`;
-  const maximum = `Column.${column}.Maximum`;
-  const empty = emptyCheck(rule);
-  const describe = describeIncomplete;
-  switch (operator) {
-    case '>':
-    case '>=': {
-      const check = empty.hasMin(column, assertion, where).isComplete(column, where);
-      return checkPlan(context, check, [minimum], { describe });
-    }
-    case '<':
-    case '<=': {
-      const check = empty.hasMax(column, assertion, where).isComplete(column, where);
-      return checkPlan(context, check, [maximum], { describe });
-    }
-    case '=': {
-      const check = empty
-        .hasMin(column, assertion, where)
-        .hasMax(column, assertion, where)
-        .isComplete(column, where);
-      return checkPlan(context, check, [minimum, maximum], { describe });
-    }
-    default: {
-      const options = { ...where, columns: [column] };
-      const check = empty.satisfies(sql, String(rule), isOne, options).isComplete(column, where);
-      return checkPlan(context, check, [`Column.${column}.ColumnValues.Compliance`], { describe });
+  // Minimum and Maximum are double metrics. Keep them for reporting while the
+  // exact predicate decides both the row outcomes and the overall result.
+  const assertion = (value: number) => exact || condition.evaluate(value);
+  const metrics: string[] = [];
+  let check = emptyCheck(rule);
+  if (operator === '>' || operator === '>=' || operator === '=') {
+    check = check.hasMin(column, assertion, where);
+    metrics.push(`Column.${column}.Minimum`);
+  }
+  if (operator === '<' || operator === '<=' || operator === '=') {
+    check = check.hasMax(column, assertion, where);
+    metrics.push(`Column.${column}.Maximum`);
+  }
+  if (exact || operator === 'between') {
+    check = check.satisfies(predicate(), String(rule), isOne, { ...where, columns: [column] });
+    if (operator === 'between') {
+      metrics.push(`Column.${column}.ColumnValues.Compliance`);
     }
   }
+  return checkPlan(context, check.isComplete(column, where), metrics, {
+    describe(message, metric) {
+      if (exact && operator !== 'between' && metric?.name === 'Compliance' && metric.success) {
+        return `Expected every row to match. The matching fraction was ${metric.value}.`;
+      }
+      return describeIncomplete(message, metric);
+    },
+  });
 }
 
 /** Where the values are fine but some are missing, it is NULL that breaks the rule. */

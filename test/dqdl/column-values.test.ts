@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import type { Dataset } from '../../src/data/dataset.ts';
+import { EvaluateDataQuality } from '../../src/dqdl/evaluate.ts';
 import {
   type DateExpression,
   DateBasedCondition,
@@ -24,7 +25,7 @@ import {
   type StringOperand,
 } from '../../src/dqdl/model/string-condition.ts';
 import { getDfFull, getDfWithNumericValues } from '../fixtures.ts';
-import { column, table } from '../helpers.ts';
+import { column, counted, table } from '../helpers.ts';
 import { evaluate, rowOutcomes, testRules, testValues, unmet } from './outcomes.ts';
 
 const compliance = (name: string, ratio: number) => ({
@@ -81,6 +82,107 @@ describe('numbers', () => {
       [rule, 'failed', compliance('age', 0.4), unmet(0.4)],
     ]);
     await testRules(column('age INT', [19, 64]), [[rule, 'passed', compliance('age', 1)]]);
+  });
+
+  test('adjacent long IDs stay distinct in comparisons and reported row outcomes', async () => {
+    const ids = [9007199254740992n, 9007199254740993n, 9007199254740994n];
+    const data = column('id BIGINT', ids);
+    for (const [condition, rows] of [
+      ['= 9007199254740993', 'FTF'],
+      ['!= 9007199254740993', 'TFT'],
+      ['> 9007199254740992', 'FTT'],
+      ['>= 9007199254740993', 'FTT'],
+      ['< 9007199254740993', 'TFF'],
+      ['<= 9007199254740992', 'TFF'],
+      ['between 9007199254740992 and 9007199254740994', 'FTF'],
+      ['not between 9007199254740992 and 9007199254740994', 'TFT'],
+    ]) {
+      const rule = `ColumnValues "id" ${condition}`;
+      assert.equal(await rowOutcomes(data, rule), rows, rule);
+      assert.equal((await evaluate(data, rule)).outcome, 'failed', rule);
+      const matching = column('id BIGINT', ids.filter((_, i) => rows[i] === 'T'));
+      assert.equal((await evaluate(matching, rule)).outcome, 'passed', rule);
+    }
+    const pair = counted(column('id BIGINT', ids.slice(0, 2)));
+    const results = await EvaluateDataQuality.process(pair.data, `Rules = [
+      ColumnValues "id" = 9007199254740993,
+      ColumnValues "id" = 9007199254740993 with threshold = 0.5,
+      ColumnValues "id" > 9007199254740992
+    ]`);
+    assert.equal(pair.passes(), 1);
+    assert.deepEqual(results.map((r) => r.outcome), ['failed', 'passed', 'failed']);
+    assert.equal(results[0].failureReason, 'Expected every row to match. The matching fraction was 0.5.');
+    assert.deepEqual(Object.keys(results[0].evaluatedMetrics), [
+      'Column.id.Minimum',
+      'Column.id.Maximum',
+    ]);
+    assert.deepEqual(results[1].evaluatedMetrics, compliance('id', 0.5));
+    assert.deepEqual(Object.keys(results[2].evaluatedMetrics), ['Column.id.Minimum']);
+  });
+
+  test('signed long limits and fractional boundaries retain every digit', async () => {
+    const data = column('x BIGINT', [-(2n ** 63n), -(2n ** 63n) + 1n, 2n ** 63n - 1n]);
+    for (const [condition, rows] of [
+      ['= -9223372036854775808', 'TFF'],
+      ['> -9223372036854775807.9', 'FTT'],
+      ['<= -9223372036854775807.9', 'TFF'],
+      ['>= 9223372036854775806.99', 'FFT'],
+      ['< 9223372036854775806.99', 'TTF'],
+      ['in [9223372036854775807, 0.000000000000000000001]', 'FFT'],
+      ['not in [-9223372036854775808, 9223372036854775807]', 'FTF'],
+    ]) {
+      assert.equal(await rowOutcomes(data, `ColumnValues "x" ${condition}`), rows, condition);
+    }
+  });
+
+  test('exact decimal comparisons apply the same filters, nulls and thresholds', async () => {
+    const data = table('`order total` DECIMAL(20,2), active BOOLEAN', [
+      ['9007199254740992.01', false],
+      ['9007199254740992.02', true],
+      [null, true],
+    ]);
+    const equal = 'ColumnValues "order total" = 9007199254740992.02';
+    const filtered = `${equal} where "active"`;
+    const valid = `${equal} where "active AND \`order total\` IS NOT NULL"`;
+    assert.equal(await rowOutcomes(data, equal), 'FTF');
+    assert.equal(await rowOutcomes(data, filtered), 'TTF');
+    assert.equal(await rowOutcomes(data, valid), 'TTT');
+    assert.equal((await evaluate(data, valid)).outcome, 'passed');
+    assert.equal((await evaluate(data, filtered)).outcome, 'failed');
+    await testRules(data, [
+      [`${equal} with threshold = 0.3333333333333333`, 'passed', compliance('order total', 1 / 3)],
+      [
+        'ColumnValues "order total" in [9007199254740992.02, NULL] with threshold > 0.5',
+        'passed',
+        compliance('order total', 2 / 3),
+      ],
+    ]);
+    const pair = column('x DECIMAL(20,2)', ['9007199254740992.01', '9007199254740992.02']);
+    const rule = 'ColumnValues "x" = 9007199254740992.02';
+    assert.equal((await evaluate(pair, rule)).outcome, 'failed');
+    assert.equal(await rowOutcomes(pair, rule), 'FT');
+  });
+
+  test('decimal comparisons preserve the full 38 digits at both ends of the scale', async () => {
+    const max = '9'.repeat(38);
+    const data = column('x DECIMAL(38,0)', ['-' + max, '0', max, null]);
+    for (const [condition, rows] of [
+      ['> 0.1', 'FFTF'],
+      ['between -0.1 and 0.1', 'FTFF'],
+      ['not between -0.1 and 0.1', 'TFTF'],
+      [`> ${max}.1`, 'FFFF'],
+      [`< -${max}.1`, 'FFFF'],
+      [`in [${max}, 0.1, NULL]`, 'FFTT'],
+      ['not in [0.1, NULL]', 'TTTF'],
+      ['!= 0.1', 'TTTT'],
+      ['= 0.1', 'FFFF'],
+    ]) {
+      assert.equal(await rowOutcomes(data, `ColumnValues "x" ${condition}`), rows, condition);
+    }
+    const fraction = '0.' + '0'.repeat(37);
+    const tiny = column('x DECIMAL(38,38)', [fraction + '1', fraction + '2']);
+    assert.equal(await rowOutcomes(tiny, `ColumnValues "x" = ${fraction}2`), 'FT');
+    assert.equal(await rowOutcomes(tiny, `ColumnValues "x" > ${fraction}15`), 'FT');
   });
 
   test('between counts NULL as a row that does not pass', async () => {

@@ -12,7 +12,7 @@ import {
   type WhereOptions,
 } from './analyzer.ts';
 import { hasColumn, isNumeric, type Precondition } from './preconditions.ts';
-import { caseClass, option } from './scala-text.ts';
+import { caseClass, columnKey, option } from './scala-text.ts';
 import { doublesOf, NumberSource, RowFilter } from './scan.ts';
 import {
   CorrelationState,
@@ -177,6 +177,10 @@ export class Correlation<Column extends string = string> extends StandardScanSha
         return found.n === 0 ? undefined : new CorrelationState(found);
       },
     };
+  }
+
+  override get key(): string {
+    return columnKey(this.toString(), this.columns, this.where);
   }
 
   toString(): string {

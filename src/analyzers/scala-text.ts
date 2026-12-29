@@ -8,6 +8,13 @@ export function caseClass(name: string, ...fields: readonly string[]): string {
   return `${name}(${fields.join(',')})`;
 }
 
+/** Keep the Scala display name while distinguishing separators inside column names. */
+export function columnKey(text: string, columns: readonly string[], where?: string): string {
+  return columns.some((name) => name === '' || name.includes(','))
+    ? JSON.stringify([text, columns, where])
+    : text;
+}
+
 export function option(value: string | undefined): string {
   return value === undefined ? 'None' : `Some(${value})`;
 }

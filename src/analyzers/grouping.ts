@@ -31,7 +31,7 @@ import {
   type Precondition,
 } from './preconditions.ts';
 import { filteredOutcome } from './rows.ts';
-import { caseClass, identity, list, option } from './scala-text.ts';
+import { caseClass, columnKey, identity, list, option } from './scala-text.ts';
 import { columnOf, nameOf, RowFilter } from './scan.ts';
 
 /** Counts the combinations of values in some columns, without rows that only have NULLs. */
@@ -110,12 +110,7 @@ export abstract class FrequencyBasedAnalyzer<
   }
 
   override get key(): string {
-    // Scala prints both a header named "last, first" and two columns as List(last, first).
-    // Keep ordinary Deequ keys while retaining the actual boundaries for ambiguous names.
-    const text = this.toString();
-    return this.columns.some((name) => name === '' || name.includes(','))
-      ? JSON.stringify([text, this.columns, this.where])
-      : text;
+    return columnKey(this.toString(), this.columns, this.where);
   }
 
   /** The analyzers with the same text here share their state. */

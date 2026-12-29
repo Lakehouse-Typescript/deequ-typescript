@@ -176,6 +176,16 @@ export class Compliance<Column extends string = never> extends StandardScanShare
     };
   }
 
+  override get key(): string {
+    const { instance, predicate, columns, where } = this;
+    // A comma can belong to the label, SQL expression or a column name.
+    if (instance.includes(',') || predicate.includes(',') || where?.includes('),List(') ||
+        columns.length > 1 || columns.some((column) => column === '' || column.includes(','))) {
+      return JSON.stringify(['Compliance', instance, predicate, where, columns, optionsText(this)]);
+    }
+    return this.toString();
+  }
+
   toString(): string {
     return caseClass(
       'Compliance',
@@ -266,8 +276,10 @@ export class PatternMatch<Column extends string = string> extends StandardScanSh
   }
 
   override get key(): string {
-    const { pattern, column, where } = this;
-    return JSON.stringify(['PatternMatch', column, patternIdentity(pattern), where]);
+    const { pattern, column, where, filteredRow } = this;
+    const fields = ['PatternMatch', column, patternIdentity(pattern), where];
+    if (filteredRow !== undefined) fields.push(filteredRow);
+    return JSON.stringify(fields);
   }
 }
 

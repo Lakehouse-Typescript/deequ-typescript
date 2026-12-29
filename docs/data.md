@@ -171,6 +171,54 @@ Other details of the format:
 - Whole numbers become `int`, `bigint` or, beyond 64 bits, `decimal`, so that they keep all their
   digits. `12:30` and `1,234` stay text.
 
+## Arrow
+
+Pass a `RecordBatch` or `Table` from `arrow-typescript` to `fromArrow`. A query engine
+can return this data directly. To build a batch for this example, install both packages.
+
+```sh
+npm install deequ-typescript arrow-typescript
+```
+
+```ts
+import { field, recordBatchFromArrays, schema } from 'arrow-typescript';
+import { Check, type Dataset, fromArrow, VerificationSuite } from 'deequ-typescript';
+
+const page = recordBatchFromArrays(
+  { id: [9007199254740992n, 9007199254740993n], city: ['Oslo', null] },
+  schema([field('id', 'int64', false), field('city', 'utf8')]),
+);
+const orders: Dataset = fromArrow(page);
+const result = await new VerificationSuite()
+  .onData(orders)
+  .addCheck(new Check('error', 'orders').isUnique('id').hasCompleteness('city', n => n === 0.5))
+  .run();
+console.log(String(orders.schema));
+console.log(result.status);
+```
+
+```text
+id BIGINT NOT NULL, city STRING
+success
+```
+
+Keep the Arrow input unchanged while using the dataset. Each pass reads the vectors
+needed by its checks in batches of up to 8192 rows. Set `batchSize` to tune that limit.
+Slices, dictionary values and tables with several batches use the same path.
+`fromArrow(page, { columns: ['city', 'id'] })` selects columns in the requested
+order. Names match regardless of case. An empty selection keeps the row count.
+
+Arrow signed integers map to their SQL widths. Unsigned integers widen to the next
+signed type, with `uint64` stored as `DECIMAL(20,0)`. Decimals retain their exact value
+when the resulting SQL precision fits 38 digits. A negative scale expands the whole
+number. Arrow timestamps with a time zone become `TIMESTAMP` and local timestamps
+become `TIMESTAMP_NTZ`. Nanoseconds round down to microseconds.
+
+The reader also handles booleans, floating point values, strings, binary values, dates,
+nulls, lists and structs. Use `columns` to select supported fields from a wider schema.
+Selecting a type such as a union, map, duration or time of day raises `UNSUPPORTED`.
+Malformed values report `INVALID_DATA` with the column name and row position when read.
+
 ## Parquet
 
 Parquet files need the package `parquet-typescript` next to this one:

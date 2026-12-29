@@ -87,7 +87,7 @@ export class CustomSql extends Analyzer<CustomSqlState, DoubleMetric, never> {
   }
 
   override get key(): string {
-    const tables = Object.entries(this.tables).map(([name, data]) => name + identity(data));
-    return `${this}${tables.sort().join()}`;
+    const tables = Object.keys(this.tables).sort().map((name) => [name, identity(this.tables[name])]);
+    return JSON.stringify(['CustomSql', this.expression, this.disambiguator, tables]);
   }
 }

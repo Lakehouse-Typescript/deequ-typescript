@@ -1,4 +1,5 @@
 export { Dataset, type AnyRow, type ColumnName, type DatasetOptions } from './data/dataset.ts';
+export { fromArrow, type ArrowOptions, type ArrowSource } from './data/arrow.ts';
 export type { ColumnPath } from './data/column-path.ts';
 export type { CsvOptions } from './data/csv.ts';
 export {

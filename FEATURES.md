@@ -17,5 +17,6 @@
 ## Connect data and tools
 
 - [Read rows, columns, streams and CSV](docs/data.md) in JavaScript. For Parquet files in Node.js, install `parquet-typescript` alongside `deequ-typescript`.
+- [Check Arrow tables and record batches](docs/data.md#arrow) directly, including sliced and dictionary-encoded columns.
 - [Apply Spark SQL conditions](docs/sql.md) to the rows in a check.
 - [Use Deequ across languages](docs/from-deequ.md) and exchange metrics and states with Spark.

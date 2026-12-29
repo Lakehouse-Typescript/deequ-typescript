@@ -10,7 +10,7 @@ import {
   type WhereOptions,
 } from './analyzer.ts';
 import { hasColumn, isNumeric, type Precondition } from './preconditions.ts';
-import { caseClass, option } from './scala-text.ts';
+import { caseClass, columnKey, option } from './scala-text.ts';
 import { columnOf, doublesOf, RowFilter } from './scan.ts';
 import { MeanState, NumMatches, RatioOfSumsState, SumState } from './state.ts';
 
@@ -122,6 +122,10 @@ export class RatioOfSums<Column extends string = string> extends StandardScanSha
           : new RatioOfSumsState(above, below);
       },
     };
+  }
+
+  override get key(): string {
+    return columnKey(this.toString(), this.columns, this.where);
   }
 
   toString(): string {

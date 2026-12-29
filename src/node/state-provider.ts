@@ -3,10 +3,11 @@ import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Analyzer, StateLoader, StatePersister } from '../analyzers/analyzer.ts';
 import { ByteReader, ByteWriter } from '../analyzers/bytes.ts';
-import { PatternMatch } from '../analyzers/counts.ts';
+import { Compliance, PatternMatch } from '../analyzers/counts.ts';
 import { COUNT_COLUMN, FrequenciesAndNumRows } from '../analyzers/frequencies.ts';
 import { FrequencyBasedAnalyzer } from '../analyzers/grouping.ts';
 import { Histogram } from '../analyzers/histogram.ts';
+import { Correlation } from '../analyzers/spread.ts';
 import { NumMatches, type StateCodec } from '../analyzers/state.ts';
 import { encodeParquet } from '../data/parquet-writer.ts';
 import { DeequError, messageOf } from '../errors.ts';
@@ -86,7 +87,11 @@ export class FileSystemStateProvider implements StateLoader, StatePersister {
     let text = String(analyzer);
     if (analyzer instanceof Histogram && analyzer.binningFunction !== undefined) {
       text += analyzer.binningFunction;
-    } else if (analyzer instanceof FrequencyBasedAnalyzer) {
+    } else if (
+      analyzer instanceof FrequencyBasedAnalyzer ||
+      analyzer instanceof Correlation ||
+      analyzer instanceof Compliance
+    ) {
       text = analyzer.key;
     } else if (
       analyzer instanceof PatternMatch &&

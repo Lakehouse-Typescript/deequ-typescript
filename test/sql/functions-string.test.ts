@@ -150,6 +150,10 @@ describe('encodings', () => {
     "hex(encode('é€𝒳a', 'cp1252'))": 'E9803F61',
     "hex(encode('é€𝒳a', 'latin1'))": 'E93F3F61',
     "hex(encode('é€Žž', 'ISO-8859-15'))": 'E9A4B4B8',
+    "decode(x'808182838485868788898A8B8C8D8E8F909192939495969798999A9B9C9D9E9F', 'cp1252')":
+      '€\ufffd‚ƒ„…†‡ˆ‰Š‹Œ\ufffdŽ\ufffd\ufffd‘’“”•–\u2014˜™š›œ\ufffdžŸ',
+    "hex(encode('€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–˜™š›œžŸ', 'windows-1252'))":
+      '8082838485868788898A8B8C8E91929394959698999A9B9C9E9F',
     "decode(x'8081E9', 'windows-1252')": '€\ufffdé',
     "decode(x'41E9', 'us-ascii')": 'A\ufffd',
   });

@@ -73,6 +73,7 @@
   },
   "devDependencies": {
     "@types/node": "^24.10.1",
+    "arrow-typescript": ">=0.1.0",
     "oxlint": "^1.95.0",
     "parquet-typescript": ">=0.2.0",
     "typescript": "^7.1.2"

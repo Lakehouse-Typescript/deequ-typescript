@@ -86,11 +86,15 @@ const CHARSETS: Readonly<Record<string, { names?: readonly string[]; make: () =>
   },
   'windows-1252': {
     names: ['cp1252'],
-    make: () => {
-      const characters = new TextDecoder('windows-1252').decode(ALL_BYTES);
-      // TextDecoder gives control characters for the five bytes that are not in use.
-      return new SingleByteCharset(characters.replace(/[\x80-\x9f]/g, '\ufffd'));
-    },
+    // Some runtimes decode the entire 0x80-0x9f block as Latin-1 controls.
+    // Use Java's Windows-1252 mapping, including its five unassigned bytes.
+    make: () =>
+      new SingleByteCharset(
+        LATIN_1.slice(0, 0x80) +
+          '€\ufffd‚ƒ„…†‡ˆ‰Š‹Œ\ufffdŽ\ufffd' +
+          '\ufffd‘’“”•–\u2014˜™š›œ\ufffdžŸ' +
+          LATIN_1.slice(0xa0),
+      ),
   },
   'UTF-16': { names: ['utf_16', 'utf16'], make: () => utf16('marked') },
   'UTF-16BE': { make: () => utf16('big') },

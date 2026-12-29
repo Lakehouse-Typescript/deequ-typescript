@@ -1,6 +1,6 @@
-# Deequ TypeScript — Data quality checks and profiling
+# Deequ TypeScript
 
-Check the quality of JavaScript data, CSV files and Parquet datasets with TypeScript or AWS Glue DQDL rules. Profile columns, suggest constraints and compare metrics over time in Node.js or a browser.
+Check for unique IDs and complete product names in JavaScript data, Arrow tables, CSV or Parquet. Write rules in TypeScript or AWS Glue’s Data Quality Definition Language (DQDL). You can also profile columns, suggest constraints and track metrics over time in Node.js or a browser.
 
 Node.js 22.15+ · [`deequ-typescript` on npm](https://www.npmjs.com/package/deequ-typescript) · [Quick start](#quick-start) · [Features](https://github.com/Lakehouse-Typescript/deequ-typescript/blob/main/FEATURES.md) · [Guide](https://github.com/Lakehouse-Typescript/deequ-typescript/blob/main/GUIDE.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE) · [Notice](NOTICE)
 
@@ -10,7 +10,7 @@ Node.js 22.15+ · [`deequ-typescript` on npm](https://www.npmjs.com/package/deeq
 npm install deequ-typescript
 ```
 
-Save this as `items.mts` and run `node --experimental-strip-types items.mts`. These checks verify the row count, unique IDs and complete product names.
+Save this as `items.mts` and run `node --experimental-strip-types items.mts` to check a two-product catalog.
 
 ```ts
 import { Check, Dataset, VerificationSuite } from 'deequ-typescript';
@@ -37,7 +37,11 @@ console.log(result.status);
 success
 ```
 
-Use a `where` condition to check a subset of rows. For example, `hasCompleteness('name', share => share >= 0.9, { where: 'id > 1' })` evaluates names for products with IDs above 1.
+All three rules pass. There are exactly two rows, each ID is unique and both products have names.
+
+### Check a subset of rows
+
+For a larger catalog, suppose at least 90% of products with IDs above 1 need a name. Use `hasCompleteness('name', share => share >= 0.9, { where: 'id > 1' })`. The `where` clause selects the products before the check calculates the share.
 
 ## Guides
 

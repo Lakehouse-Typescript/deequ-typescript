@@ -116,7 +116,14 @@ export class DatasetMatchAnalyzer<
   }
 
   override get key(): string {
-    return `${this}${identity(this.dfToCompare)}${identity(this.assertion)}`;
+    return JSON.stringify([
+      'DatasetMatchAnalyzer',
+      identity(this.dfToCompare),
+      Object.entries(this.columnMappings),
+      identity(this.assertion),
+      this.matchColumnMappings && Object.entries(this.matchColumnMappings),
+      this.strictKeys,
+    ]);
   }
 }
 

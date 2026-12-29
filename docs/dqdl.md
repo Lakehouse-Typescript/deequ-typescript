@@ -101,6 +101,13 @@ Rules can be combined with `and` and `or`, limited with `where "..."`, labelled 
 parentheses, as in `(IsUnique "a") and (IsUnique "b")`. Rulesets can declare variables and default
 labels.
 
+**Exact numbers.** Use `bigint` for 64-bit IDs and decimal strings with a `DECIMAL` schema for
+amounts. Write the digits directly in the rule. For example,
+`ColumnValues "id" = 9007199254740993` matches that ID alone, even when the preceding ID is
+also present. Comparisons, lists and ranges use the same precision for row outcomes and
+`with threshold`. The `Minimum` and `Maximum` metrics report JavaScript numbers, which can round
+large values. The rule evaluates the original values.
+
 **Dates.** Date conditions compare calendar days. The time of day is ignored and
 `now()` is the day of the evaluation in UTC. In a list of dates, a text such as `"10:30"` means a
 time of today, so it stands for today as well. `CustomSql` can compare times.
