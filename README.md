@@ -2,7 +2,7 @@
 
 Check for unique IDs and complete product names in JavaScript data, Arrow tables, CSV or Parquet. Write rules in TypeScript or AWS Glue’s Data Quality Definition Language (DQDL). You can also profile columns, suggest constraints and track metrics over time in Node.js or a browser.
 
-Node.js 22.15+ · [`deequ-typescript` on npm](https://www.npmjs.com/package/deequ-typescript) · [Quick start](#quick-start) · [Features](https://github.com/Lakehouse-Typescript/deequ-typescript/blob/main/FEATURES.md) · [Guide](https://github.com/Lakehouse-Typescript/deequ-typescript/blob/main/GUIDE.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE) · [Notice](NOTICE)
+Node.js 22.15+ · [`deequ-typescript` on npm](https://www.npmjs.com/package/deequ-typescript) · [Quick start](#quick-start) · [Next step](#verify-a-query-result) · [Features](https://github.com/Lakehouse-Typescript/deequ-typescript/blob/main/FEATURES.md) · [Guide](https://github.com/Lakehouse-Typescript/deequ-typescript/blob/main/GUIDE.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE) · [Notice](NOTICE)
 
 ## Quick start
 
@@ -42,6 +42,10 @@ All three rules pass. There are exactly two rows, each ID is unique and both pro
 ### Check a subset of rows
 
 For a larger catalog, suppose at least 90% of products with IDs above 1 need a name. Use `hasCompleteness('name', share => share >= 0.9, { where: 'id > 1' })`. The `where` clause selects the products before the check calculates the share.
+
+## Verify a query result
+
+In the [portable orders example](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs/blob/main/docs/guides/portable-orders.md), Deequ checks three IDs for uniqueness and all three town names for completeness. Compare the exact result with the distinct counts from two sketches.
 
 ## Guides
 
