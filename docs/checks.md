@@ -50,10 +50,19 @@ success ComplianceConstraint(Compliance(paid orders have a price,status <> 'paid
   `successMetricsAsJson()` give tables in Deequ's format.
 - `result.openLineageAssertions()` gives one assertion per constraint for the OpenLineage
   `dataQualityAssertions` input facet. Pass a list of checks to select their results.
-  Each assertion keeps the check level as severity and reports `pass`, `fail` or `error`.
-  A failed warning and a rule that could not run have distinct outcomes.
+  Each assertion keeps the check level as severity. A verdict produces `pass` or `fail`, and an
+  evaluation error produces `error`. A filter that leaves the assertion with zero observations
+  reports `skip` while the local check remains successful. A measured zero is a real value.
 - `console.log(result)` and `JSON.stringify(result)` show the status, every constraint and all
   metrics.
+
+For OpenLineage, `actual` contains the scalar passed to the assertion as text, including counts
+picked from a histogram. The description carries the constraint message. Checks on different
+columns can share a name. Checks that share both a name and a column use the metric name and,
+for repeated metrics, a sequence number. Selecting a subset keeps the same case names.
+
+With `data-contracts-typescript`, pass `assertions: result.openLineageAssertions()` in the
+options to `toOpenLineage` to include these checks alongside the contract rules for one snapshot.
 
 An assertion is a function of the metric that returns a boolean. Constraints like `isComplete` that
 come with an assertion of their own accept another one as well.

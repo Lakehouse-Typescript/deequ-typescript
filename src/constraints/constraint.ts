@@ -15,6 +15,8 @@ export interface ConstraintResult {
   readonly message?: string;
   /** True if analysis or evaluation failed before the assertion could give a verdict. */
   readonly evaluationError?: boolean;
+  /** The scalar actually passed to the assertion, as text for lossless reporting. */
+  readonly actual?: string;
   /** The metric the constraint looked at. */
   readonly metric?: Metric;
 }
@@ -99,16 +101,18 @@ export class AnalysisBasedConstraint<Value, Asserted = Value, Column extends str
       const message = `Can't retrieve the value to assert on: ${messageOf(error)}!`;
       return this.#error(message, metric);
     }
+    // A picker can turn a distribution into a count. Capture its result once, at evaluation.
+    const actual = scalarText(value);
     try {
       if (await holds(this.assertion, value)) {
-        return { constraint: this, status: 'success', metric };
+        return { constraint: this, status: 'success', metric, actual };
       }
     } catch (error) {
-      return this.#error(`Can't execute the assertion: ${messageOf(error)}!`, metric);
+      return { ...this.#error(`Can't execute the assertion: ${messageOf(error)}!`, metric), actual };
     }
     const message = `Value: ${this.#format(value)} does not meet the constraint requirement!`;
     return {
-      constraint: this, status: 'failure', metric,
+      constraint: this, status: 'failure', metric, actual,
       message: this.hint === undefined ? message : `${message} ${this.hint}`,
     };
   }
@@ -128,6 +132,16 @@ export class AnalysisBasedConstraint<Value, Asserted = Value, Column extends str
         option(this.hint),
       )
     );
+  }
+}
+
+function scalarText(value: unknown): string | undefined {
+  switch (typeof value) {
+    case 'string':
+    case 'boolean':
+    case 'bigint':
+    case 'number':
+      return Object.is(value, -0) ? '-0' : String(value);
   }
 }
 

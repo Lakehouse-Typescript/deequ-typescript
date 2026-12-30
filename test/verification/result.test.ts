@@ -134,6 +134,7 @@ test('OpenLineage assertions keep each verdict separate from the check level', a
   assert.deepEqual(result.openLineageAssertions(), ROWS.map((row, index) => ({
     assertion: row.constraint,
     name: row.check,
+    actual: ['1', '4', '1', '1'][index],
     success: row.constraint_status === 'Success',
     severity: index === 3 ? 'warn' : 'error',
     status: row.constraint_status === 'Success' ? 'pass' : 'fail',

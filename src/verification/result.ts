@@ -9,7 +9,10 @@ import { writeJson } from '../repository/json.ts';
 import type { AnalyzerContext, MetricRow } from '../runners/analyzer-context.ts';
 import { logical } from '../sql/bind.ts';
 import type { Expression } from '../sql/expression.ts';
+import { lineageAssertions, type OpenLineageAssertion } from './lineage.ts';
 import { checkOutcome } from './row-level.ts';
+
+export type { OpenLineageAssertion } from './lineage.ts';
 
 /** The outcome of one constraint as a flat record, such as for a table. */
 export interface CheckResultRow {
@@ -21,17 +24,6 @@ export interface CheckResultRow {
   /** Why the constraint failed; empty when it did not. */
   readonly constraint_message: string;
 }
-
-/** One entry in the standard OpenLineage dataQualityAssertions input facet. */
-export type OpenLineageAssertion = {
-  readonly assertion: string;
-  readonly name: string;
-  readonly success: boolean;
-  readonly severity: 'error' | 'warn';
-  readonly status: 'pass' | 'fail' | 'error';
-  readonly column?: string;
-  readonly description?: string;
-};
 
 /** A constraint that failed, with the check it belongs to. */
 export interface CheckFailure extends ConstraintResult {
@@ -102,24 +94,7 @@ export class VerificationResult<Row extends object = any> {
 
   /** Report each constraint separately, including warnings and evaluation errors. */
   openLineageAssertions(forChecks: readonly Check<any, any>[] = []): OpenLineageAssertion[] {
-    const assertions: OpenLineageAssertion[] = [];
-    for (const { check, constraintResults } of this.checkResults.values()) {
-      if (forChecks.length && !forChecks.includes(check)) continue;
-      for (const result of constraintResults) {
-        const { columns } = result.constraint;
-        const success = result.status === 'success';
-        assertions.push({
-          assertion: String(result.constraint),
-          name: check.description,
-          severity: check.level === 'warning' ? 'warn' : 'error',
-          success,
-          status: success ? 'pass' : result.evaluationError ? 'error' : 'fail',
-          ...(columns.length === 1 && { column: columns[0] }),
-          ...(result.message && { description: result.message }),
-        });
-      }
-    }
-    return assertions;
+    return lineageAssertions(this.checkResults.values(), forChecks);
   }
 
   /** The rows of {@link checkResultsAsRows} as JSON. */
