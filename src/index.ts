@@ -25,7 +25,7 @@ export {
   type VerificationRunBuilder,
   VerificationSuite,
 } from './verification/suite.ts';
-export type { CheckFailure, CheckResultRow, VerificationResult } from './verification/result.ts';
+export type { CheckFailure, CheckResultRow, OpenLineageAssertion, VerificationResult } from './verification/result.ts';
 export type {
   AnalyzersApplicability,
   ApplicabilityFailure,

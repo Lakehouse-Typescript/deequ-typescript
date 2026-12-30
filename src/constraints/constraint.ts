@@ -13,6 +13,8 @@ export interface ConstraintResult {
   readonly status: ConstraintStatus;
   /** Why the constraint failed. */
   readonly message?: string;
+  /** True if analysis or evaluation failed before the assertion could give a verdict. */
+  readonly evaluationError?: boolean;
   /** The metric the constraint looked at. */
   readonly metric?: Metric;
 }
@@ -83,33 +85,36 @@ export class AnalysisBasedConstraint<Value, Asserted = Value, Column extends str
   async evaluate(metrics: AnalyzerContext): Promise<ConstraintResult> {
     const metric = metrics.metric(this.analyzer);
     if (metric === undefined) {
-      return this.#failure("Missing Analysis, can't run the constraint!");
+      return this.#error("Missing Analysis, can't run the constraint!");
     }
     if (!metric.success) {
       return isEmptyByFilter(this.analyzer, metric)
         ? { constraint: this, status: 'success', metric }
-        : this.#failure(metric.error.message, metric);
+        : this.#error(metric.error.message, metric);
     }
     let value: Asserted;
     try {
       value = this.#pick ? this.#pick(metric.value) : (metric.value as unknown as Asserted);
     } catch (error) {
       const message = `Can't retrieve the value to assert on: ${messageOf(error)}!`;
-      return this.#failure(message, metric);
+      return this.#error(message, metric);
     }
     try {
       if (await holds(this.assertion, value)) {
         return { constraint: this, status: 'success', metric };
       }
     } catch (error) {
-      return this.#failure(`Can't execute the assertion: ${messageOf(error)}!`, metric);
+      return this.#error(`Can't execute the assertion: ${messageOf(error)}!`, metric);
     }
     const message = `Value: ${this.#format(value)} does not meet the constraint requirement!`;
-    return this.#failure(this.hint === undefined ? message : `${message} ${this.hint}`, metric);
+    return {
+      constraint: this, status: 'failure', metric,
+      message: this.hint === undefined ? message : `${message} ${this.hint}`,
+    };
   }
 
-  #failure(message: string, metric?: Metric): ConstraintResult {
-    return { constraint: this, status: 'failure', message, metric };
+  #error(message: string, metric?: Metric): ConstraintResult {
+    return { constraint: this, status: 'failure', message, metric, evaluationError: true };
   }
 
   toString(): string {

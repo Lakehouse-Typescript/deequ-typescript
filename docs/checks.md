@@ -48,6 +48,10 @@ success ComplianceConstraint(Compliance(paid orders have a price,status <> 'paid
 - `result.checkResults` maps each check to its results.
 - `checkResultsAsRows()`, `checkResultsAsJson()`, `successMetricsAsRows()` and
   `successMetricsAsJson()` give tables in Deequ's format.
+- `result.openLineageAssertions()` gives one assertion per constraint for the OpenLineage
+  `dataQualityAssertions` input facet. Pass a list of checks to select their results.
+  Each assertion keeps the check level as severity and reports `pass`, `fail` or `error`.
+  A failed warning and a rule that could not run have distinct outcomes.
 - `console.log(result)` and `JSON.stringify(result)` show the status, every constraint and all
   metrics.
 

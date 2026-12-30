@@ -129,3 +129,27 @@ test('a result as plain values', async () => {
     },
   ]);
 });
+
+test('OpenLineage assertions keep each verdict separate from the check level', async () => {
+  assert.deepEqual(result.openLineageAssertions(), ROWS.map((row, index) => ({
+    assertion: row.constraint,
+    name: row.check,
+    success: row.constraint_status === 'Success',
+    severity: index === 3 ? 'warn' : 'error',
+    status: row.constraint_status === 'Success' ? 'pass' : 'fail',
+    ...(index !== 1 && { column: ['att1', undefined, 'att2', 'item'][index] }),
+    ...(row.constraint_message && { description: row.constraint_message }),
+  })));
+  assert.deepEqual(result.openLineageAssertions([checks[1]]), result.openLineageAssertions().slice(1, 3));
+  const checksWithError = new Check('warning', 'identifiers')
+    .areUnique(['att1', 'att2'])
+    .hasSize(() => { throw new Error('rule unavailable'); });
+  const report = await new VerificationSuite().onData(getDfFull()).addCheck(checksWithError).run();
+  const [duplicate, unavailable] = report.openLineageAssertions();
+  assert.equal(duplicate.status, 'fail');
+  assert.equal(duplicate.column, undefined);
+  assert.equal(unavailable.status, 'error');
+  assert.equal(unavailable.success, false);
+  assert.equal(unavailable.severity, 'warn');
+  assert.match(unavailable.description!, /rule unavailable/);
+});

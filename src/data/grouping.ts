@@ -27,6 +27,14 @@ function hashPair(a: number, b: number): number {
   return Math.imul(sum ^ (sum >>> 16), 0xc2b2ae35);
 }
 
+// Small integer IDs often differ only in the upper bits of their IEEE
+// representation. Hash those values directly before taking the high bits.
+function hashNumber(value: number): number {
+  if ((value | 0) === value) return Math.imul(value, 0x9e3779b1);
+  scratch[0] = value;
+  return hashPair(words[0], words[1]);
+}
+
 /**
  * Finds the code of a key by hashing. The table holds code + 1 for every used slot, and its size
  * is a power of two so that the upper bits of a hash select the slot.
@@ -103,11 +111,7 @@ class NumberCodes implements ColumnCodes {
     selected: Uint8Array | undefined,
     isAdding: boolean,
   ): void {
-    if (vector.kind === 'bigint') {
-      this.#encodeWide(vector, codes, selected, isAdding);
-      return;
-    }
-    const { values, nulls, length } = vector as NumberVector;
+    const { values, nulls, length } = vector as NumberVector | BigIntVector;
     let { slots, shift } = this.#table;
     let mask = slots.length - 1;
     let known = this.#values;
@@ -121,15 +125,21 @@ class NumberCodes implements ColumnCodes {
         known = this.#values;
         continue;
       }
-      // Adding 0 turns -0 into 0.
-      const value = values[i] + 0;
+      // A long vector can mix ordinary keys with integers that require exact
+      // bigint comparison. Share the numeric table across both batch types.
+      const raw = values[i];
+      const value = typeof raw === 'bigint' ? Number(raw) : raw + 0;
+      if (typeof raw === 'bigint' && !Number.isSafeInteger(value)) {
+        codes[i] = this.#wideOrNew(raw, isAdding);
+        known = this.#values;
+        continue;
+      }
       if (value !== value) {
         codes[i] = this.#nanOrNew(isAdding);
         known = this.#values;
         continue;
       }
-      scratch[0] = value;
-      let slot = hashPair(words[0], words[1]) >>> shift;
+      let slot = hashNumber(value) >>> shift;
       let entry = slots[slot];
       while (entry !== 0 && known[entry - 1] !== value) {
         slot = (slot + 1) & mask;
@@ -139,7 +149,7 @@ class NumberCodes implements ColumnCodes {
         entry = this.#push(value) + 1;
         known = this.#values;
         slots[slot] = entry;
-        if (entry >= this.#table.limit) {
+        if (entry - this.#wideIndexes.length >= this.#table.limit) {
           this.#rehash();
           ({ slots, shift } = this.#table);
           mask = slots.length - 1;
@@ -149,35 +159,9 @@ class NumberCodes implements ColumnCodes {
     }
   }
 
-  #encodeWide(
-    vector: BigIntVector,
-    codes: Int32Array,
-    selected: Uint8Array | undefined,
-    isAdding: boolean,
-  ): void {
-    const { values, nulls, length } = vector;
-    const single = new Float64Array(1);
-    const code = new Int32Array(1);
-    for (let i = 0; i < length; i++) {
-      if (selected !== undefined && selected[i] === 0) {
-        codes[i] = -1;
-      } else if (nulls !== null && nulls[i] === 1) {
-        codes[i] = this.#nullOrNew(isAdding);
-      } else {
-        const value = Number(values[i]);
-        if (Number.isSafeInteger(value)) {
-          single[0] = value;
-          this.encode(new NumberVector(vector.type, single), code, undefined, isAdding);
-          codes[i] = code[0];
-        } else {
-          codes[i] = this.#wideOrNew(values[i], isAdding);
-        }
-      }
-    }
-  }
-
   #wideOrNew(value: bigint, isAdding: boolean): number {
-    let code = this.#wideCodes.get(value);
+    const single = this.#wideCodes.single;
+    let code = single === undefined ? this.#wideCodes.get(value) : single.get(value);
     if (code === undefined) {
       if (!isAdding) {
         return -1;
@@ -217,17 +201,18 @@ class NumberCodes implements ColumnCodes {
 
   #rehash(): void {
     const values = this.#values;
-    const isWide = new Uint8Array(this.#size);
-    for (const code of this.#wideIndexes) {
-      isWide[code] = 1;
-    }
+    // New codes and the wide-key indexes both arrive in ascending order.
+    let wide = 0;
     const shift = this.#table.shift - 1;
     this.#table.grow(this.#size, (code) => {
-      if (code === this.#nullCode || code === this.#nanCode || isWide[code] === 1) {
+      if (wide < this.#wideIndexes.length && code === this.#wideIndexes[wide]) {
+        wide++;
         return -1;
       }
-      scratch[0] = values[code];
-      return hashPair(words[0], words[1]) >>> shift;
+      if (code === this.#nullCode || code === this.#nanCode) {
+        return -1;
+      }
+      return hashNumber(values[code]) >>> shift;
     });
   }
 

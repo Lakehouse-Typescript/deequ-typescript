@@ -22,6 +22,17 @@ export interface CheckResultRow {
   readonly constraint_message: string;
 }
 
+/** One entry in the standard OpenLineage dataQualityAssertions input facet. */
+export type OpenLineageAssertion = {
+  readonly assertion: string;
+  readonly name: string;
+  readonly success: boolean;
+  readonly severity: 'error' | 'warn';
+  readonly status: 'pass' | 'fail' | 'error';
+  readonly column?: string;
+  readonly description?: string;
+};
+
 /** A constraint that failed, with the check it belongs to. */
 export interface CheckFailure extends ConstraintResult {
   readonly check: Check<any, any>;
@@ -87,6 +98,28 @@ export class VerificationResult<Row extends object = any> {
           constraint_message: result.message ?? '',
         })),
       );
+  }
+
+  /** Report each constraint separately, including warnings and evaluation errors. */
+  openLineageAssertions(forChecks: readonly Check<any, any>[] = []): OpenLineageAssertion[] {
+    const assertions: OpenLineageAssertion[] = [];
+    for (const { check, constraintResults } of this.checkResults.values()) {
+      if (forChecks.length && !forChecks.includes(check)) continue;
+      for (const result of constraintResults) {
+        const { columns } = result.constraint;
+        const success = result.status === 'success';
+        assertions.push({
+          assertion: String(result.constraint),
+          name: check.description,
+          severity: check.level === 'warning' ? 'warn' : 'error',
+          success,
+          status: success ? 'pass' : result.evaluationError ? 'error' : 'fail',
+          ...(columns.length === 1 && { column: columns[0] }),
+          ...(result.message && { description: result.message }),
+        });
+      }
+    }
+    return assertions;
   }
 
   /** The rows of {@link checkResultsAsRows} as JSON. */

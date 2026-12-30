@@ -51,6 +51,40 @@ describe('Grouper', () => {
     assert.deepEqual(keys, [[2 ** 40], [9223372036854775807n], [-1]]);
   });
 
+  test('groups exact signed longs across mixed vectors, growth and selective lookups', () => {
+    const values: Cell[] = [null, 0, -(1n << 63n), (1n << 63n) - 1n];
+    for (let i = 1; i <= 4096; i++) {
+      values.push(9007199254740991n + BigInt(i));
+      if (i % 4 === 0) values.push(i);
+    }
+    const grouper = new Grouper([LONG]);
+    const keys = [vectorOf(LONG, values)];
+    const groups = grouper.add(keys, values.length);
+    assert.ok(groups.every((group, i) => group === i));
+    const mask = Uint8Array.from(values, (_, i) => i % 2);
+    const known = grouper.find(keys, values.length, mask);
+    assert.ok(known.every((group, i) => group === (mask[i] ? i : -1)));
+    assert.deepEqual([...grouper.find([vectorOf(LONG, [0, 4, -1, null])], 4)], [1, 8, -1, 0]);
+    assert.deepEqual(rowsOf(grouper.keys()), values.map(value => [value]));
+  });
+
+  test('rehashes signed integer keys and doubles with the same equality as Map', () => {
+    const rows = [
+      -(2 ** 31) - 1, -(2 ** 31), 2 ** 31 - 1, 2 ** 31, 2 ** 32,
+      -Infinity, Infinity, NaN, null, -0, 0, 0.5, -0.5, Number.MIN_VALUE,
+      ...Array.from({ length: 4096 }, (_, i) => (i - 2048) * 128),
+    ];
+    const reference = new Map<number | null, number>();
+    const expected = rows.map(value => {
+      if (!reference.has(value)) reference.set(value, reference.size);
+      return reference.get(value)!;
+    });
+    const grouper = new Grouper([DOUBLE]);
+    assert.deepEqual([...grouper.add([vectorOf(DOUBLE, rows)], rows.length)], expected);
+    assert.deepEqual([...grouper.find([vectorOf(DOUBLE, rows.reverse())], rows.length)], expected.reverse());
+    assert.equal(grouper.size, reference.size);
+  });
+
   test('compares all columns of a row', () => {
     const rows = [[1, 'a', null], [1, 'a', [1]], [1, null, null], [1, 'a', [1]], [1, 'a', null]];
     const { groups, keys } = groupsOf([INTEGER, STRING, arrayOf(INTEGER)], rows);

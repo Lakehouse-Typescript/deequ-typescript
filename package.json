@@ -58,7 +58,9 @@
     "clean": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\"",
     "build": "npm run clean && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "lint": "oxlint src test examples scripts",
+    "lint": "node scripts/lint.mjs",
+    "lint:folders": "node scripts/lint.mjs --folders",
+    "lint:code": "oxlint . --disable-nested-config --format unix",
     "test": "node --experimental-strip-types --test \"test/**/*.test.ts\"",
     "prepack": "npm run build",
     "docs:check": "npm run build && node --experimental-strip-types --no-warnings scripts/check-docs.ts"
