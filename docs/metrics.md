@@ -80,6 +80,10 @@ WRONG_COLUMN_TYPE: Expected type of column city to be one of (ByteType,ShortType
 
 Most of them take a `where` condition in their options.
 
+`ApproxQuantile`, `ApproxQuantiles` and SQL's `percentile_approx` and `approx_percentile`
+skip NULLs and count NaNs. They sort `-0` before `+0` and NaN after positive infinity,
+including when merging partitions. For example, the approximate median of `[7, NaN]` is 7.
+
 ## States: metrics of growing data
 
 A metric is computed from a state that can be merged. Save the states of each part of the data, and
@@ -130,6 +134,10 @@ standalone `Compliance` states with all-NULL predicates in memory. To save a com
 `Compliance` state, merge it with a state that contains at least one true or false predicate.
 
 ### Upgrading saved checks
+
+If you saved approximate quantile states for data with NaNs or a mix of `-0` and `+0`,
+recompute them from the original partitions. Older states may have lost the minimum or
+stored samples out of order.
 
 Frequency analyzers keep a column named `last, first` separate from the pair `['last', 'first']`.
 Pattern checks also track the regular expression engine and its flags. Use a Java pattern string

@@ -1170,10 +1170,6 @@ export class DigestAccumulator extends Accumulator {
   #exactPercentiles(values: readonly number[]): number[] {
     const sorted = Float64Array.from(values).sort();
     const last = sorted.length - 1;
-    if (last > 0 && Number.isNaN(sorted[1])) {
-      // The digest forgets the only number next to NaN.
-      sorted[0] = Number.NaN;
-    }
     return this.#fractions.map((fraction) => {
       if (fraction <= this.#relativeError || fraction >= 1 - this.#relativeError) {
         return sorted[fraction <= this.#relativeError ? 0 : last];

@@ -57,6 +57,23 @@ describe('ApproxQuantile', () => {
 });
 
 describe('ApproxQuantiles', () => {
+  test('keeps the only number alongside NaNs and ignores NULL', async () => {
+    const data = column('x DOUBLE', [NaN, null, 7, NaN]);
+    const values = await valueOf(new ApproxQuantiles('x', [0, 0.3, 0.5, 1]), data);
+    assert.deepEqual([...values.values()], [7, 7, NaN, NaN]);
+  });
+
+  test('orders signed zeros, infinities and NaNs the same way across partitions', async () => {
+    const analyzer = new ApproxQuantiles('x', [0, 0.25, 0.5, 0.75, 1], { relativeError: 0 });
+    const a = await analyzer.computeStateFrom(column('x DOUBLE', [0, -Infinity, Infinity]));
+    const b = await analyzer.computeStateFrom(column('x DOUBLE', [NaN, -0, NaN, 1, 2]));
+    assert.ok(a && b);
+    for (const merged of [a.sum(b), b.sum(a)]) {
+      const values = analyzer.computeMetricFrom(merged).get();
+      assert.deepEqual([...values.values()], [-Infinity, -0, 1, Infinity, NaN]);
+    }
+  });
+
   test('has a value for each quantile', async () => {
     const analyzer = new ApproxQuantiles('att1', [0.25, 0.5, 1]);
     const metric = await analyzer.calculate(getDfWithNumericValues());

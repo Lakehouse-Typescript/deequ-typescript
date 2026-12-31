@@ -142,6 +142,13 @@ describe('aggregates: statistics', () => {
 describe('aggregates: percentiles', () => {
   check(
     `
+      SELECT percentile_approx(price, array(0, 0.5, 1)),
+      approx_percentile(price, array(0, 0.5, 1), 4) FROM sales WHERE id IN (1, 4)
+    `,
+    [[[2.5, 2.5, NaN], [2.5, 2.5, NaN]]],
+  );
+  check(
+    `
       SELECT percentile(amount, 0.3), percentile(amount, 0.5, id), median(amount), median(price)
       FROM sales
     `,

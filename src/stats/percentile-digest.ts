@@ -1,3 +1,5 @@
+import { compareDoubles } from './kll.ts';
+
 const COMPRESS_THRESHOLD = 10_000;
 const HEAD_SIZE = 50_000;
 const SAMPLE_BYTES = 24;
@@ -61,7 +63,8 @@ export class PercentileDigest {
     let i = 0;
     let j = 0;
     for (let out = 0; out < merged.length; out++) {
-      const fromA = j === b.length || (i < a.length && a.values[i] < b.values[j]);
+      const fromA =
+        j === b.length || (i < a.length && compareDoubles(a.values[i], b.values[j]) < 0);
       const bothLeft = i < a.length && j < b.length;
       const source = fromA ? a : b;
       const at = fromA ? i++ : j++;
@@ -200,7 +203,7 @@ export class PercentileDigestBuilder {
       out += 1;
     };
     for (let i = 0; i < head.length; i++) {
-      while (at < old.length && old.values[at] <= head[i]) {
+      while (at < old.length && compareDoubles(old.values[at], head[i]) <= 0) {
         copyOld();
       }
       this.#count += 1;
@@ -221,10 +224,11 @@ export class PercentileDigestBuilder {
 /** Joins neighbours as long as the ranks stay within the threshold. */
 function compress(samples: Samples, threshold: number): Samples {
   const { values, gaps, deltas, length } = samples;
-  if (length === 0) {
+  // Both endpoints are kept, and a pair of gaps sums to at least two.
+  if (length <= 2 || threshold <= 2) {
     return samples;
   }
-  const kept = samplesOf(length + 1);
+  const kept = samplesOf(length);
   let start = kept.length;
   const keep = (value: number, gap: number, delta: number) => {
     start -= 1;
@@ -244,9 +248,7 @@ function compress(samples: Samples, threshold: number): Samples {
     }
   }
   keep(values[at], gap, deltas[at]);
-  if (values[0] <= values[at] && length > 1) {
-    keep(values[0], gaps[0], deltas[0]);
-  }
+  keep(values[0], gaps[0], deltas[0]);
   return {
     length: kept.length - start,
     values: kept.values.slice(start),
