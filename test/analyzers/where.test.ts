@@ -53,6 +53,19 @@ describe('a condition leaves rows out of', () => {
   });
 });
 
+test('a precise decimal filter keeps large integer IDs in a completeness check', async () => {
+  const rows = table('id BIGINT, name STRING', [
+    [9223372036854775807n, null],
+    [1n, 'present'],
+    [0n, null],
+  ]);
+  const check = new Check('error', 'names')
+    .isComplete('name', { where: 'id > 0.00000000000000000001' });
+  const result = await new VerificationSuite().onData(rows).addCheck(check).run();
+  assert.equal(result.status, 'error');
+  assert.equal(result.successMetricsAsRows()[0].value, 0.5);
+});
+
 test('no row is a size of 0', async () => {
   const size = (where: string) => new Size({ where });
   assert.equal(await valueOf(size('id > 9'), data), 0);

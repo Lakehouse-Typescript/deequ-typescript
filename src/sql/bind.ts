@@ -38,7 +38,7 @@ import {
 } from './coercion.ts';
 import { compareCells } from './compare.ts';
 import { type TimeZone, toLocalMicros, UTC } from './datetime.ts';
-import { digitCount, widerDecimal } from './decimal.ts';
+import { digitCount, pow10, widerDecimal } from './decimal.ts';
 import {
   castTo,
   ColumnReference,
@@ -623,9 +623,10 @@ export class Binder implements FunctionContext {
 
   /** Compares two values after bringing them to a common type. */
   compare(op: ComparisonOperator | '<=>', a: Expression, b: Expression): Expression {
-    const constant = this.#compareBeyondLong(op, a, b) ?? this.#compareBeyondLong(MIRROR[op], b, a);
-    if (constant) {
-      return constant;
+    const integral =
+      this.#compareIntegerToDecimal(op, a, b) ?? this.#compareIntegerToDecimal(MIRROR[op], b, a);
+    if (integral) {
+      return integral;
     }
     let type = comparisonType(a.type, b.type);
     let [left, right] = [a, b];
@@ -660,8 +661,12 @@ export class Binder implements FunctionContext {
       : new VectorExpression(op, [left, right], BOOLEAN, ([x, y]) => compare(op, x, y));
   }
 
-  /** An integer against a decimal constant no long can hold; true or false even for NULL. */
-  #compareBeyondLong(op: string, value: Expression, limit: Expression): Expression | undefined {
+  /** Round the literal once. Casting the integer to its scale can overflow DECIMAL(38, s). */
+  #compareIntegerToDecimal(
+    op: ComparisonOperator | '<=>',
+    value: Expression,
+    limit: Expression,
+  ): Expression | undefined {
     if (
       !isIntegral(value.type) ||
       !(limit instanceof Literal && limit.isWritten) ||
@@ -671,11 +676,18 @@ export class Binder implements FunctionContext {
     ) {
       return undefined;
     }
-    const whole = BigInt(limit.value as bigint) / 10n ** BigInt(limit.type.scale);
-    if (BigInt.asIntN(64, whole) === whole) {
-      return undefined;
+    const unscaled = BigInt(limit.value as number | bigint);
+    const unit = pow10(limit.type.scale);
+    const whole = unscaled / unit;
+    const remainder = unscaled % unit;
+    const floor = whole - (remainder < 0n ? 1n : 0n);
+    const ceil = whole + (remainder > 0n ? 1n : 0n);
+    // Outside the long range Spark returns a constant even for NULL inputs.
+    if (floor < -(2n ** 63n) || ceil >= 2n ** 63n) {
+      return new Literal(BOOLEAN, (unscaled > 0n) === op.startsWith('<'));
     }
-    return new Literal(BOOLEAN, whole > 0n === op.startsWith('<'));
+    const bound = op === '>' || op === '<=' ? floor : ceil;
+    return this.compare(op, value, new Literal(LONG, wideCell(bound)));
   }
 
   /** `value IN (options)`. */

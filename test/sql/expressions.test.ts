@@ -49,6 +49,21 @@ describe('IN with rows', () => {
   fails(['(1, 2) IN ((1, 2, 3))']);
 });
 
+describe('integer comparisons with decimal literals', () => {
+  const tiny = '0.00000000000000000000000000000000000001';
+  gives({
+    [`big > ${tiny}`]: ['true', 'false', null],
+    [`${tiny} >= big`]: ['false', 'true', null],
+    [`big < -${tiny}`]: ['false', 'true', null],
+    [`-${tiny} <= big`]: ['true', 'false', null],
+    [`big BETWEEN -${tiny} AND ${tiny}`]: ['false', 'false', null],
+    'big <= 9007199254740992.9': ['false', 'true', null],
+    'big >= -0.9': ['true', 'false', null],
+    'big < 9223372036854775807.1': 'true',
+    '-9223372036854775808.1 >= big': 'false',
+  });
+});
+
 describe('intervals with different units', () => {
   gives({
     "TIMESTAMP '2024-01-05 03:00:00' - TIMESTAMP '2024-01-01' <= INTERVAL 5 DAYS": 'true',
