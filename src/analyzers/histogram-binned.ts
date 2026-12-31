@@ -277,13 +277,21 @@ function equalWidthBins(edges: readonly number[]): (value: number) => number {
   const width = (max - min) / (edges.length - 1);
   // With extreme finite ranges, compare the stored edges instead of dividing by
   // an overflowing or subnormal width.
-  if (Number.isFinite(min) && Number.isFinite(max) && (!Number.isFinite(width) || width < 2 ** -1022)) {
+  const finite = Number.isFinite(min) && Number.isFinite(max);
+  if (finite && (!Number.isFinite(width) || width < 2 ** -1022)) {
     return (value) => findBin(edges, value, false);
   }
   return (value) => {
-    const bin = Math.floor((value - min) / width);
+    const bin = Math.min(Math.floor((value - min) / width), last);
     // Spark turns NaN into 0 where it needs a whole number.
-    return bin !== bin ? 0 : Math.min(bin, last);
+    if (bin !== bin) {
+      return 0;
+    }
+    // Division can round across an edge. Several edges may even round to the same value.
+    if (finite && (value < edges[bin] || (bin < last && value >= edges[bin + 1]))) {
+      return findBin(edges, value, false);
+    }
+    return bin;
   };
 }
 

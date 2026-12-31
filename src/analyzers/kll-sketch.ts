@@ -99,13 +99,29 @@ export class KLLSketch<Column extends string = string> extends ScanShareableAnal
 
   #distribution({ sketch, globalMin, globalMax }: KLLState): BucketDistribution {
     const count = this.numberOfBuckets;
-    const bound = (i: number) => globalMin + ((globalMax - globalMin) * i) / count;
-    const buckets = Array.from({ length: count }, (_, i): BucketValue => {
-      const lowValue = bound(i);
-      const highValue = bound(i + 1);
-      const upTo = i === count - 1 ? sketch.rank(highValue) : sketch.rankExclusive(highValue);
-      return { lowValue, highValue, count: upTo - sketch.rankExclusive(lowValue) };
-    });
+    const span = globalMax - globalMin;
+    const finite = Number.isFinite(globalMin) && Number.isFinite(globalMax);
+    const bound = (i: number) => {
+      // Recomputing the maximum can round down and exclude it from the final rank.
+      if (finite && (i === 0 || i === count)) {
+        return i === 0 ? globalMin : globalMax;
+      }
+      const scaled = span * i;
+      if (finite && !Number.isFinite(scaled)) {
+        return globalMin * ((count - i) / count) + globalMax * (i / count);
+      }
+      return globalMin + scaled / count;
+    };
+    const buckets: BucketValue[] = [];
+    let lowValue = bound(0);
+    let below = sketch.rankExclusive(lowValue);
+    for (let i = 1; i <= count; i++) {
+      const highValue = bound(i);
+      const upTo = i === count ? sketch.rank(highValue) : sketch.rankExclusive(highValue);
+      buckets.push({ lowValue, highValue, count: upTo - below });
+      lowValue = highValue;
+      below = upTo;
+    }
     return new BucketDistribution(
       buckets,
       [sketch.shrinkingFactor, sketch.sketchSize],

@@ -33,6 +33,18 @@ function assertEdges(distribution: DistributionBinned, expected: number[]): void
 }
 
 describe('HistogramBinned with bins of equal width', () => {
+  test('puts a value on a rounded edge in the bin starting there', async () => {
+    const histogram = await binned([10, 10.1, 10.3], { binCount: 3 });
+    assert.equal(histogram.get(1).binStart, 10.1);
+    assert.deepEqual(frequencies(histogram), [1, 1, 1]);
+  });
+
+  test('keeps a value just below an edge in the preceding bin', async () => {
+    const histogram = await binned([0, 0.49999999999999994, 0.5, 1], { binCount: 6 });
+    assert.equal(histogram.get(3).binStart, 0.5);
+    assert.deepEqual(frequencies(histogram), [1, 0, 1, 1, 0, 1]);
+  });
+
   test('keeps finite endpoints and assigns values across an overflowing span', async () => {
     const values = [-1e308, -5e307, 0, 5e307, 1e308];
     const histogram = await binned(values, { binCount: 4 });

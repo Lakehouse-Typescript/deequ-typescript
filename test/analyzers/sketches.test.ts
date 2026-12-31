@@ -136,6 +136,30 @@ describe('KLLSketch', () => {
     ]);
   });
 
+  test('keeps every copy of a maximum that would round down at the last edge', async () => {
+    const analyzer = new KLLSketch('x', { numberOfBuckets: 3 });
+    const data = column('x DOUBLE', [0, 0.7, 0.7, null]);
+    const { buckets } = await valueOf(analyzer, data);
+    assert.equal(buckets.at(-1)?.highValue, 0.7);
+    assert.deepEqual(buckets.map(({ count }) => count), [1, 0, 2]);
+  });
+
+  test('keeps finite bucket edges when the span or an intermediate product overflows', async () => {
+    const cases = [
+      [-1e308, -5e307, 0, 5e307, 1e308],
+      [0, 5e307, 1e308, 1.5e308],
+    ];
+    for (const edges of cases) {
+      const analyzer = new KLLSketch('x', { numberOfBuckets: edges.length - 1 });
+      const { buckets } = await valueOf(analyzer, column('x DOUBLE', edges));
+      assert.deepEqual(buckets, edges.slice(1).map((highValue, i) => ({
+        lowValue: edges[i],
+        highValue,
+        count: i === buckets.length - 1 ? 2 : 1,
+      })));
+    }
+  });
+
   test('describes its metric', async () => {
     const analyzer = new KLLSketch('att1', small);
     const metric = await analyzer.calculate(getDfWithNumericFractionalValues());
