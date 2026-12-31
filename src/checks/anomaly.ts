@@ -60,20 +60,23 @@ async function findAnomalies(
   if (afterDate !== undefined) {
     query = query.after(afterDate);
   }
-  const results = await query.get();
+  const history = [];
+  let latest = -Infinity;
+  for (const { resultKey, analyzerContext } of await query.get()) {
+    const metric = analyzerContext.metric(analyzer);
+    if (metric?.success) {
+      const time = resultKey.dataSetDate;
+      history.push({ resultKey, time, value: metric.value });
+      latest = Math.max(latest, time);
+    }
+  }
   require(
-    results.length > 0,
+    history.length > 0,
     'There have to be previous results in the MetricsRepository!',
   );
-  const history = results
-    .toSorted((a, b) => compareTags(a.resultKey, b.resultKey))
-    .map(({ resultKey, analyzerContext }) => ({
-      time: resultKey.dataSetDate,
-      value: analyzerContext.metric(analyzer)?.value,
-    }));
-  const time = history.reduce((latest, point) => Math.max(latest, point.time), -Infinity) + 1;
+  history.sort((a, b) => compareTags(a.resultKey, b.resultKey));
   const detector = new AnomalyDetector(strategy);
-  const { anomalies } = detector.isNewPointAnomalous(history, { time, value });
+  const { anomalies } = detector.isNewPointAnomalous(history, { time: latest + 1, value });
   return anomalies.map(([, anomaly]) => anomaly);
 }
 

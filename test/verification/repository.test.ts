@@ -302,6 +302,37 @@ describe('anomaly checks', () => {
     });
   }
 
+  test('require a measurement of the requested metric after filtering, including zero', async () => {
+    const repository = new InMemoryMetricsRepository();
+    const orders = { table: 'orders' };
+    const data = getDfWithNRows(1);
+    for (const [dataSetDate, tags, rows, analyzer] of [
+      [1, orders, 0, size],
+      [2, orders, 1, new Completeness('c0')],
+      [3, { table: 'items' }, 1, size],
+    ] as const) {
+      await onData(getDfWithNRows(rows))
+        .useRepository(repository)
+        .saveOrAppendResult({ dataSetDate, tags })
+        .addRequiredAnalyzer(analyzer)
+        .run();
+    }
+
+    const check = (afterDate: number) =>
+      onData(data)
+        .useRepository(repository)
+        .addAnomalyCheck(change(0), size, { level: 'error', withTagValues: orders, afterDate })
+        .run();
+    const missing = await check(2);
+    assert.equal(missing.status, 'error');
+    assert.equal(
+      missing.failures[0].message,
+      "Can't execute the assertion: There have to be previous results in the MetricsRepository!!",
+    );
+    const fromZero = await check(1);
+    assert.match(fromZero.failures[0].message ?? '', /Change of 1\.0 /u);
+  });
+
   test('without a history', async () => {
     const repository = new InMemoryMetricsRepository();
     const strategy = new RelativeRateOfChangeStrategy({ maxRateIncrease: 2 });

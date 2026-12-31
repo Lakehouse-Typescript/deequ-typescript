@@ -39,8 +39,9 @@ for (const [day, rows] of [['2024-05-01', 100], ['2024-05-02', 120], ['2024-05-0
 2024-05-03 error Value: 500.0 does not meet the constraint requirement! [RelativeRateOfChangeStrategy]: Change of 4.166666666666667 is not in bounds [0.5, 2.0]. Order=1
 ```
 
-The first run starts the history; from the second one on there is something to compare with.
-`afterDate` and `beforeDate` limit the history in time.
+The first run saves the size for the next run. A check needs at least one previous value of
+the same metric that matches `withTagValues`, `afterDate` and `beforeDate`. Zero counts as a
+value. Runs that measured only other metrics are skipped.
 
 ## Strategies
 
