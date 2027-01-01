@@ -40,6 +40,8 @@ export class CsvReader {
   readonly #escape: string;
   /** The end of the last piece if it cannot be read without the next one. */
   #rest = '';
+  /** Spaces after a closing quote, retained only in case the field continues. */
+  #padding = '';
   #record: (string | null)[] = [];
   /** The beginning of a value that goes on in the next piece. */
   #begun = '';
@@ -94,7 +96,9 @@ export class CsvReader {
     this.#crAt = -1;
     this.#delimiterAt = -1;
     while (at < length) {
-      if (this.#quotedSince > 0) {
+      if (this.#padding !== '') {
+        at = this.#afterQuote(text, at, this.#begun);
+      } else if (this.#quotedSince > 0) {
         at = this.#quoted(text, at);
       } else if (this.#begun === '' && text[at] === this.#quote) {
         this.#quotedSince = this.#line + this.#breaks;
@@ -106,7 +110,7 @@ export class CsvReader {
   }
 
   end(): void {
-    if (this.#record.length > 0 || this.#begun !== '' || this.#rest !== '') {
+    if (this.#padding !== '' || this.#record.length > 0 || this.#begun !== '' || this.#rest !== '') {
       this.push('\n');
     }
     if (this.#quotedSince > 0) {
@@ -186,24 +190,31 @@ export class CsvReader {
         break;
       }
     }
-    let end = quoteAt + 1;
+    value += this.#countBreaks(value, text.slice(from, quoteAt));
+    return this.#afterQuote(text, quoteAt + 1, value);
+  }
+
+  #afterQuote(text: string, start: number, value: string): number {
+    const { length } = text;
+    let end = start;
     while (end < length && text.charCodeAt(end) <= BLANK && !this.#isEnd(text.charCodeAt(end))) {
       end++;
     }
-    value += this.#countBreaks(value, text.slice(from, quoteAt));
     if (end === length) {
       this.#begun = value;
-      this.#rest = text.slice(quoteAt);
+      this.#padding += text.slice(start);
       return length;
     }
+    const padding = this.#padding;
+    this.#padding = '';
     this.#quotedSince = 0;
     if (this.#isEnd(text.charCodeAt(end))) {
       this.#begun = '';
       this.#record.push(value);
       return this.#next(text, end);
     }
-    this.#begun = this.#quote + value + this.#quote;
-    return quoteAt + 1;
+    this.#begun = this.#quote + value + this.#quote + padding;
+    return start;
   }
 
   #countBreaks(previous: string, text: string): string {
