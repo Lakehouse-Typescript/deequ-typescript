@@ -52,6 +52,9 @@ export class CsvReader {
   #skipsLineFeed = false;
   /** The next escape character in the current piece, so that it is searched for only once. */
   #escapeAt = -1;
+  #delimiterAt = -1;
+  #lfAt = -1;
+  #crAt = -1;
 
   /** `name` stands for the text in messages. */
   constructor(
@@ -87,6 +90,9 @@ export class CsvReader {
     this.#skipsLineFeed = false;
     this.#rest = '';
     this.#escapeAt = -1;
+    this.#lfAt = -1;
+    this.#crAt = -1;
+    this.#delimiterAt = -1;
     while (at < length) {
       if (this.#quotedSince > 0) {
         at = this.#quoted(text, at);
@@ -116,11 +122,25 @@ export class CsvReader {
     const { length } = text;
     const delimiter = this.#delimiter;
     let end = start;
-    for (; end < length; end++) {
+    const limit = Math.min(start + 64, length);
+    for (; end < limit; end++) {
       const code = text.charCodeAt(end);
       if (code === delimiter || code === LINE_FEED || code === CARRIAGE_RETURN) {
         break;
       }
+    }
+    if (end === limit && end < length) {
+      // Cache both line endings so absent CR or LF never rescans the rest of the piece.
+      if (this.#lfAt < end) {
+        this.#lfAt = find('\n', text, end);
+      }
+      if (this.#crAt < end) {
+        this.#crAt = find('\r', text, end);
+      }
+      if (this.#delimiterAt < end) {
+        this.#delimiterAt = find(String.fromCharCode(delimiter), text, end);
+      }
+      end = Math.min(this.#lfAt, this.#crAt, this.#delimiterAt);
     }
     if (end === length) {
       this.#begun += text.slice(start);
@@ -151,13 +171,13 @@ export class CsvReader {
       }
       const found = Math.min(quoteAt, this.#escapeAt);
       if (found + 1 >= length) {
-        this.#begun = value + this.#countBreaks(text.slice(from, found));
+        this.#begun = value + this.#countBreaks(value, text.slice(from, found));
         this.#rest = text.slice(found);
         return length;
       }
       const next = text[found + 1];
       if (next === this.#quote || (found < quoteAt && next === this.#escape)) {
-        value += this.#countBreaks(text.slice(from, found)) + next;
+        value += this.#countBreaks(value, text.slice(from, found)) + next;
         at = found + 2;
         from = at;
       } else if (found < quoteAt) {
@@ -170,7 +190,7 @@ export class CsvReader {
     while (end < length && text.charCodeAt(end) <= BLANK && !this.#isEnd(text.charCodeAt(end))) {
       end++;
     }
-    value += this.#countBreaks(text.slice(from, quoteAt));
+    value += this.#countBreaks(value, text.slice(from, quoteAt));
     if (end === length) {
       this.#begun = value;
       this.#rest = text.slice(quoteAt);
@@ -186,9 +206,15 @@ export class CsvReader {
     return quoteAt + 1;
   }
 
-  #countBreaks(text: string): string {
-    for (let at = text.indexOf('\n'); at >= 0; at = text.indexOf('\n', at + 1)) {
+  #countBreaks(previous: string, text: string): string {
+    for (let at = text.indexOf('\r'); at >= 0; at = text.indexOf('\r', at + 1)) {
       this.#breaks++;
+    }
+    for (let at = text.indexOf('\n'); at >= 0; at = text.indexOf('\n', at + 1)) {
+      const before = at === 0 ? previous.at(-1) : text[at - 1];
+      if (before !== '\r') {
+        this.#breaks++;
+      }
     }
     return text;
   }
