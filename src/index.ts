@@ -63,3 +63,5 @@ export * from './suggestions/index.ts';
 export * from './comparison/index.ts';
 export * from './schema/index.ts';
 export { isDeequError } from './error-catalog.ts';
+export type { TimeZone } from './sql/datetime.ts';
+export type { SimpleType, DecimalType, ArrayType, MapType, StructType, IntervalType } from './types/data-type.ts';

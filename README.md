@@ -2,7 +2,7 @@
 
 Check for unique IDs and complete product names in JavaScript data, Arrow tables, CSV or Parquet. Write rules in TypeScript or AWS Glue’s Data Quality Definition Language (DQDL). You can also profile columns, suggest constraints and track metrics over time in Node.js or a browser.
 
-Node.js 22.15+ · [`deequ-typescript` on npm](https://www.npmjs.com/package/deequ-typescript) · [Quick start](#quick-start) · [Next step](#verify-a-query-result) · [Features](https://github.com/Lakehouse-Typescript/deequ-typescript/blob/main/FEATURES.md) · [Guide](https://github.com/Lakehouse-Typescript/deequ-typescript/blob/main/GUIDE.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE) · [Notice](NOTICE)
+Node.js 22.15+ · [`deequ-typescript` on npm](https://www.npmjs.com/package/deequ-typescript) · [Quick start](#quick-start) · [Install from source](#install-from-source) · [Next step](#verify-a-query-result) · [Features](https://github.com/Lakehouse-Typescript/deequ-typescript/blob/main/FEATURES.md) · [Guide](https://github.com/Lakehouse-Typescript/deequ-typescript/blob/main/GUIDE.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE) · [Notice](NOTICE)
 
 ## Quick start
 
@@ -46,6 +46,18 @@ For a larger catalog, suppose at least 90% of products with IDs above 1 need a n
 ## Verify a query result
 
 In the [portable orders example](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs/blob/main/docs/guides/portable-orders.md), Deequ checks three IDs for uniqueness and all three town names for completeness. Compare the exact result with the distinct counts from two sketches.
+
+## Install from source
+
+From the repository root, install this checkout in a temporary project. The last command imports `Check` from the archive and prints its name.
+
+```sh
+npm install
+app=$(mktemp -d)
+npm pack --silent --pack-destination "$app"
+npm --prefix "$app" install "$app"/*.tgz
+(cd "$app" && node --input-type=module -e "import { Check } from 'deequ-typescript'; console.log(Check.name)")
+```
 
 ## Guides
 
