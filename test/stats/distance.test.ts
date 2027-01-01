@@ -178,3 +178,23 @@ test('wrong significance levels', () => {
     });
   }
 });
+
+test('population stability needs observations in both samples', () => {
+  assert.ok(Number.isNaN(populationStabilityIndex([], [])));
+  assert.ok(Number.isNaN(populationStabilityIndex([{ count: 0 }], [{ count: 1 }])));
+});
+
+test('population stability preserves a one-count change in equally sized samples', () => {
+  const n = 1e15;
+  const actual = [{ count: n + 1 }, { count: n - 1 }];
+  const expected = [{ count: n }, { count: n }];
+  near(populationStabilityIndex(actual, expected), 1e-30);
+  near(populationStabilityIndex(expected, actual), 1e-30);
+});
+
+test('the largest category difference can be absent from either sample', () => {
+  const a = counts({ x: 1, y: 1 });
+  const b = counts({ x: 1, y: 1, z: 8 });
+  assert.equal(categoricalDistance(a, b, plain), 0.8);
+  assert.equal(categoricalDistance(b, a, plain), 0.8);
+});

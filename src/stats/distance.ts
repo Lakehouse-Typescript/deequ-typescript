@@ -91,9 +91,12 @@ export const Distance = {
     }
     const [n, m] = [sum(first.values()), sum(second.values())];
     let distance = 0;
-    for (const key of new Set([...first.keys(), ...second.keys()])) {
-      const difference = (first.get(key) ?? 0) / n - (second.get(key) ?? 0) / m;
+    for (const [key, count] of first) {
+      const difference = count / n - (second.get(key) ?? 0) / m;
       distance = Math.max(distance, Math.abs(difference));
+    }
+    for (const [key, count] of second) {
+      if (!first.has(key)) distance = Math.max(distance, Math.abs(count / m));
     }
     return corrected(distance, n, m, options);
   },
@@ -101,22 +104,36 @@ export const Distance = {
   /**
    * The population stability index (PSI): how far the counts of some buckets have moved from the
    * expected ones. It is 0 for equal shares, above 0.2 for a clear change, and infinite when only
-   * one side has values in a bucket.
+   * one side has values in a bucket. Returns NaN if either sample has no observations.
    */
   populationStabilityIndex(
     actual: readonly { readonly count: number }[],
     expected: readonly { readonly count: number }[],
   ): number {
     require(actual.length === expected.length, 'Both distributions need the same buckets!');
-    const actualSum = sum(actual.map((bucket) => bucket.count));
-    const expectedSum = sum(expected.map((bucket) => bucket.count));
-    return sum(
-      actual.map((bucket, i) => {
-        const share = bucket.count / actualSum;
-        const wanted = expected[i].count / expectedSum;
-        return share === wanted ? 0 : (share - wanted) * Math.log(share / wanted);
-      }),
-    );
+    let actualSum = 0;
+    let expectedSum = 0;
+    for (let i = 0; i < actual.length; i++) {
+      actualSum += actual[i].count;
+      expectedSum += expected[i].count;
+    }
+    if (actualSum === 0 || expectedSum === 0) return NaN;
+
+    let index = 0;
+    for (let i = 0; i < actual.length; i++) {
+      const a = actual[i].count;
+      const b = expected[i].count;
+      const share = a / actualSum;
+      const wanted = b / expectedSum;
+      // Subtract before dividing when possible to preserve single-count changes.
+      const delta = actualSum === expectedSum ? (a - b) / actualSum : share - wanted;
+      if (delta === 0) continue;
+      const logRatio = Math.abs(delta) < wanted / 2
+        ? Math.log1p(delta / wanted)
+        : Math.log(share / wanted);
+      index += delta * logRatio;
+    }
+    return index;
   },
 };
 
