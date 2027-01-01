@@ -1,6 +1,6 @@
 # Anomaly detection
 
-Sometimes no fixed limit fits a metric, but its history shows what is normal. An anomaly check
+A metric’s history can define its normal range more precisely than a fixed limit. An anomaly check
 compares today's value with the values that a [repository](metrics.md#repositories-metrics-over-time)
 holds:
 
@@ -87,7 +87,7 @@ for (const [time, { value, detail }] of anomalies) {
 10 35 [OnlineNormalStrategy]: Value 35.0 is not in bounds [7.363409572038442, 33.23659042796155].
 ```
 
-Without a detector, `detect(values, [start, end])` of a strategy searches the values from position
+Call `detect(values, [start, end])` directly on a strategy to search the values from position
 `start` up to `end`. `BatchNormalStrategy` and `HoltWinters` learn from the values outside of this
 interval or before it.
 

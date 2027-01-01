@@ -82,11 +82,11 @@ Values, names and messages follow Deequ 2.1.0. In some places this package goes 
 - **Each constraint stands on its own.** A syntax or type error applies to its own constraint.
   Evaluation continues for all the others.
 - **`where` works everywhere**, also when a single grouping analyzer is computed. Saved states are
-  kept apart by it, histograms and data types give shares of the selected rows, and no selected row
-  is a size of 0. A `where` in the options and a `.where()` behind it both apply.
+  kept apart by it, histograms and data types give shares of the selected rows, and an empty selection
+  has size 0. A `where` in the options and a `.where()` behind it both apply.
 - **Profiles cover every type**, including lists, maps, structs, dates, timestamps and `tinyint`.
 - **Suggestions describe the data.** `HasMean` suggests the mean and `HasMaxLength` shows the
-  length; value lists are quoted properly and hold next to NULLs. A run without rules applies
+  length; value lists are quoted properly and hold next to NULLs. The default rule set is
   `Rules.DEFAULT`.
 - **Comparisons compare values**, as SQL does. They support columns with different names and tables
   that consist of keys only, and explain any differences in the input schemas. `subsetCheck` gives the
@@ -94,7 +94,7 @@ Values, names and messages follow Deequ 2.1.0. In some places this package goes 
 - **Anomaly checks explain themselves**: the message ends with what the strategy found. A deviation
   factor of null leaves a side open, and Holt-Winters looks past rounding errors.
 - **Row-level results** also cover constraints that count duplicates, metrics that come from a
-  repository and filters that select no row. Two checks with the same description are combined.
+  repository and filters with empty results. Two checks with the same description are combined.
 - **DQDL rules** always have an outcome. Thresholds apply to all conditions of `ColumnValues`,
   `IsPrimaryKey` checks completeness for every column of the key, and messages use symbols such as
   `>=`. A mistake in a ruleset comes with its line and column.

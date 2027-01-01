@@ -87,7 +87,7 @@ including when merging partitions. For example, the approximate median of `[7, N
 ## States: metrics of growing data
 
 A metric is computed from a state that can be merged. Save the states of each part of the data, and
-the metrics of the whole follow without reading it again:
+combine them to compute metrics for the whole dataset in one pass over the saved states.
 
 ```ts
 import { AnalysisRunner, Dataset, InMemoryStateProvider, Mean, Uniqueness } from 'deequ-typescript';
@@ -119,10 +119,10 @@ With one provider for each partition, `AnalysisRunner.runOnAggregatedStates(sche
 providers)` merges all of them, and `new VerificationSuite().runOnAggregatedStates(schema, checks,
 providers)` evaluates checks on the result. When a partition changes, only its states are computed
 again. Each partition must supply every requested state. Analyzers that share frequencies need
-only one copy of that state per partition. Schema checks need no saved state. With
+only one copy of that state per partition. Schema checks work directly from the schema. With
 `allowMissingStates: true`, different metrics may cover different subsets of the partitions.
 
-A partition can contribute to a metric even when it has no result of its own. For example,
+A partition can contribute to a metric even when its individual result is undefined. For example,
 `RatioOfSums` keeps a sum from either column until both are available. For `Compliance`, rows
 with a NULL predicate count towards the total. Two NULLs followed by one true give a share of
 1/3. If every predicate is NULL the metric still fails with `EMPTY_STATE`.
