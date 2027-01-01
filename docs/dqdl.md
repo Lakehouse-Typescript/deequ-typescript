@@ -1,5 +1,7 @@
 # DQDL rules
 
+[Project overview](../README.md) · [Quick start](../README.md#quick-start) · [Features](../FEATURES.md) · [Guide](../GUIDE.md)
+
 DQDL, the Data Quality Definition Language, is what AWS Glue Data Quality uses. Rulesets are plain
 text, so they can live next to the data and be shared with Glue.
 

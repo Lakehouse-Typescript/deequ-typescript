@@ -2,15 +2,17 @@
 
 Check for unique IDs and complete product names in JavaScript data, Arrow tables, CSV or Parquet. Write rules in TypeScript or AWS Glue’s Data Quality Definition Language (DQDL). You can also profile columns, suggest constraints and track metrics over time in Node.js or a browser.
 
-Node.js 22.15+ · [`deequ-typescript` on npm](https://www.npmjs.com/package/deequ-typescript) · [Quick start](#quick-start) · [Install from source](#install-from-source) · [Next step](#verify-a-query-result) · [Features](https://github.com/Lakehouse-Typescript/deequ-typescript/blob/main/FEATURES.md) · [Guide](https://github.com/Lakehouse-Typescript/deequ-typescript/blob/main/GUIDE.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE) · [Notice](NOTICE)
+Node.js 22.15+ · [`deequ-typescript` on npm](https://www.npmjs.com/package/deequ-typescript) · [Quick start](#quick-start) · [Install from source](#install-from-source) · [Verify a query result](#verify-a-query-result) · [Features](https://github.com/Lakehouse-Typescript/deequ-typescript/blob/main/FEATURES.md) · [Guide](https://github.com/Lakehouse-Typescript/deequ-typescript/blob/main/GUIDE.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE) · [Notice](NOTICE)
 
 ## Quick start
+
+Run a data quality check on a catalog of two products.
 
 ```sh
 npm install deequ-typescript
 ```
 
-Save this as `items.mts` and run `node --experimental-strip-types items.mts` to check a two-product catalog.
+Save this as `items.mts` and run `node --experimental-strip-types items.mts`.
 
 ```ts
 import { Check, Dataset, VerificationSuite } from 'deequ-typescript';
@@ -47,9 +49,13 @@ For a larger catalog, suppose at least 90% of products with IDs above 1 need a n
 
 In the [portable orders example](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs/blob/main/docs/guides/portable-orders.md), Deequ checks three IDs for uniqueness and all three town names for completeness. Compare the exact result with the distinct counts from two sketches.
 
+## Run the example locally
+
+From the repository root, run `npm run demo` after installing dependencies to try the [local example](examples/basic.ts). Review the sample catalog. Four of five products have names and two descriptions include a URL.
+
 ## Install from source
 
-From the repository root, install this checkout in a temporary project. The last command imports `Check` from the archive and prints its name.
+Run these commands from the repository root to test the package in a temporary project. The final command prints `Check`, confirming that the installed package exports it.
 
 ```sh
 npm install

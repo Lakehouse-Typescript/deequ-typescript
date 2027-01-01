@@ -1,5 +1,7 @@
 # Metrics
 
+[Project overview](../README.md) · [Quick start](../README.md#quick-start) · [Features](../FEATURES.md) · [Guide](../GUIDE.md)
+
 An analyzer computes one metric. `AnalysisRunner` computes many of them together:
 
 ```ts

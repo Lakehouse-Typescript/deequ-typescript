@@ -1,5 +1,9 @@
 # Data
 
+[Project overview](../README.md) · [Quick start](../README.md#quick-start) · [Features](../FEATURES.md) · [Guide](../GUIDE.md)
+
+[Objects and columns](#objects-and-columns) · [Large data](#large-data) · [CSV](#csv) · [Arrow](#arrow) · [Parquet](#parquet) · [Transformations](#transformations) · [Time zones](#time-zones)
+
 A `Dataset` is an immutable table with typed columns. Methods such as `where` return a new
 dataset, and rows are read when a result is needed. Checks, metrics and profiles take a dataset or
 simply an array of objects.

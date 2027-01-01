@@ -1,6 +1,8 @@
 # Deequ benchmarks and development
 
-[Quick start](README.md) · [Development](#development) · [Numeric precision](#check-numeric-precision)
+[Project overview](README.md) · [Quick start](README.md#quick-start) · [Features](FEATURES.md)
+
+[Development](#development) · [Numeric precision](#check-numeric-precision)
 
 ## Benchmark results
 

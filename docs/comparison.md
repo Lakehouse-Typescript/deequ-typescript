@@ -1,5 +1,9 @@
 # Comparing datasets
 
+[Project overview](../README.md) · [Quick start](../README.md#quick-start) · [Features](../FEATURES.md) · [Guide](../GUIDE.md)
+
+[Rows that match](#rows-that-match) · [References](#references) · [Row counts and schemas](#row-counts-and-schemas) · [Distributions](#distributions) · [Texts that fit a schema](#texts-that-fit-a-schema)
+
 ## Rows that match
 
 `DataSynchronization` pairs the rows of two datasets by key and compares the other columns. All

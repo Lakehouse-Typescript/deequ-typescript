@@ -1,5 +1,9 @@
 # Checks
 
+[Project overview](../README.md) · [Quick start](../README.md#quick-start) · [Features](../FEATURES.md) · [Guide](../GUIDE.md)
+
+[Constraints](#constraints) · [Outcomes for single rows](#outcomes-for-single-rows) · [Which checks fit a dataset](#which-checks-fit-a-dataset) · [Define constraints before loading data](#define-constraints-before-loading-data)
+
 A `Check` has a level, a description and constraints. `VerificationSuite` finds out which metrics
 the constraints need, computes them together and evaluates the constraints.
 

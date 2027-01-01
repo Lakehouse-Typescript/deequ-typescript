@@ -1,5 +1,7 @@
 # Anomaly detection
 
+[Project overview](../README.md) · [Quick start](../README.md#quick-start) · [Features](../FEATURES.md) · [Guide](../GUIDE.md)
+
 A metric’s history can define its normal range more precisely than a fixed limit. An anomaly check
 compares today's value with the values that a [repository](metrics.md#repositories-metrics-over-time)
 holds:

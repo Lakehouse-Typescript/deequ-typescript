@@ -1,5 +1,7 @@
 # Profiles and suggestions
 
+[Project overview](../README.md) · [Quick start](../README.md#quick-start) · [Features](../FEATURES.md) · [Guide](../GUIDE.md)
+
 ## Column profiles
 
 `ColumnProfilerRunner` finds out what is in the columns of a dataset. Texts that look like numbers

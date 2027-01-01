@@ -25,7 +25,7 @@ const first = await AnalysisRunner.onData(Dataset.fromRows(items.slice(0, 3)))
 console.log('Metrics for the first 3 records:');
 console.table(first.successMetricsAsRows());
 
-// The metrics for all data so far, without reading the first records again.
+// Combine the saved metrics with the latest batch to cover all records.
 const all = await AnalysisRunner.onData(Dataset.fromRows(items.slice(3)))
   .addAnalyzers(analyzers)
   .aggregateWith(states)

@@ -1,5 +1,7 @@
 # Use Deequ checks across TypeScript, Scala and Python
 
+[Project overview](../README.md) · [Quick start](../README.md#quick-start) · [Features](../FEATURES.md) · [Guide](../GUIDE.md)
+
 Classes, methods and metrics have the names that you know. Overloads and `Option` arguments of Scala
 have become objects with named options, and results are promises.
 

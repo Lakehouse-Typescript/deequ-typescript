@@ -1,5 +1,7 @@
 # SQL
 
+[Project overview](../README.md) · [Quick start](../README.md#quick-start) · [Features](../FEATURES.md) · [Guide](../GUIDE.md)
+
 Conditions, new columns and queries are written in Spark SQL. The engine is part of this package and
 follows Spark 3.5 with ANSI mode off, down to the results of overflows, casts and NULLs.
 
