@@ -30,14 +30,20 @@ export class AnomalyDetector {
   ): DetectionResult {
     require(historicalDataPoints.length > 0, 'historicalDataPoints must not be empty!');
     require(!Number.isNaN(newPoint.time), 'Timestamp cannot be NaN.');
+    if (newPoint.value === undefined) {
+      // Validate the history without sorting it for an empty search interval.
+      let first = Infinity;
+      let last = -Infinity;
+      for (const { time } of historicalDataPoints) {
+        require(!Number.isNaN(time), 'Timestamp cannot be NaN.');
+        first = Math.min(first, time);
+        last = Math.max(last, time);
+      }
+      requireNewer(newPoint.time, first, last);
+      return { anomalies: [] };
+    }
     const sorted = chronological(historicalDataPoints);
-    const first = sorted[0].time;
-    const last = sorted[sorted.length - 1].time;
-    require(
-      last < newPoint.time,
-      `Can't decide which range to use for anomaly detection. New data point with time ` +
-        `${newPoint.time} is in history range (${first} - ${last})!`,
-    );
+    requireNewer(newPoint.time, sorted[0].time, sorted[sorted.length - 1].time);
     // Only the appended position can be flagged, so no timestamp array is needed.
     const values = new Array<number>(sorted.length + 1);
     let count = 0;
@@ -45,7 +51,7 @@ export class AnomalyDetector {
       if (value !== undefined) values[count++] = value;
     }
     const start = count;
-    if (newPoint.value !== undefined) values[count++] = newPoint.value;
+    values[count++] = newPoint.value;
     values.length = count;
     const anomalies = this.strategy
       .detect(values, [start, values.length])
@@ -83,6 +89,14 @@ export class AnomalyDetector {
       .map(([index, anomaly]) => [times[index], anomaly] as const);
     return { anomalies };
   }
+}
+
+function requireNewer(time: number, first: number, last: number): void {
+  require(
+    last < time,
+    `Can't decide which range to use for anomaly detection. New data point with time ` +
+      `${time} is in history range (${first} - ${last})!`,
+  );
 }
 
 function chronological(points: readonly DataPoint[]): readonly DataPoint[] {
