@@ -68,9 +68,28 @@ defineTextFunction('initcap', capitalize);
 
 /** Only a blank starts a new word. */
 function capitalize(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/(?:^|(?<= ))[^ ]/g, (char) => String.fromCharCode(toTitleCode(char.charCodeAt(0))));
+  const lower = text.toLowerCase();
+  let result = '';
+  let copied = 0;
+  let at = 0;
+  while (at < lower.length) {
+    if (lower[at] === ' ') {
+      at++;
+      continue;
+    }
+    const code = lower.codePointAt(at) as number;
+    const title = toTitleCode(code);
+    if (title !== code) {
+      result += lower.slice(copied, at) + String.fromCodePoint(title);
+      copied = at + (code > 0xffff ? 2 : 1);
+    }
+    const space = lower.indexOf(' ', at + 1);
+    if (space < 0) {
+      break;
+    }
+    at = space + 1;
+  }
+  return copied === 0 ? lower : result + lower.slice(copied);
 }
 
 function defineSize(

@@ -5,6 +5,8 @@ describe('case, length and blanks', () => {
   gives({
     'upper(word)': ['HELLO', 'STRASSE😀', null],
     'lower(word)': ['hello', 'straße😀', null],
+    "initcap('𐐨ABC  𐐨𐐀 😀ABC ')": '𐐀abc  𐐀𐐨 😀abc ',
+    "initcap('  ǆUNGLE aB')": '  ǅungle Ab',
     'initcap(text)': ['The Quick Brown Fox', ' A,b;;c ', null],
     "upper('ﬁne')": 'FINE',
     "lower('ΟΔΟΣ')": 'οδος',
