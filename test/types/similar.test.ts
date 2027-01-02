@@ -9,6 +9,12 @@ describe('similar names', () => {
     assert.equal(similarName('ID ', ['id', 'name']), 'id');
   });
 
+  it('counts code points and keeps the first equally close name', () => {
+    assert.equal(similarName('ab😀', ['abc', 'abd']), 'abc');
+    assert.equal(similarName('😀a', ['😀b']), undefined);
+    assert.equal(similarName('ab😀', ['abc', 'AB😀']), 'AB😀');
+  });
+
   it('finds nothing when no name is close', () => {
     assert.equal(similarName('missing', ['id', 'amount', 'status']), undefined);
     assert.equal(similarName('a', ['b', 'c']), undefined);
@@ -25,6 +31,9 @@ describe('similar names', () => {
 
   it('counts the characters to change', () => {
     assert.equal(editDistance('kitten', 'sitting'), 3);
+    assert.equal(editDistance('prefix-tail', 'prefixXYZ-tail', 3), 3);
+    assert.equal(editDistance('prefix-tail', 'prefixXYZ-tail', 2), -1);
+    assert.equal(editDistance('aXb', 'aYb', 0), -1);
     assert.equal(editDistance('', 'abc'), 3);
     assert.equal(editDistance('abc', 'abc'), 0);
     assert.equal(editDistance('kitten', 'sitting', 3), 3);
