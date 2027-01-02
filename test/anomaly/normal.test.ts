@@ -59,6 +59,13 @@ test('batch: details', () => {
   ]);
 });
 
+test('batch: only existing positions count toward the excluded interval', () => {
+  const strategy = new BatchNormalStrategy();
+  assert.deepEqual(found(strategy.detect([1, 1, 99], [2, Infinity])), [[2, 99]]);
+  assert.deepEqual(found(strategy.detect([99, 1, 1], [-10, 1])), [[0, 99]]);
+  assert.deepEqual(strategy.detect([1, 1, 99], [3, 100]), []);
+});
+
 test('batch: wrong arguments', () => {
   invalid(
     () => new BatchNormalStrategy({ lowerDeviationFactor: null, upperDeviationFactor: null }),

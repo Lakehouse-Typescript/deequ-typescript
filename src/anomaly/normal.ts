@@ -56,18 +56,26 @@ function describe(strategy: string, value: number, lower: number, upper: number)
 }
 
 /** The mean and the sample standard deviation, computed value by value as Breeze does. */
-export function meanAndDeviation(...parts: (readonly number[])[]): [number, number] {
+export function meanAndDeviation(
+  values: readonly number[],
+  skipStart = values.length,
+  skipEnd = values.length,
+): [number, number] {
   let count = 0;
   let mean = 0;
   let sum = 0;
-  for (const values of parts) {
-    for (const value of values) {
+  // Visit the prefix and suffix in order without copying either range.
+  function accumulate(start: number, end: number): void {
+    for (let i = start; i < end; i++) {
+      const value = values[i];
       count++;
       const distance = value - mean;
       mean += distance / count;
       sum += (((count - 1) * distance) / count) * distance;
     }
   }
+  accumulate(0, skipStart);
+  accumulate(skipEnd, values.length);
   return [mean, count > 1 ? Math.sqrt(sum / (count - 1)) : 0];
 }
 
@@ -100,17 +108,16 @@ export class BatchNormalStrategy implements AnomalyDetectionStrategy {
     const [start, end] = searchInterval ?? WHOLE_SERIES;
     require(start <= end, "The start of the interval can't be larger than the end.");
     require(dataSeries.length > 0, "Data series is empty. Can't calculate mean/ stdDev.");
+    const first = Math.max(0, Math.min(Math.trunc(start), dataSeries.length));
+    const last = Math.max(0, Math.min(Math.trunc(end), dataSeries.length));
     require(
-      this.includeInterval || end - start < dataSeries.length,
+      this.includeInterval || first > 0 || last < dataSeries.length,
       'Excluding values in searchInterval from calculation but not enough values remain to ' +
         'calculate mean and stdDev.',
     );
     const [mean, deviation] = this.includeInterval
       ? meanAndDeviation(dataSeries)
-      : meanAndDeviation(
-          dataSeries.slice(0, Math.max(start, 0)),
-          dataSeries.slice(Math.max(end, 0)),
-        );
+      : meanAndDeviation(dataSeries, first, last);
     const [lower, upper] = boundsAround(mean, deviation, this);
     return collect(dataSeries, [start, end], (value) =>
       value > upper || value < lower
