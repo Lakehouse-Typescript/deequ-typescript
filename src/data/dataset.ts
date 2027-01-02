@@ -553,17 +553,47 @@ export class Dataset<Row extends object = AnyRow> {
       typeof seed === 'bigint' || Number.isInteger(seed),
       `The seed has to be a whole number, not ${seed}`,
     );
-    const sum = weights.reduce((a, b) => a + b, 0);
+    let sum = weights.reduce((a, b) => a + b, 0);
+    if (!Number.isFinite(sum)) {
+      // Preserve the usual seeded boundaries unless the total overflows.
+      const scale = weights.reduce((a, b) => Math.max(a, b), 0);
+      weights = weights.map((weight) => weight / scale);
+      sum = weights.reduce((a, b) => a + b, 0);
+    }
     require(sum > 0, `Sum of weights must be positive, but got [${weights.join(',')}]`);
     const all = await this.collect();
     const order = sortRows(all.vectors, all.length);
     const random = new XorShiftRandom(seed);
-    const draws = Float64Array.from(order, () => random.nextDouble());
-    let from = 0;
-    return weights.map((weight) => {
-      const to = from + weight / sum;
-      const rows = order.filter((_, i) => draws[i] >= from && draws[i] < to);
-      from = to;
+    const boundaries = new Float64Array(weights.length);
+    let cumulative = 0;
+    for (let i = 0; i < weights.length; i++) {
+      cumulative += weights[i] / sum;
+      boundaries[i] = cumulative;
+    }
+    // Assign any rounding remainder to the last positive weight.
+    for (let i = weights.length - 1; i >= 0; i--) {
+      boundaries[i] = 1;
+      if (weights[i] > 0) break;
+    }
+
+    // Find the first upper bound above each draw, preserving sorted order within splits.
+    const groups: number[][] = weights.map(() => []);
+    for (const row of order) {
+      const draw = random.nextDouble();
+      let low = 0;
+      let high = boundaries.length - 1;
+      while (low < high) {
+        const mid = Math.floor((low + high) / 2);
+        if (draw < boundaries[mid]) {
+          high = mid;
+        } else {
+          low = mid + 1;
+        }
+      }
+      groups[low].push(row);
+    }
+    return groups.map((group) => {
+      const rows = Int32Array.from(group);
       const part = all.vectors.map((vector) => takeRows(vector, rows));
       const batches = splitBatch({ length: rows.length, vectors: part }, BATCH_SIZE);
       return new Dataset<Row>(this.schema, () => batches, this.timeZone);
