@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { Dataset } from '../../src/data/dataset.ts';
+import { parseExpression } from '../../src/sql/parser.ts';
 import { fails, gives } from './functions.ts';
 
 describe('casts of texts', () => {
@@ -180,4 +181,12 @@ describe('deep nesting', () => {
   it('reports the first part of a condition that fails', async () => {
     await assert.rejects(valuesOf("raise_error('first') IS NULL AND i = 1"), /first/);
   });
+});
+
+it('parses wide function calls without treating argument count as nesting depth', () => {
+  const expr = parseExpression(`array(${'1,'.repeat(200_000)}2)`);
+  assert.equal(expr.kind, 'call');
+  assert.equal(expr.args.length, 200_001);
+  assert.deepEqual(expr.args[0], parseExpression('1'));
+  assert.deepEqual(expr.args.at(-1), parseExpression('2'));
 });

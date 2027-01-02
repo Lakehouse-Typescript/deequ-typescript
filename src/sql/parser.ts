@@ -814,14 +814,14 @@ class Parser {
   #call(name: string): Expr {
     this.#expectSymbol('(');
     let distinct = false;
-    const args: Expr[] = [];
+    let args: Expr[] = [];
     let ignoreNulls: boolean | undefined;
     if (!this.#isSymbol(')')) {
       if (this.#isWord('DISTINCT') || (this.#isWord('ALL') && !this.#isSymbol(')', 1))) {
         distinct = this.#isWord('DISTINCT');
         this.#at++;
       }
-      args.push(...this.#list(() => this.#argument()));
+      args = this.#list(() => this.#argument());
       ignoreNulls = this.#nullsOption();
     }
     this.#expectSymbol(')');
