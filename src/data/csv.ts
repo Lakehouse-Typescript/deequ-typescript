@@ -72,6 +72,8 @@ export class CsvReader {
       'The delimiter, quote and escape of a CSV file are single characters',
     );
     require(delimiter !== '\r' && delimiter !== '\n', 'A CSV delimiter cannot be a line break');
+    require(quote !== delimiter, 'A CSV quote cannot be the delimiter');
+    require(quote !== '\r' && quote !== '\n', 'A CSV quote cannot be a line break');
     this.#name = name;
     this.#emit = emit;
     this.#delimiter = delimiter.charCodeAt(0);
@@ -194,7 +196,9 @@ export class CsvReader {
         break;
       }
     }
-    value += this.#countBreaks(text.slice(from, quoteAt));
+    if (from < quoteAt) {
+      value += this.#countBreaks(text.slice(from, quoteAt));
+    }
     this.#quotedEndsInCr = false;
     return this.#afterQuote(text, quoteAt + 1, value);
   }
