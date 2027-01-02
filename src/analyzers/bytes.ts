@@ -24,8 +24,9 @@ export class ByteWriter {
   }
 
   long(value: number | bigint): void {
+    const integer = BigInt(value);
     const at = this.#reserve(8);
-    this.#view.setBigInt64(at, BigInt(value));
+    this.#view.setBigInt64(at, integer);
   }
 
   double(value: number): void {
@@ -35,9 +36,9 @@ export class ByteWriter {
 
   /** Writes the length and then the bytes. */
   block(bytes: Uint8Array): void {
-    this.int(bytes.length);
-    const at = this.#reserve(bytes.length);
-    this.#bytes.set(bytes, at);
+    const at = this.#reserve(4 + bytes.length);
+    this.#view.setInt32(at, bytes.length);
+    this.#bytes.set(bytes, at + 4);
   }
 
   finish(): Uint8Array {
@@ -84,6 +85,7 @@ export class ByteReader {
   block(): Uint8Array {
     const length = this.int();
     const start = this.#advance(length);
-    return this.#bytes.slice(start, start + length);
+    // Buffer.slice aliases the input, which callers may reuse.
+    return new Uint8Array(this.#bytes.subarray(start, start + length));
   }
 }
