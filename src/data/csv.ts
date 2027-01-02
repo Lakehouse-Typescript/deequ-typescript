@@ -74,6 +74,7 @@ export class CsvReader {
     require(delimiter !== '\r' && delimiter !== '\n', 'A CSV delimiter cannot be a line break');
     require(quote !== delimiter, 'A CSV quote cannot be the delimiter');
     require(quote !== '\r' && quote !== '\n', 'A CSV quote cannot be a line break');
+    require(escape !== '\r' && escape !== '\n', 'A CSV escape cannot be a line break');
     this.#name = name;
     this.#emit = emit;
     this.#delimiter = delimiter.charCodeAt(0);
@@ -227,6 +228,16 @@ export class CsvReader {
   }
 
   #countBreaks(text: string): string {
+    if (text.length <= 16) {
+      for (let i = 0; i < text.length; i++) {
+        const code = text.charCodeAt(i);
+        if (code === CARRIAGE_RETURN || (code === LINE_FEED && !this.#quotedEndsInCr)) {
+          this.#breaks++;
+        }
+        this.#quotedEndsInCr = code === CARRIAGE_RETURN;
+      }
+      return text;
+    }
     for (let at = text.indexOf('\r'); at >= 0; at = text.indexOf('\r', at + 1)) {
       this.#breaks++;
     }
