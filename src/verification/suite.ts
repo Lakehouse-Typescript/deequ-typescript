@@ -86,15 +86,17 @@ function analyzersOf(
   required: readonly Analyzer[],
 ): Analyzer[] {
   const analyzers = new Map<string, Analyzer>();
-  for (const analyzer of [...required, ...checks.flatMap((check) => check.requiredAnalyzers())]) {
+  function add(analyzer: Analyzer): void {
     if (!analyzers.has(analyzer.key)) {
       analyzers.set(analyzer.key, analyzer);
     }
   }
+  required.forEach(add);
+  for (const check of checks) {
+    check.requiredAnalyzers().forEach(add);
+  }
   return [...analyzers.values()];
 }
-
-const SEVERITY: readonly CheckStatus[] = ['success', 'warning', 'error'];
 
 async function evaluate<Row extends object>(
   checks: readonly Check<any, any>[],
@@ -104,8 +106,17 @@ async function evaluate<Row extends object>(
   for (const check of checks) {
     results.set(check, await check.evaluate(metrics));
   }
-  const severities = [...results.values()].map(({ status }) => SEVERITY.indexOf(status));
-  return new VerificationResult(SEVERITY[Math.max(0, ...severities)], results, metrics);
+  let overall: CheckStatus = 'success';
+  for (const { status } of results.values()) {
+    if (status === 'error') {
+      overall = 'error';
+      break;
+    }
+    if (status === 'warning') {
+      overall = 'warning';
+    }
+  }
+  return new VerificationResult(overall, results, metrics);
 }
 
 /** Collects what a verification checks and where it stores the results. */

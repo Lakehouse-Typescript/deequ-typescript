@@ -35,6 +35,19 @@ async function messagesOf(data: Dataset, checks: Check<any, any>[]) {
 }
 
 describe('the status', () => {
+  test('keeps every result when the check count exceeds the argument limit', async () => {
+    const checks = Array.from({ length: 150_000 }, () => error());
+    const failure = error('failed').hasSize(() => false);
+    const result = await new VerificationSuite()
+      .onData([{ id: 1 }])
+      .addCheck(failure)
+      .addChecks(checks)
+      .run();
+    assert.equal(result.status, 'error');
+    assert.equal(result.checkResults.size, checks.length + 1);
+    assert.equal(result.checkResults.get(checks[checks.length - 1])?.status, 'success');
+  });
+
   const isFull = (value: number) => value === 1;
   const isMostlyFull = (value: number) => value > 0.8;
   const isSparse = (value: number) => value < 0.8;
