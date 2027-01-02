@@ -1,7 +1,23 @@
-import { describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { describe, test } from 'node:test';
+import { table } from '../helpers.ts';
 import { fails, gives } from './functions.ts';
 
 describe('case, length and blanks', () => {
+  test('text sizes match UTF-8 binary casts even for unpaired surrogates', async () => {
+    const values = ['\ud800', '\udfff', '😀', 'a'.repeat(64), 'a'.repeat(32) + '\ud800😀é中'];
+    const data = table('s STRING', values.map((value) => [value]));
+    const rows = await data.selectExpr(
+      'octet_length(s) AS bytes',
+      'bit_length(s) AS bits',
+      'octet_length(cast(s AS binary)) AS encoded',
+    ).toRows();
+    for (const { bytes, bits, encoded } of rows) {
+      assert.equal(bytes, encoded);
+      assert.equal(bits, Number(encoded) * 8);
+    }
+  });
+
   gives({
     'upper(word)': ['HELLO', 'STRASSE😀', null],
     'lower(word)': ['hello', 'straße😀', null],

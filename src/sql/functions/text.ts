@@ -86,14 +86,25 @@ export function trimBlanks(text: string, side: Side, least = 0x20): string {
   return text.slice(start, end);
 }
 
+const NON_ASCII = /[\u0080-\uffff]/;
+
 /** The number of bytes of a text in UTF-8. */
 export function countBytes(text: string): number {
   let count = text.length;
-  for (let i = 0; i < text.length; i++) {
+  const first = text.length >= 32 ? text.search(NON_ASCII) : 0;
+  if (first < 0) {
+    return count;
+  }
+  for (let i = first; i < text.length; i++) {
     const unit = text.charCodeAt(i);
-    if (unit >= 0x80) {
-      // Both halves of a pair together take four bytes.
-      count += unit < 0x800 || (unit & 0xf800) === 0xd800 ? 1 : 2;
+    if (unit >= 0x800) {
+      // A pair takes four bytes. TextEncoder replaces a lone surrogate with U+FFFD.
+      count += 2;
+      if (isPairAt(text, i)) {
+        i++;
+      }
+    } else if (unit >= 0x80) {
+      count++;
     }
   }
   return count;
