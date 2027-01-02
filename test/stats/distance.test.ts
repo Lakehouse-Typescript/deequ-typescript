@@ -245,3 +245,16 @@ test('numerical distance preserves one-count changes in equally sized sketches',
   const b = sketch([1, 1, 2], ...levels, [1, 1, 1]);
   assert.equal(numericalDistance(a, b, plain), 1 / (3 * 2 ** 51 + 3));
 });
+
+test('sample size correction handles large finite totals', () => {
+  const large = counts({ a: 1e308 });
+  near(categoricalDistance(large, counts({ b: 100 })), 0.82);
+  assert.equal(categoricalDistance(large, counts({ b: 1e308 })), 1);
+});
+
+test('empty categories still validate alpha', () => {
+  const sample = counts({ a: 1 });
+  assert.ok(Number.isNaN(categoricalDistance(sample, counts({}))));
+  assert.ok(Number.isNaN(categoricalDistance(counts({}), sample, plain)));
+  assert.throws(() => categoricalDistance(sample, counts({}), { alpha: 0 }), /alpha/);
+});

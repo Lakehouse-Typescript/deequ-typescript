@@ -92,16 +92,22 @@ export const Distance = {
     if (options.method === 'chi-square') {
       return chiSquareDistance(first, second, options);
     }
+    if (!first.size || !second.size) return corrected(0, 0, 0, options);
     const [n, m] = [sum(first.values()), sum(second.values())];
+    let matched = 0;
     let distance = 0;
     for (const [key, count] of first) {
       const a = absolute(count);
-      const b = absolute(second.get(key) ?? 0);
+      const other = second.get(key);
+      if (other !== undefined) matched++;
+      const b = absolute(other ?? 0);
       const difference = n === m ? (a - b) / n : a / n - b / m;
       distance = Math.max(distance, Math.abs(difference));
     }
-    for (const [key, count] of second) {
-      if (!first.has(key)) distance = Math.max(distance, Math.abs(absolute(count) / m));
+    if (matched < second.size) {
+      for (const [key, count] of second) {
+        if (!first.has(key)) distance = Math.max(distance, Math.abs(absolute(count) / m));
+      }
     }
     return corrected(distance, n, m, options);
   },
@@ -206,7 +212,8 @@ function corrected(
   }
   const cAlpha =
     alpha === undefined ? DEFAULT_C_ALPHA : Math.sqrt((Math.LN2 - Math.log(alpha)) / 2);
-  return Math.max(0, distance - cAlpha * Math.sqrt((n + m) / (n * m)));
+  // Adding reciprocals avoids overflowing the product of large sample sizes.
+  return Math.max(0, distance - cAlpha * Math.sqrt(1 / n + 1 / m));
 }
 
 function chiSquareDistance(
