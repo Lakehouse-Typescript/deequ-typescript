@@ -106,3 +106,9 @@ test('detector: an infinite timestamp is included unless excluded by an explicit
   assert.deepEqual(found(detector.detectAnomaliesInHistory(all).anomalies), [[Infinity, 7]]);
   assert.deepEqual(detector.detectAnomaliesInHistory(all, [0, Infinity]).anomalies, []);
 });
+
+test('detector: trailing missing values do not extend the history or search interval', () => {
+  const history = points([[1, 4], [2, 5], [3], [4]]);
+  detectorFor([4, 5], [1, 2], []).detectAnomaliesInHistory(history, [2, 5]);
+  detectorFor([4, 5], [0, 2], []).detectAnomaliesInHistory(history);
+});

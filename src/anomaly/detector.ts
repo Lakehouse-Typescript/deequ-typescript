@@ -64,14 +64,17 @@ export class AnomalyDetector {
       'The first interval element has to be smaller or equal to the last.',
     );
     const sorted = chronological(dataSeries);
-    const times: number[] = [];
-    const values: number[] = [];
+    const times = new Array<number>(sorted.length);
+    const values = new Array<number>(sorted.length);
+    let count = 0;
     for (const { time, value } of sorted) {
       if (value !== undefined) {
-        times.push(time);
-        values.push(value);
+        times[count] = time;
+        values[count++] = value;
       }
     }
+    times.length = count;
+    values.length = count;
     const interval: SearchInterval = range
       ? [positionOf(times, start), positionOf(times, end)]
       : [0, values.length];
