@@ -166,3 +166,19 @@ test('changes: a series that is shorter than the order has none', () => {
     assert.deepEqual(new Strategy(options).detect([1, 9], [1, 2]), []);
   }
 });
+
+test('changes: direct differences require integer orders', () => {
+  for (const strategy of [absolute, relative]) {
+    for (const order of [1.5, Infinity]) {
+      invalid(() => strategy.diff([1, 2, 4], order), 'Order of diff has to be an integer.');
+    }
+  }
+});
+
+test('changes: fractional interval bounds select whole positions', () => {
+  const data = [1, 10, 100, 1000];
+  const strategy = new RelativeRateOfChangeStrategy({ maxRateIncrease: 2 });
+  for (const check of [absolute, strategy]) {
+    assert.deepEqual(found(check.detect(data, [1.5, 2.5])), [[2, 100]]);
+  }
+});

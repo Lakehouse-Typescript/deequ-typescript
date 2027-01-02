@@ -50,18 +50,32 @@ abstract class BaseChangeStrategy implements AnomalyDetectionStrategy {
     const { order } = this;
     const lowest = this.maxRateDecrease ?? LOWEST;
     const highest = this.maxRateIncrease ?? HIGHEST;
-    const first = Math.max(start - order, 0);
-    const changes = this.diff(dataSeries.slice(first, Math.max(end, 0)), order);
+    const first = Math.max(Math.ceil(start) - order, 0);
+    const last = Math.min(end, dataSeries.length);
     const found: (readonly [number, Anomaly])[] = [];
-    changes.forEach((change, i) => {
+    if (first + order >= last) return found;
+
+    const check = (change: number, index: number) => {
       if (change < lowest || change > highest) {
-        const index = i + first + order;
         const detail =
           `[${this.#name}]: Change of ${formatDouble(change)} is not in bounds ` +
           `[${formatDouble(lowest)}, ${formatDouble(highest)}]. Order=${order}`;
         found.push([index, { value: dataSeries[index], confidence: 1, detail }]);
       }
-    });
+    };
+
+    // Only higher derivatives need intermediate differences. Keep custom diff overrides intact.
+    if (this.diff === RelativeRateOfChangeStrategy.prototype.diff) {
+      for (let i = first + order; i < last; i++) check(dataSeries[i] / dataSeries[i - order], i);
+    } else if (order <= 1 && this.diff === AbsoluteChangeStrategy.prototype.diff) {
+      for (let i = first + order; i < last; i++) {
+        check(order === 0 ? dataSeries[i] : dataSeries[i] - dataSeries[i - 1], i);
+      }
+    } else {
+      this.diff(dataSeries.slice(first, last), order).forEach((change, i) => {
+        check(change, i + first + order);
+      });
+    }
     return found;
   }
 }
@@ -77,6 +91,8 @@ export class AbsoluteChangeStrategy extends BaseChangeStrategy {
 
   diff(dataSeries: readonly number[], order: number): number[] {
     require(order >= 0, 'Order of diff cannot be negative');
+    require(Number.isInteger(order), 'Order of diff has to be an integer.');
+    if (order >= dataSeries.length) return [];
     const changes = [...dataSeries];
     for (let round = 0; round < order && changes.length > 0; round++) {
       for (let i = 1; i < changes.length; i++) {
@@ -100,6 +116,7 @@ export class RelativeRateOfChangeStrategy extends BaseChangeStrategy {
 
   diff(dataSeries: readonly number[], order: number): number[] {
     require(order > 0, 'Order of diff cannot be zero or negative');
+    require(Number.isInteger(order), 'Order of diff has to be an integer.');
     return dataSeries.slice(order).map((value, i) => value / dataSeries[i]);
   }
 }
