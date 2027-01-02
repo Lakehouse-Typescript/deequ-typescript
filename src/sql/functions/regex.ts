@@ -4,8 +4,9 @@ import { type Expression, Literal, RowExpression, VectorExpression } from '../ex
 import { type JavaMatch, JavaRegex, JavaReplacement } from '../java-regex.ts';
 import { likeMatcher, regexMatcher, testTexts } from '../predicates.ts';
 import { FunctionLibrary, implicitCasts } from './library.ts';
+import { checkArrayLength, MAX_ARRAY } from './limits.ts';
 import { remember } from './remember.ts';
-import { mapTexts } from './text.ts';
+import { countCharacters, mapTexts } from './text.ts';
 
 /** Functions with regular expressions and LIKE patterns. */
 const library = new FunctionLibrary();
@@ -220,7 +221,20 @@ library.scalarFor(
 export function splitText(text: string, source: string, regex: JavaRegex, limit: number): string[] {
   const most = limit > 0 ? limit : Number.POSITIVE_INFINITY;
   if (source === '' && text !== '') {
-    return Array.from(text).slice(0, most);
+    if (most > MAX_ARRAY && text.length > MAX_ARRAY) {
+      checkArrayLength('split', Math.min(most, countCharacters(text)));
+    }
+    if (most >= text.length) {
+      return Array.from(text);
+    }
+    const prefix: string[] = [];
+    for (const char of text) {
+      prefix.push(char);
+      if (prefix.length === most) {
+        break;
+      }
+    }
+    return prefix;
   }
   const parts: string[] = [];
   let from = 0;
@@ -229,6 +243,8 @@ export function splitText(text: string, source: string, regex: JavaRegex, limit:
       break;
     }
     if (end > 0) {
+      // Include the trailing field, even when it is empty.
+      checkArrayLength('split', parts.length + 2);
       parts.push(text.slice(from, start));
       from = end;
     }

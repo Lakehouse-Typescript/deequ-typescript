@@ -58,6 +58,8 @@ describe('replacements and splits', () => {
     "split(text, ' ', 2)": ['[the, quick brown fox]', '[, a,b;;c ]', null],
     "split('a,b,,', ',')": '[a, b, , ]',
     "split('a,b,,', ',', 0)": '[a, b, , ]',
+    "split('😀ab', '', 2)": '[😀, a]',
+    "split('😀ab', '', 0)": '[😀, a, b]',
     "split('abc', '')": '[a, b, c]',
     "split('Hello', 'l*')": '[H, e, , o, ]',
     // Spark gives broken characters for these two.
@@ -65,6 +67,7 @@ describe('replacements and splits', () => {
     "split('a😀', 'x*')": '[a, 😀, ]',
   });
   fails([
+    "split(repeat('a', 33554433), '')",
     "regexp_replace(text, 'a', '$1')",
   ]);
 });

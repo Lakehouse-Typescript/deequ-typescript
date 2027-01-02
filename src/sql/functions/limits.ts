@@ -6,7 +6,7 @@ import type { Cell } from '../../vector/vector.ts';
 /** The longest text that V8 can make. Java's limit is four times as high. */
 const MAX_TEXT = 2 ** 29 - 24;
 /** Longer arrays would take many times the memory for each element. */
-const MAX_ARRAY = 2 ** 25;
+export const MAX_ARRAY = 2 ** 25;
 
 /** Fails if a text or a number of bytes would be too long. */
 export function checkTextLength(name: string, length: number): void {

@@ -125,16 +125,25 @@ defineSize('bit_length', (text) => countBytes(text) * 8, 8);
 /** Cuts off all characters that occur in a set. */
 function trimCharacters(text: string, set: string, side: Side): string {
   const characters = new Set(set);
-  const list = Array.from(text);
   let start = 0;
-  let end = list.length;
-  while (side !== 'end' && start < end && characters.has(list[start])) {
-    start++;
+  let end = text.length;
+  if (side !== 'end') {
+    for (const char of text) {
+      if (!characters.has(char)) {
+        break;
+      }
+      start += char.length;
+    }
   }
-  while (side !== 'start' && end > start && characters.has(list[end - 1])) {
-    end--;
+  while (side !== 'start' && end > start) {
+    // Step back over a full surrogate pair when reading from the right.
+    const previous = end - start >= 2 && text.codePointAt(end - 2)! > 0xffff ? end - 2 : end - 1;
+    if (!characters.has(text.slice(previous, end))) {
+      break;
+    }
+    end = previous;
   }
-  return list.slice(start, end).join('');
+  return text.slice(start, end);
 }
 
 for (const [name, side, takesTextFirst] of [
