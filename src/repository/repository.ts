@@ -106,15 +106,37 @@ export class MetricsRepositoryMultipleResultsLoader {
    * result. `withTags` limits the tags; by default all are included.
    */
   async getSuccessMetricsAsRows(withTags: readonly string[] = []): Promise<ResultRow[]> {
-    const rows = (await this.get()).flatMap((result) => resultRows(result, withTags));
-    const names = new Set(rows.flatMap((row) => Object.keys(row)));
-    return rows.map((row) => {
-      const complete: Record<string, string | number | null> = {};
-      for (const name of names) {
-        complete[name] = row[name] ?? null;
+    const selected = withTags.length ? new Set(withTags) : undefined;
+    const columns = new Map<string, string>();
+    const used = new Set(['entity', 'instance', 'name', 'value', 'dataset_date']);
+    const groups = [];
+    for (const { resultKey, analyzerContext } of await this.get()) {
+      const metrics = analyzerContext.successMetricsAsRows();
+      if (!metrics.length) continue;
+      const { dataSetDate, tags = {} } = resultKey;
+      groups.push({ dataSetDate, tags, metrics });
+      // Assign names in first-seen order across all results that contribute rows.
+      for (const tag of Object.keys(tags)) {
+        if (columns.has(tag) || (selected && !selected.has(tag))) continue;
+        const base = tag.replace(/[^\p{L}\p{N}_]/gu, '').toLowerCase();
+        let name = base;
+        for (let i = 2; used.has(name); i++) name = `${base}_${i}`;
+        used.add(name);
+        columns.set(tag, name);
       }
-      return complete as ResultRow;
-    });
+    }
+
+    const rows: ResultRow[] = [];
+    for (const { dataSetDate, tags, metrics } of groups) {
+      const fields: Record<string, string | null> = Object.create(null);
+      for (const [tag, name] of columns) {
+        fields[name] = Object.hasOwn(tags, tag) ? tags[tag] : null;
+      }
+      for (const metric of metrics) {
+        rows.push({ ...metric, dataset_date: dataSetDate, ...fields });
+      }
+    }
+    return rows;
   }
 
   /** The rows of {@link getSuccessMetricsAsRows} as JSON. */
@@ -127,33 +149,6 @@ export class MetricsRepositoryMultipleResultsLoader {
       })),
     );
   }
-}
-
-function resultRows(
-  { resultKey, analyzerContext }: AnalysisResult,
-  withTags: readonly string[],
-): ResultRow[] {
-  return analyzerContext.successMetricsAsRows().map((metric) => {
-    const row: Record<string, string | number> = {
-      ...metric,
-      dataset_date: resultKey.dataSetDate,
-    };
-    for (const [tag, value] of Object.entries(resultKey.tags ?? {})) {
-      if (withTags.length === 0 || withTags.includes(tag)) {
-        const name = tag.replace(/[^\p{L}\p{N}_]/gu, '').toLowerCase();
-        row[freeName(row, name)] = value;
-      }
-    }
-    return row as unknown as ResultRow;
-  });
-}
-
-function freeName(row: Readonly<Record<string, unknown>>, name: string): string {
-  let free = name;
-  for (let i = 2; Object.hasOwn(row, free); i++) {
-    free = `${name}_${i}`;
-  }
-  return free;
 }
 
 /** A text that is the same for equal keys. */

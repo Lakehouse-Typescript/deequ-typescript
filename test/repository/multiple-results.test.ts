@@ -64,6 +64,21 @@ describe('rows of several results', () => {
   const EU = { dataSetDate: DATE_ONE, tags: REGION_EU };
   const NA = { dataSetDate: DATE_TWO, tags: REGION_NA };
 
+  test('keep separate columns for tags that normalize to the same name', async () => {
+    const loader = await load(
+      { dataSetDate: DATE_ONE, tags: { AB: 'one' } },
+      { dataSetDate: DATE_TWO, tags: { 'A B': 'two', AB: 'three' } },
+    );
+    await assertRows(loader, [
+      ...rows(DATE_ONE, { ab: 'one', ab_2: null }),
+      ...rows(DATE_TWO, { ab: 'three', ab_2: 'two' }),
+    ]);
+    await assertRows(loader, [
+      ...rows(DATE_ONE, { ab: null }),
+      ...rows(DATE_TWO, { ab: 'two' }),
+    ], ['A B']);
+  });
+
   test('follow each other', async () => {
     await assertRows(await load(EU, NA), [
       ...rows(DATE_ONE, { region: 'EU' }),
