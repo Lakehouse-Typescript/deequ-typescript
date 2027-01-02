@@ -45,22 +45,27 @@ export type UnitAmount = readonly [amount: string, unit: AmountUnit];
 
 /** The sum of some amounts, or undefined if one is not a number or if the sum is too large. */
 export function sumOfAmounts(amounts: readonly UnitAmount[]): IntervalCell | undefined {
-  let [months, days, micros] = [0, 0, 0n];
+  let [months, days, micros] = [0n, 0n, 0n];
   for (const [amount, unit] of amounts) {
     const size: UnitSize = UNITS[unit];
     const seconds = unit === 'second' ? readSeconds(amount) : undefined;
     if (seconds !== undefined) {
       micros += seconds;
     } else if (/^[+-]?\d+$/.test(amount)) {
-      months += Number(amount) * (size.months ?? 0);
-      days += Number(amount) * (size.days ?? 0);
-      micros += BigInt(amount) * (size.micros ?? 0n);
+      const value = BigInt(amount);
+      if (size.months !== undefined) {
+        months += value * BigInt(size.months);
+      } else if (size.days !== undefined) {
+        days += value * BigInt(size.days);
+      } else {
+        micros += value * size.micros!;
+      }
     } else {
       return undefined;
     }
   }
-  const isInRange = months === (months | 0) && days === (days | 0) && fitsIn(64, micros);
-  return isInRange ? new IntervalCell(months + 0, days + 0, micros) : undefined;
+  const isInRange = fitsIn(32, months) && fitsIn(32, days) && fitsIn(64, micros);
+  return isInRange ? new IntervalCell(Number(months), Number(days), micros) : undefined;
 }
 
 /** Seconds with up to nine digits after the point, as microseconds. */

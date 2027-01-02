@@ -162,11 +162,14 @@ export function intervalKind({ from, to }: IntervalType): 'year-month' | 'day-ti
 
 /** The smallest type that has some units. */
 export function intervalWith(units: readonly IntervalUnit[]): IntervalType {
-  const places = units.map((unit) => INTERVAL_UNITS.indexOf(unit));
-  const type = intervalOf(
-    INTERVAL_UNITS[Math.min(...places)],
-    INTERVAL_UNITS[Math.max(...places)],
-  );
+  let first: number = INTERVAL_UNITS.length;
+  let last = -1;
+  for (const unit of units) {
+    const place = INTERVAL_UNITS.indexOf(unit);
+    first = Math.min(first, place);
+    last = Math.max(last, place);
+  }
+  const type = intervalOf(INTERVAL_UNITS[first], INTERVAL_UNITS[last]);
   return intervalKind(type) === 'calendar' ? INTERVAL : type;
 }
 
