@@ -81,7 +81,7 @@ class Study {
         this.add(node.body);
         break;
       case 'choice':
-        this.#choose(node.options.map(extentOf));
+        this.#choose(node.options, extentOf);
         break;
       case 'reference':
         this.#current = { ...this.#current, hasMax: false };
@@ -92,14 +92,17 @@ class Study {
     }
   }
 
-  #choose(options: readonly Extent[]): void {
-    const choice: Extent = {
-      min: Math.min(...options.map((option) => option.min)),
-      max: Math.max(...options.map((option) => option.max)),
-      hasMax: options.every((option) => option.hasMax),
-      isFixed: false,
-    };
-    this.#before = join(this.total, choice);
+  #choose<T>(options: readonly T[], measure: (option: T) => Extent): void {
+    let min = Infinity;
+    let max = -Infinity;
+    let hasMax = true;
+    for (const option of options) {
+      const extent = measure(option);
+      min = Math.min(min, extent.min);
+      max = Math.max(max, extent.max);
+      hasMax &&= extent.hasMax;
+    }
+    this.#before = join(this.total, { min, max, hasMax, isFixed: false });
     this.#current = NOTHING;
   }
 
@@ -108,7 +111,7 @@ class Study {
     const isOption = min === 0 && max === 1;
     if (isGroup(body) && mode !== 'possessive') {
       if (isOption) {
-        this.#choose([extent, NOTHING]);
+        this.#choose([extent, NOTHING], (option) => option);
         return;
       }
       if (!extent.isFixed) {

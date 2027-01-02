@@ -26,6 +26,11 @@ function finds(cases: readonly (readonly [string, string, readonly Match[]])[]):
   }
 }
 
+test('lookbehind accepts more alternatives than fit in a function call', () => {
+  const pattern = `(?<=${'a|'.repeat(200_000)}bc)d`;
+  assert.equal(parseJavaRegex(pattern).root.kind, 'sequence');
+});
+
 describe('quantifiers and groups', () => {
   finds([
     ['(a+)(b)?', 'aab a', [['aab', 'aa', 'b'], ['a', 'a', undefined]]],
