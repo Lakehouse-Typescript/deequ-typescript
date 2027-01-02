@@ -29,7 +29,8 @@ export class AnomalyDetector {
     newPoint: DataPoint,
   ): DetectionResult {
     require(historicalDataPoints.length > 0, 'historicalDataPoints must not be empty!');
-    const sorted = historicalDataPoints.toSorted((a, b) => a.time - b.time);
+    require(!Number.isNaN(newPoint.time), 'Timestamp cannot be NaN.');
+    const sorted = chronological(historicalDataPoints);
     const first = sorted[0].time;
     const last = sorted[sorted.length - 1].time;
     require(
@@ -37,8 +38,7 @@ export class AnomalyDetector {
       `Can't decide which range to use for anomaly detection. New data point with time ` +
         `${newPoint.time} is in history range (${first} - ${last})!`,
     );
-    sorted.push(newPoint);
-    return this.#detectSorted(sorted, newPoint.time, Infinity);
+    return this.#detectSorted(sorted, newPoint.time, Infinity, newPoint);
   }
 
   /** Searches the points between two times, or all points; missing values are left out. */
@@ -50,10 +50,15 @@ export class AnomalyDetector {
       start <= end,
       'The first interval element has to be smaller or equal to the last.',
     );
-    return this.#detectSorted(dataSeries.toSorted((a, b) => a.time - b.time), start, end);
+    return this.#detectSorted(chronological(dataSeries), start, end);
   }
 
-  #detectSorted(sorted: readonly DataPoint[], start: number, end: number): DetectionResult {
+  #detectSorted(
+    sorted: readonly DataPoint[],
+    start: number,
+    end: number,
+    newPoint?: DataPoint,
+  ): DetectionResult {
     const times: number[] = [];
     const values: number[] = [];
     for (const { time, value } of sorted) {
@@ -61,6 +66,10 @@ export class AnomalyDetector {
         times.push(time);
         values.push(value);
       }
+    }
+    if (newPoint?.value !== undefined) {
+      times.push(newPoint.time);
+      values.push(newPoint.value);
     }
     const interval = [positionOf(times, start), positionOf(times, end)] as const;
     const anomalies = this.strategy
@@ -70,7 +79,24 @@ export class AnomalyDetector {
   }
 }
 
+function chronological(points: readonly DataPoint[]): readonly DataPoint[] {
+  let ordered = true;
+  let previous = -Infinity;
+  for (const { time } of points) {
+    require(!Number.isNaN(time), 'Timestamp cannot be NaN.');
+    if (time < previous) ordered = false;
+    previous = time;
+  }
+  return ordered ? points : points.toSorted((a, b) => a.time - b.time);
+}
+
 function positionOf(times: readonly number[], bound: number): number {
-  const position = times.findIndex((time) => time >= bound);
-  return position < 0 ? times.length : position;
+  let low = 0;
+  let high = times.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (times[mid] < bound) low = mid + 1;
+    else high = mid;
+  }
+  return low;
 }

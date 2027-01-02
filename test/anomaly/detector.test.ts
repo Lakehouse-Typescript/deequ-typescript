@@ -87,3 +87,12 @@ test('detector: a new point needs an older history', () => {
       'is in history range (0 - 3)!',
   );
 });
+
+test('detector: rejects NaN timestamps before sorting or appending', () => {
+  const detector = detectorFor([], [0, 0], []);
+  const history = points([[3, 3], [NaN, 0], [1, 1], [2, 2]]);
+  const message = 'Timestamp cannot be NaN.';
+  invalid(() => detector.detectAnomaliesInHistory(history, [1, 3]), message);
+  invalid(() => detector.isNewPointAnomalous(history, { time: 4 }), message);
+  invalid(() => detector.isNewPointAnomalous(points([[1, 1]]), { time: NaN }), message);
+});
