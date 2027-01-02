@@ -392,9 +392,23 @@ function overlayBytes(
   return joinBytes('overlay', [head, part, tail]);
 }
 
-library.scalar('find_in_set', [STRING, STRING], INTEGER, (word: string, list: string) =>
-  word.includes(',') ? 0 : list.split(',').indexOf(word) + 1,
-);
+library.scalar('find_in_set', [STRING, STRING], INTEGER, (word: string, list: string) => {
+  if (word.includes(',')) {
+    return 0;
+  }
+  let start = 0;
+  for (let position = 1; ; position++) {
+    const comma = list.indexOf(',', start);
+    const end = comma < 0 ? list.length : comma;
+    if (end - start === word.length && list.startsWith(word, start)) {
+      return position;
+    }
+    if (comma < 0) {
+      return 0;
+    }
+    start = comma + 1;
+  }
+});
 
 library.scalar('ascii', [STRING], INTEGER, (text) => text.codePointAt(0) ?? 0);
 library.scalar(['chr', 'char'], [LONG], STRING, (code) =>
@@ -551,8 +565,31 @@ library.scalar('split_part', [STRING, STRING, INTEGER], STRING, (text, delimiter
   if (position === 0) {
     throw new SqlError('The position in split_part starts at 1, or at -1 from the end');
   }
-  const parts: string[] = delimiter === '' ? [text] : text.split(delimiter);
-  return parts.at(position > 0 ? position - 1 : position) ?? '';
+  if (delimiter === '') {
+    return Math.abs(position) === 1 ? text : '';
+  }
+  let target = position;
+  if (target < 0) {
+    // Count from the left so overlapping delimiters match the forward split.
+    let fields = 1;
+    for (let at = text.indexOf(delimiter); at >= 0; at = text.indexOf(delimiter, at + delimiter.length)) {
+      fields++;
+    }
+    target += fields + 1;
+    if (target < 1) {
+      return '';
+    }
+  }
+  let start = 0;
+  for (let field = 1; field < target; field++) {
+    const at = text.indexOf(delimiter, start);
+    if (at < 0) {
+      return '';
+    }
+    start = at + delimiter.length;
+  }
+  const end = text.indexOf(delimiter, start);
+  return text.slice(start, end < 0 ? text.length : end);
 });
 
 library.scalar('empty2null', [STRING], STRING, (text) => (text === '' ? null : text));
