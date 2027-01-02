@@ -17,7 +17,7 @@ export {
   type SchemaInput,
 } from './types/schema.ts';
 export type { DataType as ColumnType, Field } from './types/data-type.ts';
-export { DeequError, type DeequErrorCode, SqlError } from './errors.ts';
+export { DeequError, type DeequErrorCode, SqlError, isSqlError } from './errors.ts';
 
 export {
   type AnomalyCheckConfig,

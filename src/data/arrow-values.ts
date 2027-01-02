@@ -14,6 +14,7 @@ import {
   STRING,
   structOf,
 } from '../types/data-type.ts';
+import type { InputField } from './arrow-input.ts';
 import { wideCell } from '../vector/vector.ts';
 import {
   type Conversion,
@@ -26,12 +27,6 @@ import {
   bytes,
 } from './arrow-scalars.ts';
 export { valid } from './arrow-scalars.ts';
-
-export interface InputField {
-  readonly name: string;
-  readonly type: unknown;
-  readonly nullable: boolean;
-}
 
 export function checkFields(fields: readonly InputField[]): void {
   valid(Array.isArray(fields), 'Expected Arrow schema fields');

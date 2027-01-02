@@ -1,3 +1,4 @@
+import type { ProjectedFields } from './projection.ts';
 import { DeequError, require, SqlError } from '../errors.ts';
 import type { Expr } from '../sql/ast.ts';
 import { Binder, logical, schemaNames } from '../sql/bind.ts';
@@ -47,6 +48,22 @@ export type ColumnName<Row> = Extract<keyof Row, string>;
 
 /** A row whose columns are not known at compile time. */
 export type AnyRow = Record<string, any>;
+
+// Safe BIGINTs become numbers. Values outside signed 64-bit range infer DECIMAL.
+type MaterializedValue<V> = V extends bigint ? number | bigint | string
+  : V extends undefined ? null
+  : V extends Date ? Date
+  : V extends Uint8Array ? Uint8Array
+  : V extends ReadonlyMap<infer K, infer W> ? Map<MaterializedValue<K>, MaterializedValue<W>>
+  : V extends readonly unknown[] ? { -readonly [I in keyof V]: MaterializedValue<V[I]> }
+  : V extends object ? MaterializedRow<V>
+  : V;
+type MaterializedRow<R> = { [K in keyof R]: MaterializedValue<R[K]> };
+// Schema.indexOf matches a replacement regardless of the previous spelling.
+type Replaced<R, Name extends string> = Name extends unknown
+  ? { [K in keyof R as K extends string ? Lowercase<K> extends Lowercase<Name> ? never : K : K]: R[K] }
+    & Record<Name, unknown>
+  : never;
 
 /** How values become a dataset. */
 export interface DatasetOptions {
@@ -263,8 +280,8 @@ export class Dataset<Row extends object = AnyRow> {
    * Reads everything into objects. NULL becomes `null`, a BIGINT a number or, beyond 2^53, a
    * bigint, a DECIMAL and a DATE a string, a TIMESTAMP a `Date` and a MAP a `Map`.
    */
-  async toRows(): Promise<Row[]> {
-    const rows: Row[] = [];
+  async toRows(): Promise<MaterializedRow<Row>[]> {
+    const rows: MaterializedRow<Row>[] = [];
     for await (const batch of this.batches(this.#all())) {
       appendRows(rows, batch, this.schema.fields);
     }
@@ -272,9 +289,9 @@ export class Dataset<Row extends object = AnyRow> {
   }
 
   /** Reads one row after the other, with the values of {@link toRows}. */
-  async *[Symbol.asyncIterator](): AsyncGenerator<Row, void, undefined> {
+  async *[Symbol.asyncIterator](): AsyncGenerator<MaterializedRow<Row>, void, undefined> {
     for await (const batch of this.batches(this.#all())) {
-      const rows: Row[] = [];
+      const rows: MaterializedRow<Row>[] = [];
       appendRows(rows, batch, this.schema.fields);
       yield* rows;
     }
@@ -352,11 +369,11 @@ export class Dataset<Row extends object = AnyRow> {
   }
 
   /** Keeps the named columns, in the given order. */
-  select<Name extends ColumnName<Row>>(...names: Name[]): Dataset<Pick<Row, Name>> {
+  select<const Names extends readonly ColumnName<Row>[]>(...names: Names): Dataset<ProjectedFields<Row, Names>> {
     const indexes = names.map((name) => this.#indexOf(name));
     return this.project(
       indexes.map((i) => ({ name: this.schema.names[i], expression: this.column(i) })),
-    ) as unknown as Dataset<Pick<Row, Name>>;
+    ) as unknown as Dataset<ProjectedFields<Row, Names>>;
   }
 
   /** Computes new columns from SQL such as `price * amount AS total`. */
@@ -427,9 +444,9 @@ export class Dataset<Row extends object = AnyRow> {
   withColumn<Name extends string>(
     name: Name,
     expression: string,
-  ): Dataset<Row & Record<Name, unknown>> {
+  ): Dataset<Replaced<Row, Name>> {
     const column = { name, expression: this.resolve(expression) };
-    return this.withColumns([column]) as Dataset<Row & Record<Name, unknown>>;
+    return this.withColumns([column]) as unknown as Dataset<Replaced<Row, Name>>;
   }
 
   /**

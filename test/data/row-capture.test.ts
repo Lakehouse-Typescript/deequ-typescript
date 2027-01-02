@@ -112,3 +112,36 @@ it('matches alternate spellings within each row and reads literal column names',
     ]);
   }
 });
+
+it('materializes long and decimal values consistently in both readers', async () => {
+  for (const [input, expected] of [[1n, 1], [2n ** 55n, 2n ** 55n], [2n ** 63n, '9223372036854775808']] as const) {
+    const data = Dataset.fromRows([{ id: input }]);
+    assert.deepEqual(await data.toRows(), [{ id: expected }]);
+    const rows = [];
+    for await (const row of data) {
+      rows.push(row);
+    }
+    assert.deepEqual(rows, [{ id: expected }]);
+  }
+});
+
+export async function columnTypes(names: ('id' | 'city')[]) {
+  const data = Dataset.fromRows([{ id: 1n, city: 'Lima' }]);
+  const [picked] = await data.select(...names).toRows();
+  // @ts-expect-error The list may omit city.
+  picked.city.toUpperCase();
+  const [row] = await data.select('city', 'id').toRows();
+  row.city.toUpperCase();
+  // @ts-expect-error A safe long becomes a number.
+  void (row.id + 1n);
+  for await (const item of data) {
+    // @ts-expect-error The iterator uses the same representation as toRows.
+    void (item.id + 1n);
+  }
+  const [renamed] = await data.withColumn('CITY', 'id + 1').toRows();
+  // @ts-expect-error The replacement also supplies the output spelling.
+  renamed.city.toUpperCase();
+  const [changed] = await data.withColumn('city', 'id + 1').toRows();
+  // @ts-expect-error The expression replaces the original string.
+  changed.city.toUpperCase();
+}

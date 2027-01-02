@@ -1,6 +1,6 @@
 import { DeequError } from './errors.ts';
 
-export { DeequError, SqlError, type DeequErrorCode } from './errors.ts';
+export { DeequError, SqlError, type DeequErrorCode, isSqlError } from './errors.ts';
 
 /** Match DeequError and optionally narrow its code. */
 export function isDeequError<Code extends DeequError['code']>(

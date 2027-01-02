@@ -2,7 +2,8 @@ import { DeequError, messageOf, require } from '../errors.ts';
 import { Schema } from '../types/schema.ts';
 import { withSimilarName } from '../types/similar.ts';
 import { type Vector, VectorBuilder } from '../vector/vector.ts';
-import { arrowColumn, checkFields, type InputField, valid } from './arrow-values.ts';
+import type { InputField } from './arrow-input.ts';
+import { arrowColumn, checkFields, valid } from './arrow-values.ts';
 import { type AnyRow, Dataset } from './dataset.ts';
 import { batchSizeOf } from './rows.ts';
 

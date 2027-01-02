@@ -62,3 +62,12 @@ export function depthError(error: unknown): unknown {
       error.message === 'too much recursion');
   return isOverflow ? new SqlError('The SQL is nested too deeply', { cause: error }) : error;
 }
+
+export function isSqlError<Value extends SqlError['code']>(
+  error: unknown, code: Value, ...others: Value[]
+): error is SqlError & { readonly code: Value };
+export function isSqlError(error: unknown, ...codes: SqlError['code'][]): error is SqlError;
+export function isSqlError(error: unknown, ...codes: SqlError['code'][]): error is SqlError {
+  return error instanceof SqlError &&
+    (codes.length === 0 || codes.includes(error.code));
+}
