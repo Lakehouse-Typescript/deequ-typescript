@@ -73,12 +73,16 @@ function place(
 ): Relation {
   const names = renamed(columns, alias?.columns ?? [], alias?.name ?? name);
   const start = types.length;
-  types.push(...columns.map(({ type }) => type));
+  const places = new Set<number>();
+  for (const { type } of columns) {
+    places.add(types.length);
+    types.push(type);
+  }
   return {
     source: {
       kind: 'table',
       plan: new PlacePlan(plan, start, types),
-      columns: new Set(columns.map((_, i) => start + i)),
+      columns: places,
     },
     columns: columns.map(({ type, twin }, i) => ({
       name: names[i],

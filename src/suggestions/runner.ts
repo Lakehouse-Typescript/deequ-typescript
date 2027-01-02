@@ -25,7 +25,7 @@ interface TestSet {
 export class ConstraintSuggestionRunBuilder<
   Row extends object = any,
 > extends ProfilingRunBuilder<Row> {
-  readonly #rules: ConstraintRule[] = [];
+  #rules: ConstraintRule[] = [];
   #testSet: TestSet | undefined;
 
   /** Adds a rule. A run without any applies `Rules.DEFAULT`. */
@@ -36,7 +36,13 @@ export class ConstraintSuggestionRunBuilder<
 
   /** Adds several rules, such as `Rules.EXTENDED`. A run without any applies `Rules.DEFAULT`. */
   addConstraintRules(rules: readonly ConstraintRule[]): this {
-    this.#rules.push(...rules);
+    if (this.#rules.length === 0) {
+      this.#rules = rules.slice();
+      return this;
+    }
+    for (const rule of rules) {
+      this.#rules.push(rule);
+    }
     return this;
   }
 

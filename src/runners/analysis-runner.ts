@@ -412,7 +412,7 @@ export const AnalysisRunner = {
 /** Collects what a run computes and where it stores the results. */
 export class AnalysisRunBuilder<Row extends object = any> {
   readonly data: Dataset<Row>;
-  readonly #analyzers: Analyzer[] = [];
+  #analyzers: Analyzer[] = [];
   #options: AnalysisRunOptions = {};
 
   constructor(data: Dataset<Row>) {
@@ -430,7 +430,13 @@ export class AnalysisRunBuilder<Row extends object = any> {
   }
 
   addAnalyzers(analyzers: readonly Analyzer<any, Metric, ColumnPath<Row>>[]): this {
-    this.#analyzers.push(...analyzers);
+    if (this.#analyzers.length === 0) {
+      this.#analyzers = analyzers.slice();
+      return this;
+    }
+    for (const analyzer of analyzers) {
+      this.#analyzers.push(analyzer);
+    }
     return this;
   }
 

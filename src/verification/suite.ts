@@ -112,7 +112,7 @@ async function evaluate<Row extends object>(
 export class VerificationRunBuilder<Row extends object = any> {
   readonly data: Dataset<Row>;
   readonly #checks: (() => Check<any, any>)[] = [];
-  readonly #analyzers: Analyzer[] = [];
+  #analyzers: Analyzer[] = [];
   #options: AnalysisRunOptions = {};
 
   constructor(data: Dataset<Row>) {
@@ -155,7 +155,13 @@ export class VerificationRunBuilder<Row extends object = any> {
   }
 
   addRequiredAnalyzers(analyzers: readonly Analyzer<any, Metric, ColumnPath<Row>>[]): this {
-    this.#analyzers.push(...analyzers);
+    if (this.#analyzers.length === 0) {
+      this.#analyzers = analyzers.slice();
+      return this;
+    }
+    for (const analyzer of analyzers) {
+      this.#analyzers.push(analyzer);
+    }
     return this;
   }
 
