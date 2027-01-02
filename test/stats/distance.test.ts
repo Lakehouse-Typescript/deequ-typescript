@@ -211,3 +211,9 @@ test('weighted ranks group signed zeros and repeated NaNs across levels', () => 
   assert.equal(numericalDistance(a, b, plain), 0);
   assert.equal(numericalDistance(a, sketch([0]), plain), 0.5);
 });
+
+test('categorical distance preserves one-count changes in equally sized samples', () => {
+  const sample = counts({ a: 5e14 + 1, b: 5e14 - 1 });
+  const expected = counts({ a: 5e14, b: 5e14 });
+  assert.equal(categoricalDistance(sample, expected, plain), 1e-15);
+});

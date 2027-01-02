@@ -85,18 +85,21 @@ export const Distance = {
     expected: CategoryCounts,
     options: CategoricalDistanceOptions = {},
   ): number {
-    const [first, second] = [countsOf(sample), countsOf(expected)];
     if (options.method === 'chi-square') {
-      return chiSquareDistance(first, second, options);
+      return chiSquareDistance(countsOf(sample), countsOf(expected), options);
     }
+    const first = 'numberOfBins' in sample ? sample.values : sample;
+    const second = 'numberOfBins' in expected ? expected.values : expected;
     const [n, m] = [sum(first.values()), sum(second.values())];
     let distance = 0;
     for (const [key, count] of first) {
-      const difference = count / n - (second.get(key) ?? 0) / m;
+      const a = absolute(count);
+      const b = absolute(second.get(key) ?? 0);
+      const difference = n === m ? (a - b) / n : a / n - b / m;
       distance = Math.max(distance, Math.abs(difference));
     }
     for (const [key, count] of second) {
-      if (!first.has(key)) distance = Math.max(distance, Math.abs(count / m));
+      if (!first.has(key)) distance = Math.max(distance, Math.abs(absolute(count) / m));
     }
     return corrected(distance, n, m, options);
   },
@@ -288,10 +291,16 @@ function joinSmallCategories(
   observed.length = kept;
 }
 
-function sum(values: Iterable<number>): number {
+type Bin = number | { readonly absolute: number };
+
+function absolute(value: Bin): number {
+  return typeof value === 'number' ? value : value.absolute;
+}
+
+function sum(values: Iterable<Bin>): number {
   let result = 0;
   for (const value of values) {
-    result += value;
+    result += absolute(value);
   }
   return result;
 }
