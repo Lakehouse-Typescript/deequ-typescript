@@ -20,6 +20,22 @@ const typesOf = (...values: string[]) =>
   String(Dataset.fromCsv(['x', ...values.map((value) => `"${value}"`)].join('\n')).schema);
 
 describe('CsvReader', () => {
+  it('rejects line breaks as delimiters', () => {
+    for (const delimiter of ['\r', '\n']) {
+      assert.throws(() => records('one\ntwo\n', { delimiter }), /delimiter cannot be a line break/);
+    }
+  });
+
+  it('counts split CRLF only within the same quoted field', () => {
+    const text = '"a\r\nb\r","\nc\r""\nd"\nnext';
+    for (let size = 1; size <= text.length; size++) {
+      assert.deepEqual(records(text, {}, size), [
+        [1, 'a\r\nb\r', '\nc\r"\nd'],
+        [7, 'next'],
+      ]);
+    }
+  });
+
   const TEXT = [
     '\ufeffa,b,c\r\n',
     '1,"x, ""y""",\n',

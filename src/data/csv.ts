@@ -50,6 +50,8 @@ export class CsvReader {
   /** The line in which the record starts, and the line breaks in it so far. */
   #line = 1;
   #breaks = 0;
+  // Track split CRLF without flattening the accumulated field on every chunk.
+  #quotedEndsInCr = false;
   #isFirst = true;
   #skipsLineFeed = false;
   /** The next escape character in the current piece, so that it is searched for only once. */
@@ -69,6 +71,7 @@ export class CsvReader {
       delimiter.length === 1 && quote.length <= 1 && escape.length <= 1,
       'The delimiter, quote and escape of a CSV file are single characters',
     );
+    require(delimiter !== '\r' && delimiter !== '\n', 'A CSV delimiter cannot be a line break');
     this.#name = name;
     this.#emit = emit;
     this.#delimiter = delimiter.charCodeAt(0);
@@ -175,13 +178,14 @@ export class CsvReader {
       }
       const found = Math.min(quoteAt, this.#escapeAt);
       if (found + 1 >= length) {
-        this.#begun = value + this.#countBreaks(value, text.slice(from, found));
+        this.#begun = value + this.#countBreaks(text.slice(from, found));
         this.#rest = text.slice(found);
         return length;
       }
       const next = text[found + 1];
       if (next === this.#quote || (found < quoteAt && next === this.#escape)) {
-        value += this.#countBreaks(value, text.slice(from, found)) + next;
+        value += this.#countBreaks(text.slice(from, found)) + next;
+        this.#quotedEndsInCr = next === '\r';
         at = found + 2;
         from = at;
       } else if (found < quoteAt) {
@@ -190,7 +194,8 @@ export class CsvReader {
         break;
       }
     }
-    value += this.#countBreaks(value, text.slice(from, quoteAt));
+    value += this.#countBreaks(text.slice(from, quoteAt));
+    this.#quotedEndsInCr = false;
     return this.#afterQuote(text, quoteAt + 1, value);
   }
 
@@ -217,15 +222,17 @@ export class CsvReader {
     return start;
   }
 
-  #countBreaks(previous: string, text: string): string {
+  #countBreaks(text: string): string {
     for (let at = text.indexOf('\r'); at >= 0; at = text.indexOf('\r', at + 1)) {
       this.#breaks++;
     }
     for (let at = text.indexOf('\n'); at >= 0; at = text.indexOf('\n', at + 1)) {
-      const before = at === 0 ? previous.at(-1) : text[at - 1];
-      if (before !== '\r') {
+      if (at === 0 ? !this.#quotedEndsInCr : text[at - 1] !== '\r') {
         this.#breaks++;
       }
+    }
+    if (text.length > 0) {
+      this.#quotedEndsInCr = text.endsWith('\r');
     }
     return text;
   }
