@@ -234,7 +234,14 @@ function chiSquareDistance(
     observed.push(actual);
     scaled.push(value);
   }
-  if (expectedSum !== sampleSum) {
+  // Cancel an exact common scale before multiplication can lose integer precision.
+  if (expectedSum > sampleSum && sampleSum > 0 && Number.isSafeInteger(expectedSum)
+    && Number.isSafeInteger(sampleSum) && expectedSum % sampleSum === 0) {
+    const divisor = expectedSum / sampleSum;
+    for (let i = 0; i < scaled.length; i++) {
+      scaled[i] /= divisor;
+    }
+  } else if (expectedSum !== sampleSum) {
     for (let i = 0; i < scaled.length; i++) {
       // Divide last so an integral count at a merge threshold stays exact.
       const product = scaled[i] * sampleSum;

@@ -266,3 +266,15 @@ test('chi-square keeps scaled counts at the Cochran threshold', () => {
   assert.equal(categoricalDistance(sample, expected, chiSquare), 1);
   assert.ok(Number.isNaN(categoricalDistance(sample, counts({ a: 19, b: 135 }), chiSquare)));
 });
+
+test('chi-square scales large reference counts without crossing merge thresholds', () => {
+  const scale = 1e14;
+  const sample = counts({ a: 10, b: 67 });
+  const expected = counts({ a: 10 * scale, b: 67 * scale });
+  assert.equal(categoricalDistance(sample, expected, statisticOnly), 0);
+  assert.equal(categoricalDistance(sample, expected, chiSquare), 1);
+
+  const observed = counts({ a: 6, b: 29, c: 42 });
+  const reference = counts({ a: 5 * scale, b: 30 * scale, c: 42 * scale });
+  near(categoricalDistance(observed, reference, statisticOnly), 1 / 5 + 1 / 30);
+});
