@@ -39,7 +39,7 @@ export function collect(
 ): (readonly [number, Anomaly])[] {
   const found: (readonly [number, Anomaly])[] = [];
   const last = Math.min(end, series.length);
-  for (let index = Math.max(start, 0); index < last; index++) {
+  for (let index = Math.max(Math.ceil(start), 0); index < last; index++) {
     const value = series[index];
     const detail = explain(value, index);
     if (detail !== undefined) {

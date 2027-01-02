@@ -32,10 +32,11 @@ export class SimpleThresholdStrategy implements AnomalyDetectionStrategy {
     const [start, end] = searchInterval;
     require(start <= end, "The start of the interval can't be larger than the end.");
     const { lowerBound, upperBound } = this;
+    let bounds: string | undefined;
     return collect(dataSeries, searchInterval, (value) =>
       value < lowerBound || value > upperBound
         ? `[SimpleThresholdStrategy]: Value ${formatDouble(value)} is not in ` +
-          `bounds [${formatDouble(lowerBound)}, ${formatDouble(upperBound)}]`
+          (bounds ??= `bounds [${formatDouble(lowerBound)}, ${formatDouble(upperBound)}]`)
         : undefined,
     );
   }

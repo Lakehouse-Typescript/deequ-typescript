@@ -10,6 +10,8 @@ test('threshold: values above the bound', () => {
   assert.deepEqual(found(strategy.detect(data, [0, 4])), [[1, 2], [2, 3]]);
   assert.deepEqual(found(strategy.detect(data)), [[1, 2], [2, 3]]);
   assert.deepEqual(found(strategy.detect(data, [2, 9])), [[2, 3]]);
+  assert.deepEqual(found(strategy.detect(data, [0.5, 2.5])), [[1, 2], [2, 3]]);
+  assert.deepEqual(found(strategy.detect(data, [0.5, 2])), [[1, 2]]);
   assert.deepEqual(strategy.detect([]), []);
 });
 
