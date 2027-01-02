@@ -222,17 +222,26 @@ function chiSquareDistance(
   options: ChiSquareOptions,
 ): number {
   let sampleSum = 0;
-  for (const [key, count] of sample) {
-    sampleSum += expected.has(key) ? absolute(count) : 0;
-  }
-  const expectedSum = sum(expected.values());
+  let expectedSum = 0;
   const observed: number[] = [];
   const scaled: number[] = [];
+  // Only categories in the reference distribution contribute to either total.
   for (const [key, count] of expected) {
-    observed.push(absolute(sample.get(key) ?? 0));
-    // A round trip through shares can push an exact count below the merge threshold.
+    const actual = absolute(sample.get(key) ?? 0);
     const value = absolute(count);
-    scaled.push(expectedSum === sampleSum ? value : (value / expectedSum) * sampleSum);
+    sampleSum += actual;
+    expectedSum += value;
+    observed.push(actual);
+    scaled.push(value);
+  }
+  if (expectedSum !== sampleSum) {
+    for (let i = 0; i < scaled.length; i++) {
+      // Divide last so an integral count at a merge threshold stays exact.
+      const product = scaled[i] * sampleSum;
+      scaled[i] = Number.isSafeInteger(product)
+        ? product / expectedSum
+        : (scaled[i] / expectedSum) * sampleSum;
+    }
   }
   joinSmallCategories(observed, scaled, options);
   const minimum = options.absThresholdCochran ?? 10;

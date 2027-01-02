@@ -258,3 +258,11 @@ test('empty categories still validate alpha', () => {
   assert.ok(Number.isNaN(categoricalDistance(counts({}), sample, plain)));
   assert.throws(() => categoricalDistance(sample, counts({}), { alpha: 0 }), /alpha/);
 });
+
+test('chi-square keeps scaled counts at the Cochran threshold', () => {
+  const sample = counts({ a: 10, b: 67, extra: 500 });
+  const expected = counts({ a: 20, b: 134 });
+  assert.equal(categoricalDistance(sample, expected, statisticOnly), 0);
+  assert.equal(categoricalDistance(sample, expected, chiSquare), 1);
+  assert.ok(Number.isNaN(categoricalDistance(sample, counts({ a: 19, b: 135 }), chiSquare)));
+});
