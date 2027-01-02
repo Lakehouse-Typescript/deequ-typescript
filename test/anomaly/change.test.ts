@@ -182,3 +182,22 @@ test('changes: fractional interval bounds select whole positions', () => {
     assert.deepEqual(found(check.detect(data, [1.5, 2.5])), [[2, 100]]);
   }
 });
+
+test('higher differences match diff over fractional intervals, including custom overrides', () => {
+  class Custom extends AbsoluteChangeStrategy {
+    override diff(data: readonly number[], order: number) {
+      return super.diff(data, order).map((value) => -value);
+    }
+  }
+  const data = [1, 2, 5, 10, 30, 70, 42, 18];
+  for (const Strategy of [AbsoluteChangeStrategy, Custom]) {
+    for (const order of [2, 3, 4]) {
+      const strategy = new Strategy({ order, maxRateIncrease: 0 });
+      const expected = strategy.diff(data, order).flatMap((value, i) => {
+        const index = i + order;
+        return value > 0 && index >= 3.5 && index < 6.5 ? [[index, data[index]]] : [];
+      });
+      assert.deepEqual(found(strategy.detect(data, [3.5, 6.5])), expected);
+    }
+  }
+});

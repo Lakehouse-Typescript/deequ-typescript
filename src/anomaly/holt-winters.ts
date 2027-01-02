@@ -152,12 +152,13 @@ export class HoltWinters implements AnomalyDetectionStrategy {
       start >= seriesPeriodicity * 2,
       'Need at least two full cycles of data to estimate model',
     );
-    const observed = dataSeries.slice(start, end);
+    const first = Math.ceil(start);
+    const observed = dataSeries.slice(first, Math.ceil(end));
     if (observed.length === 0) {
       return [];
     }
 
-    const training = dataSeries.slice(0, start);
+    const training = dataSeries.slice(0, first);
     const parameters = fitSmoothing(training, seriesPeriodicity);
     const { forecasts, residuals } = additiveHoltWinters(
       training,
@@ -176,7 +177,7 @@ export class HoltWinters implements AnomalyDetectionStrategy {
         const detail =
           `Forecasted ${formatDouble(forecasts[i])} ` +
           `for observed value ${formatDouble(value)}`;
-        found.push([start + i, { value, confidence: 1, detail }]);
+        found.push([first + i, { value, confidence: 1, detail }]);
       }
     });
     return found;

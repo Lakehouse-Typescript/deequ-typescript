@@ -174,3 +174,9 @@ test('Holt-Winters: periodicity', () => {
       'Use seriesPeriodicity for other cycles.',
   );
 });
+
+test('Holt-Winters: fractional bounds keep the full training prefix and integer positions', () => {
+  const data = [...Array(15).fill(1), 100];
+  assert.deepEqual(found(weekly.detect(data, [14.5, 15.5])), [[15, 100]]);
+  assert.deepEqual(weekly.detect(data, [14.5, 15]), []);
+});

@@ -51,7 +51,7 @@ abstract class BaseChangeStrategy implements AnomalyDetectionStrategy {
     const lowest = this.maxRateDecrease ?? LOWEST;
     const highest = this.maxRateIncrease ?? HIGHEST;
     const first = Math.max(Math.ceil(start) - order, 0);
-    const last = Math.min(end, dataSeries.length);
+    const last = Math.min(Math.ceil(end), dataSeries.length);
     const found: (readonly [number, Anomaly])[] = [];
     if (first + order >= last) return found;
 
@@ -70,6 +70,19 @@ abstract class BaseChangeStrategy implements AnomalyDetectionStrategy {
     } else if (order <= 1 && this.diff === AbsoluteChangeStrategy.prototype.diff) {
       for (let i = first + order; i < last; i++) {
         check(order === 0 ? dataSeries[i] : dataSeries[i] - dataSeries[i - 1], i);
+      }
+    } else if (this.diff === AbsoluteChangeStrategy.prototype.diff) {
+      // Keep just the previous value at each level of the difference pyramid.
+      const previous = new Float64Array(order);
+      for (let i = first; i < last; i++) {
+        let value = dataSeries[i];
+        for (let level = 0; level < order; level++) {
+          const prior = previous[level];
+          previous[level] = value;
+          if (level === i - first) break;
+          value -= prior;
+        }
+        if (i >= first + order) check(value, i);
       }
     } else {
       this.diff(dataSeries.slice(first, last), order).forEach((change, i) => {
