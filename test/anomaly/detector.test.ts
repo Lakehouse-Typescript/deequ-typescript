@@ -96,3 +96,13 @@ test('detector: rejects NaN timestamps before sorting or appending', () => {
   invalid(() => detector.isNewPointAnomalous(history, { time: 4 }), message);
   invalid(() => detector.isNewPointAnomalous(points([[1, 1]]), { time: NaN }), message);
 });
+
+test('detector: an infinite timestamp is included unless excluded by an explicit end', () => {
+  const detector = new AnomalyDetector(new SimpleThresholdStrategy({ upperBound: 1 }));
+  const history = points([[1, 0], [2]]);
+  const next = { time: Infinity, value: 7 };
+  const all = [...history, next];
+  assert.deepEqual(found(detector.isNewPointAnomalous(history, next).anomalies), [[Infinity, 7]]);
+  assert.deepEqual(found(detector.detectAnomaliesInHistory(all).anomalies), [[Infinity, 7]]);
+  assert.deepEqual(detector.detectAnomaliesInHistory(all, [0, Infinity]).anomalies, []);
+});

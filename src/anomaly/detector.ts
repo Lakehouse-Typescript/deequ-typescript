@@ -38,27 +38,32 @@ export class AnomalyDetector {
       `Can't decide which range to use for anomaly detection. New data point with time ` +
         `${newPoint.time} is in history range (${first} - ${last})!`,
     );
-    return this.#detectSorted(sorted, newPoint.time, Infinity, newPoint);
+    // Only the appended position can be flagged, so no timestamp array is needed.
+    const values = new Array<number>(sorted.length + 1);
+    let count = 0;
+    for (const { value } of sorted) {
+      if (value !== undefined) values[count++] = value;
+    }
+    const start = count;
+    if (newPoint.value !== undefined) values[count++] = newPoint.value;
+    values.length = count;
+    const anomalies = this.strategy
+      .detect(values, [start, values.length])
+      .map(([, anomaly]) => [newPoint.time, anomaly] as const);
+    return { anomalies };
   }
 
   /** Searches the points between two times, or all points; missing values are left out. */
   detectAnomaliesInHistory(
     dataSeries: readonly DataPoint[],
-    [start, end]: SearchInterval = [-Infinity, Infinity],
+    range?: SearchInterval,
   ): DetectionResult {
+    const [start, end] = range ?? [-Infinity, Infinity];
     require(
       start <= end,
       'The first interval element has to be smaller or equal to the last.',
     );
-    return this.#detectSorted(chronological(dataSeries), start, end);
-  }
-
-  #detectSorted(
-    sorted: readonly DataPoint[],
-    start: number,
-    end: number,
-    newPoint?: DataPoint,
-  ): DetectionResult {
+    const sorted = chronological(dataSeries);
     const times: number[] = [];
     const values: number[] = [];
     for (const { time, value } of sorted) {
@@ -67,11 +72,9 @@ export class AnomalyDetector {
         values.push(value);
       }
     }
-    if (newPoint?.value !== undefined) {
-      times.push(newPoint.time);
-      values.push(newPoint.value);
-    }
-    const interval = [positionOf(times, start), positionOf(times, end)] as const;
+    const interval: SearchInterval = range
+      ? [positionOf(times, start), positionOf(times, end)]
+      : [0, values.length];
     const anomalies = this.strategy
       .detect(values, interval)
       .map(([index, anomaly]) => [times[index], anomaly] as const);
