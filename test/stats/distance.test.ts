@@ -228,3 +228,10 @@ test('chi-square keeps exact counts at the two-category threshold', () => {
   assert.equal(categoricalDistance(counts({ a: 10, b: 67 }), histogram, statisticOnly), 0);
   assert.equal(categoricalDistance(histogram, counts({ a: 10, b: 67 }), chiSquare), 1);
 });
+
+test('numerical distance preserves one-count changes in equally sized sketches', () => {
+  const levels = Array.from({ length: 50 }, (): number[] => []);
+  const a = sketch([1, 2, 2], ...levels, [1, 1, 1]);
+  const b = sketch([1, 1, 2], ...levels, [1, 1, 1]);
+  assert.equal(numericalDistance(a, b, plain), 1 / (3 * 2 ** 51 + 3));
+});

@@ -69,11 +69,13 @@ export const Distance = {
       const order = compareDoubles(first[i][0], second[j][0]);
       i += order <= 0 ? 1 : 0;
       j += order >= 0 ? 1 : 0;
-      const share1 = i === 0 ? 0 : first[i - 1][1] / n;
-      const share2 = j === 0 ? 0 : second[j - 1][1] / m;
-      distance = Math.max(distance, Math.abs(share1 - share2));
+      const rank1 = i === 0 ? 0 : first[i - 1][1];
+      const rank2 = j === 0 ? 0 : second[j - 1][1];
+      // For equal totals, keep the exact rank gap and normalize only once.
+      const gap = n === m ? rank1 - rank2 : rank1 / n - rank2 / m;
+      distance = Math.max(distance, Math.abs(gap));
     }
-    return corrected(distance, n, m, options);
+    return corrected(n === m ? distance / n : distance, n, m, options);
   },
 
   /**
@@ -126,6 +128,7 @@ export const Distance = {
     for (let i = 0; i < actual.length; i++) {
       const a = actual[i].count;
       const b = expected[i].count;
+      if ((a === 0) !== (b === 0)) return Infinity;
       const share = a / actualSum;
       const wanted = b / expectedSum;
       // Subtract before dividing when possible to preserve single-count changes.
