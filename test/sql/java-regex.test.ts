@@ -206,6 +206,11 @@ describe('patterns that Java rejects', () => {
   }
 });
 
+test('long unknown character properties report a SQL error', () => {
+  const pattern = raw`\p{${'a'.repeat(200_000)}}`;
+  assert.throws(() => parseJavaRegex(pattern), SqlError);
+});
+
 test('replacements', () => {
   const cases = [
     ['(a)(b)?', 'ab a', '$2$1', 'ba a'],

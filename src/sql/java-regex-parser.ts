@@ -74,16 +74,15 @@ function isSpace(value: number): boolean {
 }
 
 /** Puts a backslash before every special character between `\Q` and `\E`. */
-function withoutQuotes(pattern: string): number[] {
+function withoutQuotes(pattern: string): string {
   if (!pattern.includes('\\Q')) {
-    return Array.from(pattern, code);
+    return pattern;
   }
-  const text = pattern.replace(
+  return pattern.replace(
     /\\Q([^]*?)(?:\\E|$)|\\([^])/g,
     (all, quoted: string | undefined) =>
       quoted === undefined ? all : quoted.replace(/[!-/:-@[-`{-~\s]/g, '\\$&'),
   );
-  return Array.from(text, code);
 }
 
 class Parser {
@@ -98,9 +97,13 @@ class Parser {
 
   constructor(pattern: string) {
     this.#pattern = pattern;
-    const codes = withoutQuotes(pattern);
+    const codes: number[] = [];
+    for (const char of withoutQuotes(pattern)) {
+      codes.push(code(char));
+    }
     this.#length = codes.length;
-    this.#codes = [...codes, 0, 0];
+    codes.push(0, 0);
+    this.#codes = codes;
   }
 
   parse(): ParsedRegex {
@@ -513,7 +516,10 @@ class Parser {
       if (end < 0) {
         this.#fail("\\p{ lacks its '}'");
       }
-      name = String.fromCodePoint(...this.#codes.slice(this.#at, end));
+      name = '';
+      while (this.#at < end) {
+        name += this.#rawChar();
+      }
       this.#at = end + 1;
     }
     return (
