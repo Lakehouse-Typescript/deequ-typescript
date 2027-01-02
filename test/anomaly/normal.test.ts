@@ -17,6 +17,15 @@ test('batch: anomalies in an interval', () => {
   assert.deepEqual(found(strategy.detect(batch, [25, 50])), positions(batch, 25, 30));
 });
 
+test('normal strategies search integer positions inside fractional intervals', () => {
+  const values = [1, 100, 1];
+  const detectors = [new BatchNormalStrategy(), new OnlineNormalStrategy({ upperDeviationFactor: 0 })];
+  for (const detector of detectors) {
+    assert.deepEqual(found(detector.detect(values, [0.5, 1.5])), [[1, 100]]);
+    assert.deepEqual(detector.detect(values, [1.1, 1.9]), []);
+  }
+});
+
 test('batch: only one factor', () => {
   const upper = new BatchNormalStrategy({ lowerDeviationFactor: null, upperDeviationFactor: 1 });
   assert.deepEqual(found(upper.detect(batch, [20, 31])), positions(batch, 20, 30, 2));

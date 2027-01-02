@@ -108,8 +108,8 @@ export class BatchNormalStrategy implements AnomalyDetectionStrategy {
     const [start, end] = searchInterval ?? WHOLE_SERIES;
     require(start <= end, "The start of the interval can't be larger than the end.");
     require(dataSeries.length > 0, "Data series is empty. Can't calculate mean/ stdDev.");
-    const first = Math.max(0, Math.min(Math.trunc(start), dataSeries.length));
-    const last = Math.max(0, Math.min(Math.trunc(end), dataSeries.length));
+    const first = Math.max(0, Math.min(Math.ceil(start), dataSeries.length));
+    const last = Math.max(0, Math.min(Math.ceil(end), dataSeries.length));
     require(
       this.includeInterval || first > 0 || last < dataSeries.length,
       'Excluding values in searchInterval from calculation but not enough values remain to ' +
@@ -119,7 +119,7 @@ export class BatchNormalStrategy implements AnomalyDetectionStrategy {
       ? meanAndDeviation(dataSeries)
       : meanAndDeviation(dataSeries, first, last);
     const [lower, upper] = boundsAround(mean, deviation, this);
-    return collect(dataSeries, [start, end], (value) =>
+    return collect(dataSeries, [first, last], (value) =>
       value > upper || value < lower
         ? describe('BatchNormalStrategy', value, lower, upper)
         : undefined,
@@ -166,16 +166,31 @@ export class OnlineNormalStrategy implements AnomalyDetectionStrategy {
   /** Follows the mean and the deviation through the series. */
   computeStatsAndAnomalies(
     dataSeries: readonly number[],
-    [start, end]: SearchInterval = WHOLE_SERIES,
+    searchInterval: SearchInterval = WHOLE_SERIES,
   ): OnlineCalculationResult[] {
+    const stats = new Array<OnlineCalculationResult>(dataSeries.length);
+    this.#scan(dataSeries, searchInterval, stats);
+    return stats;
+  }
+
+  #scan(
+    dataSeries: readonly number[],
+    [start, end]: SearchInterval,
+    stats?: OnlineCalculationResult[],
+  ): (readonly [number, Anomaly])[] {
+    const found: (readonly [number, Anomaly])[] = [];
+    // Only the statistics API needs observations after the search interval.
+    const limit = stats ? dataSeries.length : Math.min(end, dataSeries.length);
     const skipped = dataSeries.length * this.ignoreStartPercentage;
     let mean = 0;
     let sum = 0;
-    return dataSeries.map((value, index) => {
+    for (let index = 0; index < limit; index++) {
+      const value = dataSeries[index];
       const lastMean = mean;
       const lastSum = sum;
       mean = index === 0 ? value : lastMean + (1 / (index + 1)) * (value - lastMean);
       sum += (value - lastMean) * (value - mean);
+      if (!stats && (index < skipped || index < start)) continue;
       const stdDev = Math.sqrt(sum / (index + 1));
       const [lower, upper] = boundsAround(mean, stdDev, this);
       const isAnomaly =
@@ -187,8 +202,15 @@ export class OnlineNormalStrategy implements AnomalyDetectionStrategy {
         mean = lastMean;
         sum = lastSum;
       }
-      return { mean, stdDev, isAnomaly };
-    });
+      if (stats) {
+        stats[index] = { mean, stdDev, isAnomaly };
+      } else if (isAnomaly) {
+        const [low, high] = boundsAround(mean, stdDev, this);
+        const detail = describe('OnlineNormalStrategy', value, low, high);
+        found.push([index, { value, confidence: 1, detail }]);
+      }
+    }
+    return found;
   }
 
   detect(
@@ -197,14 +219,6 @@ export class OnlineNormalStrategy implements AnomalyDetectionStrategy {
   ): (readonly [number, Anomaly])[] {
     const [start, end] = searchInterval;
     require(start <= end, "The start of the interval can't be larger than the end.");
-    const stats = this.computeStatsAndAnomalies(dataSeries, searchInterval);
-    return collect(dataSeries, searchInterval, (value, index) => {
-      const { mean, stdDev, isAnomaly } = stats[index];
-      if (!isAnomaly) {
-        return undefined;
-      }
-      const [lower, upper] = boundsAround(mean, stdDev, this);
-      return describe('OnlineNormalStrategy', value, lower, upper);
-    });
+    return this.#scan(dataSeries, searchInterval);
   }
 }
