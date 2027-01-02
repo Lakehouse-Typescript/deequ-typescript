@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AnalysisRunner, Dataset, Distance, Histogram, KLLSketch } from '../../src/index.ts';
+import { Distribution } from '../../src/metrics/distribution.ts';
 import { BucketDistribution } from '../../src/metrics/kll.ts';
 
 const { categoricalDistance, numericalDistance, populationStabilityIndex } = Distance;
@@ -216,4 +217,14 @@ test('categorical distance preserves one-count changes in equally sized samples'
   const sample = counts({ a: 5e14 + 1, b: 5e14 - 1 });
   const expected = counts({ a: 5e14, b: 5e14 });
   assert.equal(categoricalDistance(sample, expected, plain), 1e-15);
+});
+
+test('chi-square keeps exact counts at the two-category threshold', () => {
+  const histogram = new Distribution({
+    a: { absolute: 10, ratio: 10 / 77 },
+    b: { absolute: 67, ratio: 67 / 77 },
+  }, 2);
+  assert.equal(categoricalDistance(histogram, histogram, chiSquare), 1);
+  assert.equal(categoricalDistance(counts({ a: 10, b: 67 }), histogram, statisticOnly), 0);
+  assert.equal(categoricalDistance(histogram, counts({ a: 10, b: 67 }), chiSquare), 1);
 });

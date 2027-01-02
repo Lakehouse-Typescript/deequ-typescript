@@ -85,11 +85,11 @@ export const Distance = {
     expected: CategoryCounts,
     options: CategoricalDistanceOptions = {},
   ): number {
-    if (options.method === 'chi-square') {
-      return chiSquareDistance(countsOf(sample), countsOf(expected), options);
-    }
     const first = 'numberOfBins' in sample ? sample.values : sample;
     const second = 'numberOfBins' in expected ? expected.values : expected;
+    if (options.method === 'chi-square') {
+      return chiSquareDistance(first, second, options);
+    }
     const [n, m] = [sum(first.values()), sum(second.values())];
     let distance = 0;
     for (const [key, count] of first) {
@@ -171,12 +171,6 @@ function totalOf(ranks: readonly (readonly [number, number])[]): number {
   return ranks.at(-1)?.[1] ?? 0;
 }
 
-function countsOf(sample: CategoryCounts): ReadonlyMap<string, number> {
-  return 'numberOfBins' in sample
-    ? new Map(Array.from(sample.values, ([key, { absolute }]) => [key, absolute]))
-    : sample;
-}
-
 function corrected(
   distance: number,
   n: number,
@@ -196,20 +190,22 @@ function corrected(
 }
 
 function chiSquareDistance(
-  sample: ReadonlyMap<string, number>,
-  expected: ReadonlyMap<string, number>,
+  sample: ReadonlyMap<string, Bin>,
+  expected: ReadonlyMap<string, Bin>,
   options: ChiSquareOptions,
 ): number {
   let sampleSum = 0;
   for (const [key, count] of sample) {
-    sampleSum += expected.has(key) ? count : 0;
+    sampleSum += expected.has(key) ? absolute(count) : 0;
   }
   const expectedSum = sum(expected.values());
   const observed: number[] = [];
   const scaled: number[] = [];
   for (const [key, count] of expected) {
-    observed.push(sample.get(key) ?? 0);
-    scaled.push((count / expectedSum) * sampleSum);
+    observed.push(absolute(sample.get(key) ?? 0));
+    // A round trip through shares can push an exact count below the merge threshold.
+    const value = absolute(count);
+    scaled.push(expectedSum === sampleSum ? value : (value / expectedSum) * sampleSum);
   }
   joinSmallCategories(observed, scaled, options);
   const minimum = options.absThresholdCochran ?? 10;
