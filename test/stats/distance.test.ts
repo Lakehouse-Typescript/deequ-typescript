@@ -198,3 +198,16 @@ test('the largest category difference can be absent from either sample', () => {
   assert.equal(categoricalDistance(a, b, plain), 0.8);
   assert.equal(categoricalDistance(b, a, plain), 0.8);
 });
+
+test('the smallest positive alpha still detects disjoint samples', () => {
+  const a = counts({ a: 1_000_000 });
+  const b = counts({ b: 1_000_000 });
+  near(categoricalDistance(a, b, { alpha: Number.MIN_VALUE }), 0.9727028715960462);
+});
+
+test('weighted ranks group signed zeros and repeated NaNs across levels', () => {
+  const a = sketch([-0, NaN], [0, NaN]);
+  const b = sketch([0, 0, 0, NaN, NaN, NaN]);
+  assert.equal(numericalDistance(a, b, plain), 0);
+  assert.equal(numericalDistance(a, sketch([0]), plain), 0.5);
+});

@@ -2,7 +2,7 @@ import { require } from '../errors.ts';
 import type { Distribution } from '../metrics/distribution.ts';
 import type { BucketDistribution } from '../metrics/kll.ts';
 import { chiSquareTest } from './chi-square.ts';
-import { compareDoubles, KllSketch } from './kll.ts';
+import { compareDoubles } from './kll.ts';
 
 const DEFAULT_C_ALPHA = 1.8;
 
@@ -138,9 +138,30 @@ export const Distance = {
 };
 
 /** The distinct items of a sketch in ascending order, each with the number of values up to it. */
-function ranksOf({ parameters, data }: BucketDistribution): [item: number, rank: number][] {
-  const [shrinkingFactor, sketchSize] = parameters;
-  return [...KllSketch.of(sketchSize, shrinkingFactor, data).rankMap()];
+function ranksOf({ data }: BucketDistribution): [item: number, rank: number][] {
+  const ranks: [number, number][] = [];
+  data.forEach((items, height) => {
+    const weight = 2 ** height;
+    for (const item of items) ranks.push([item, weight]);
+  });
+  ranks.sort((a, b) => compareDoubles(a[0], b[0]));
+
+  // Compact in place using Map key equality, including one key for both zeros and one for NaNs.
+  let total = 0;
+  let size = 0;
+  for (const entry of ranks) {
+    total += entry[1];
+    const item = entry[0] === 0 ? 0 : entry[0];
+    if (size > 0 && Object.is(ranks[size - 1][0], item)) {
+      ranks[size - 1][1] = total;
+    } else {
+      entry[0] = item;
+      entry[1] = total;
+      ranks[size++] = entry;
+    }
+  }
+  ranks.length = size;
+  return ranks;
 }
 
 function totalOf(ranks: readonly (readonly [number, number])[]): number {
@@ -166,7 +187,8 @@ function corrected(
   if (!correctForSampleSize) {
     return distance;
   }
-  const cAlpha = alpha === undefined ? DEFAULT_C_ALPHA : Math.sqrt(-Math.log(alpha / 2) / 2);
+  const cAlpha =
+    alpha === undefined ? DEFAULT_C_ALPHA : Math.sqrt((Math.LN2 - Math.log(alpha)) / 2);
   return Math.max(0, distance - cAlpha * Math.sqrt((n + m) / (n * m)));
 }
 
