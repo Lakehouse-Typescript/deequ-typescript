@@ -1,4 +1,4 @@
-# Deequ TypeScript
+# Deequ TypeScript - Profile datasets and automate data quality checks
 
 Check for unique IDs and complete product names in JavaScript data, Arrow tables, CSV or Parquet. Write rules in TypeScript or AWS Glue’s Data Quality Definition Language (DQDL). You can also profile columns, suggest constraints and track metrics over time in Node.js or a browser.
 
