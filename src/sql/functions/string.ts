@@ -263,7 +263,9 @@ for (const [name, isLeft] of [
       const filler = pad ?? new Literal(type, isBinary ? new Uint8Array(1) : ' ');
       const args = implicitCasts(name, [value, length, filler], [type, INTEGER, type], zone);
       return new RowExpression(name, args, type, (cell, size, fill) => {
-        checkTextLength(name, size);
+        if (isBinary && fill.length > 0) {
+          checkTextLength(name, size);
+        }
         return isBinary ? padBytes(cell, size, fill, isLeft) : padText(cell, size, fill, isLeft);
       });
     },
@@ -271,13 +273,19 @@ for (const [name, isLeft] of [
 }
 
 function padText(text: string, length: number, pad: string, isLeft: boolean): string {
+  // Each code point takes at most two UTF-16 units. Stop at a short prefix.
+  if (length <= 64 && length <= text.length / 2) {
+    return text.slice(0, skipCharacters(text, length));
+  }
   const missing = length - countCharacters(text);
   if (missing <= 0 || pad === '') {
     return sliceCharacters(text, 0, length);
   }
   const size = countCharacters(pad);
-  const filler =
-    pad.repeat(Math.floor(missing / size)) + sliceCharacters(pad, 0, missing % size);
+  const copies = Math.floor(missing / size);
+  const tail = sliceCharacters(pad, 0, missing % size);
+  checkTextLength(isLeft ? 'lpad' : 'rpad', text.length + copies * pad.length + tail.length);
+  const filler = pad.repeat(copies) + tail;
   return isLeft ? filler + text : text + filler;
 }
 

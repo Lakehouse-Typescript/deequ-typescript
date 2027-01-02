@@ -8,6 +8,8 @@ describe('results that would be too long fail before they are made', () => {
   const cases: Readonly<Record<string, string>> = {
     'space(2000000000)': 'space',
     'repeat(n, 2000000000)': 'repeat',
+    "lpad('a', 300000000, '😀')": 'lpad',
+    "rpad('😀', 268435445, '😀😀')": 'rpad',
     "lpad('a', 2000000000)": 'lpad',
     "rpad(x'01', 2000000000, x'02')": 'rpad',
     'concat(repeat(n, 500000000), repeat(n, 500000000))': 'concat',
@@ -33,6 +35,9 @@ describe('results that would be too long fail before they are made', () => {
 
 describe('long results', () => {
   gives({
+    "rpad('a', 2000000000, '')": 'a',
+    "hex(lpad(x'01', 2000000000, x''))": '01',
+    "lpad(repeat('😀a', 100000), 3)": '😀a😀',
     "length(concat_ws(',', transform(sequence(1, 200000), x -> string(x))))": '1288894',
     "length(overlay(cast(repeat('a', 200000) AS binary), x'62', 5))": '200000',
     "length(replace(repeat('ab', 1000000), 'a', 'xyz'))": '4000000',
