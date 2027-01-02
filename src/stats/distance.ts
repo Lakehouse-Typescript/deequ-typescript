@@ -146,6 +146,23 @@ export const Distance = {
 /** The distinct items of a sketch in ascending order, each with the number of values up to it. */
 function ranksOf({ data }: BucketDistribution): [item: number, rank: number][] {
   const ranks: [number, number][] = [];
+  if (data.length === 1) {
+    // All weights are one. Typed arrays sort numerically with NaNs last, like compareDoubles.
+    let sorted: ArrayLike<number> = data[0];
+    for (let i = 1; i < sorted.length; i++) {
+      if (compareDoubles(sorted[i - 1], sorted[i]) > 0) {
+        sorted = new Float64Array(data[0]).sort();
+        break;
+      }
+    }
+    for (let i = 0; i < sorted.length; i++) {
+      const item = sorted[i] === 0 ? 0 : sorted[i];
+      if (i + 1 === sorted.length || !Object.is(item, sorted[i + 1] === 0 ? 0 : sorted[i + 1])) {
+        ranks.push([item, i + 1]);
+      }
+    }
+    return ranks;
+  }
   data.forEach((items, height) => {
     const weight = 2 ** height;
     for (const item of items) ranks.push([item, weight]);

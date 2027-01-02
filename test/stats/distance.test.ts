@@ -21,6 +21,16 @@ test('distance of two sketches', () => {
   assert.equal(numericalDistance(a, b), 0);
 });
 
+test('equal totals preserve a one-rank difference at the threshold', () => {
+  const values = [3, 1, 2];
+  const a = sketch(values);
+  const b = sketch([1, 2, 4]);
+  assert.equal(numericalDistance(a, b, plain), 1 / 3);
+  assert.equal(numericalDistance(b, a, plain), 1 / 3);
+  assert.deepEqual(values, [3, 1, 2]);
+  assert.equal(numericalDistance(sketch([NaN, -0, 0, NaN]), sketch([0, NaN]), plain), 0);
+});
+
 test('distance of two sketches with several levels and repeated values', () => {
   const [a, b] = [sketch([1, 1, 5, 9], [2, 2]), sketch([0, 2, 7], [5], [9])];
   // The shares up to 0, 1, 2, 5, 7 and 9, which stand for one, two or four values each.
