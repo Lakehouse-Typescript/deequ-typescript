@@ -201,3 +201,19 @@ test('higher differences match diff over fractional intervals, including custom 
     }
   }
 });
+
+test('changes: only configured limits flag infinite changes', () => {
+  const max = Number.MAX_VALUE;
+  for (const Strategy of [AbsoluteChangeStrategy, RelativeRateOfChangeStrategy]) {
+    const up = Strategy === AbsoluteChangeStrategy ? [-max, max] : [0, 5];
+    const down = Strategy === AbsoluteChangeStrategy ? [max, -max] : [0, -5];
+    const lower = new Strategy({ maxRateDecrease: -max });
+    const upper = new Strategy({ maxRateIncrease: max });
+    assert.deepEqual(lower.detect(up), []);
+    assert.deepEqual(upper.detect(down), []);
+    assert.equal(lower.detect(down).length, 1);
+    assert.equal(upper.detect(up).length, 1);
+  }
+  assert.deepEqual(relative.diff([0, 0, 5, 0, -5], 1), [NaN, Infinity, 0, -Infinity]);
+  assert.deepEqual(relative.diff([1, 2], 3), []);
+});

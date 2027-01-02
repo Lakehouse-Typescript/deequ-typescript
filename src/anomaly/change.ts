@@ -28,7 +28,7 @@ abstract class BaseChangeStrategy implements AnomalyDetectionStrategy {
       'At least one of the two limits (maxRateDecrease or maxRateIncrease) has to be specified.',
     );
     require(
-      (maxRateDecrease ?? LOWEST) <= (maxRateIncrease ?? HIGHEST),
+      (maxRateDecrease ?? -Infinity) <= (maxRateIncrease ?? Infinity),
       'The maximal rate of increase has to be bigger than the maximal rate of decrease.',
     );
     require(order >= 0, 'Order of derivative cannot be negative.');
@@ -48,8 +48,8 @@ abstract class BaseChangeStrategy implements AnomalyDetectionStrategy {
   ): (readonly [number, Anomaly])[] {
     require(start <= end, 'The start of the interval cannot be larger than the end.');
     const { order } = this;
-    const lowest = this.maxRateDecrease ?? LOWEST;
-    const highest = this.maxRateIncrease ?? HIGHEST;
+    const lowest = this.maxRateDecrease ?? -Infinity;
+    const highest = this.maxRateIncrease ?? Infinity;
     const first = Math.max(Math.ceil(start) - order, 0);
     const last = Math.min(Math.ceil(end), dataSeries.length);
     const found: (readonly [number, Anomaly])[] = [];
@@ -59,7 +59,8 @@ abstract class BaseChangeStrategy implements AnomalyDetectionStrategy {
       if (change < lowest || change > highest) {
         const detail =
           `[${this.#name}]: Change of ${formatDouble(change)} is not in bounds ` +
-          `[${formatDouble(lowest)}, ${formatDouble(highest)}]. Order=${order}`;
+          `[${formatDouble(this.maxRateDecrease ?? LOWEST)}, ` +
+          `${formatDouble(this.maxRateIncrease ?? HIGHEST)}]. Order=${order}`;
         found.push([index, { value: dataSeries[index], confidence: 1, detail }]);
       }
     };
@@ -130,6 +131,11 @@ export class RelativeRateOfChangeStrategy extends BaseChangeStrategy {
   diff(dataSeries: readonly number[], order: number): number[] {
     require(order > 0, 'Order of diff cannot be zero or negative');
     require(Number.isInteger(order), 'Order of diff has to be an integer.');
-    return dataSeries.slice(order).map((value, i) => value / dataSeries[i]);
+    if (order >= dataSeries.length) return [];
+    const ratios = new Array<number>(dataSeries.length - order);
+    for (let i = 0; i < ratios.length; i++) {
+      ratios[i] = dataSeries[i + order] / dataSeries[i];
+    }
+    return ratios;
   }
 }
